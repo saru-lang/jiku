@@ -547,18 +547,20 @@ impl tokenAt(s: bytes, at: int) -> Token:
     start = afterGaps(s, at)
     if start < 0 or start >= len(s):
         return Token(End, len(s), len(s))
-    c = s[start]
-    if isLetter(c):
+    byte = s[start]
+    if isLetter(byte):
         return Token(Word, start, nameEnd(s, start))
-    if c == '"':
+    if byte == '"':
         return Token(Quote, start, start + 1)
-    if start + 1 < len(s) and isLetter(s[start + 1]) and (c == '.' or c == '$' or c == '@'):
-        kind = match c:
+    if start + 1 < len(s)
+            and isLetter(s[start + 1])
+            and (byte == '.' or byte == '$' or byte == '@'):
+        kind = match byte:
             case '.': Field
             case '$': Binding
             case _: Format
         return Token(kind, start, nameEnd(s, start + 1))
-    if isDigit(c) or c == '.' and start + 1 < len(s) and isDigit(s[start + 1]):
+    if isDigit(byte) or byte == '.' and start + 1 < len(s) and isDigit(s[start + 1]):
         return Token(Digits, start, numberEnd(s, start))
     return Token(Sign, start, start + signSize(s, start, len(longSigns)))
 
