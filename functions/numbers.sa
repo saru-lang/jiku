@@ -67,7 +67,7 @@ impl copies(text: string, n: int) -> string:
     mut out: string = ""
     for i in range(n):
         invariant out == copies(text, i)
-        out.append(text.clone())
+        out.append(text)
     return out
 
 lemma copiesOfEmpty(n: int):
