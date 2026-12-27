@@ -48,11 +48,11 @@ lemma membersOfFirstPropagates(items: List[value.Value], n: int, i: int):
     decreases n - i
     pass
 
-impl entry(key: value.Value, v: value.Value) -> value.Value:
-    return value.Object([value.Member("key", key.clone()), value.Member("value", v.clone())])
+impl entry(key: value.Value, given: value.Value) -> value.Value:
+    return value.Object([value.Member("key", key.clone()), value.Member("value", given.clone())])
 
-impl memberOf(v: value.Value) -> Result[value.Member, value.Value]:
-    match v:
+impl memberOf(given: value.Value) -> Result[value.Member, value.Value]:
+    match given:
         case value.Object(members):
             name = firstTrue(members, ["key", "Key", "name", "Name"], 0)
             item = memberOr(members, "value", memberOr(members, "Value", value.Null))
@@ -61,7 +61,7 @@ impl memberOf(v: value.Value) -> Result[value.Member, value.Value]:
                 case _: return Err(value.String("Cannot use " + described(name) + " as object key"))
         case value.Null: return Err(value.String("Cannot use null (null) as object key"))
         case _:
-            return Err(value.String("Cannot index " + typeName(v) + " with string (\"key\")"))
+            return Err(value.String("Cannot index " + typeName(given) + " with string (\"key\")"))
 
 impl mergedFirst(
     members: List[value.Member], more: List[value.Member], n: int

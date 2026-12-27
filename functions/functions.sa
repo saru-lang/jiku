@@ -1,44 +1,44 @@
 use filter
 use value
 
-pub impl unary(function: filter.Unary, v: value.Value) -> Result[value.Value, value.Value]:
+pub impl unary(function: filter.Unary, given: value.Value) -> Result[value.Value, value.Value]:
     match function:
-        case filter.Negate: return negate(v)
-        case filter.Not: return Ok(value.Bool(not isTrue(v)))
-        case filter.Length: return length(v)
-        case filter.Utf8ByteLength: return utf8ByteLength(v)
-        case filter.Keys: return keys(v, true)
-        case filter.KeysUnsorted: return keys(v, false)
-        case filter.TypeName: return Ok(value.String(typeName(v)))
-        case filter.ToString: return Ok(value.String(toText(v)))
-        case filter.ToJson: return Ok(value.String(json(v)))
-        case filter.FromJson: return fromJson(v)
-        case filter.ToNumber: return toNumber(v)
-        case filter.Sort: return sort(v)
-        case filter.Unique: return unique(v)
-        case filter.Reverse: return reverse(v)
-        case filter.Min: return least(v)
-        case filter.Max: return most(v)
-        case filter.Add: return add(v)
-        case filter.Floor: return rounded(v, fn(x) = f64.floor(x))
-        case filter.Ceil: return rounded(v, fn(x) = f64.ceil(x))
-        case filter.Round: return rounded(v, fn(x) = math.round(x))
-        case filter.Sqrt: return rounded(v, fn(x) = f64.sqrt(x))
-        case filter.Abs: return absolute(v)
+        case filter.Negate: return negate(given)
+        case filter.Not: return Ok(value.Bool(not isTrue(given)))
+        case filter.Length: return length(given)
+        case filter.Utf8ByteLength: return utf8ByteLength(given)
+        case filter.Keys: return keys(given, true)
+        case filter.KeysUnsorted: return keys(given, false)
+        case filter.TypeName: return Ok(value.String(typeName(given)))
+        case filter.ToString: return Ok(value.String(toText(given)))
+        case filter.ToJson: return Ok(value.String(json(given)))
+        case filter.FromJson: return fromJson(given)
+        case filter.ToNumber: return toNumber(given)
+        case filter.Sort: return sort(given)
+        case filter.Unique: return unique(given)
+        case filter.Reverse: return reverse(given)
+        case filter.Min: return least(given)
+        case filter.Max: return most(given)
+        case filter.Add: return add(given)
+        case filter.Floor: return rounded(given, fn(x) = f64.floor(x))
+        case filter.Ceil: return rounded(given, fn(x) = f64.ceil(x))
+        case filter.Round: return rounded(given, fn(x) = math.round(x))
+        case filter.Sqrt: return rounded(given, fn(x) = f64.sqrt(x))
+        case filter.Abs: return absolute(given)
         case filter.AsciiDowncase:
-            return changedText(v, "explode input must be a string", fn(s) = s.toLowerAscii())
+            return changedText(given, "explode input must be a string", fn(s) = s.toLowerAscii())
         case filter.AsciiUpcase:
-            return changedText(v, "explode input must be a string", fn(s) = s.toUpperAscii())
-        case filter.Trim: return changedText(v, "trim input must be a string", fn(s) = s.trim())
+            return changedText(given, "explode input must be a string", fn(s) = s.toUpperAscii())
+        case filter.Trim: return changedText(given, "trim input must be a string", fn(s) = s.trim())
         case filter.TrimStart:
-            return changedText(v, "trim input must be a string", fn(s) = s.trimStart())
+            return changedText(given, "trim input must be a string", fn(s) = s.trimStart())
         case filter.TrimEnd:
-            return changedText(v, "trim input must be a string", fn(s) = s.trimEnd())
-        case filter.Explode: return explode(v)
-        case filter.Implode: return implode(v)
-        case filter.ToEntries: return toEntries(v)
-        case filter.FromEntries: return fromEntries(v)
-        case filter.Fail: return Err(v.clone())
+            return changedText(given, "trim input must be a string", fn(s) = s.trimEnd())
+        case filter.Explode: return explode(given)
+        case filter.Implode: return implode(given)
+        case filter.ToEntries: return toEntries(given)
+        case filter.FromEntries: return fromEntries(given)
+        case filter.Fail: return Err(given.clone())
 
 impl textOf(s: bytes) -> string:
     if string.isText(s):
@@ -200,9 +200,10 @@ impl plus(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
                 case value.Null: return Ok(a.clone())
                 case _:
                     match a:
-                        case value.String(s):
+                        case value.String(first):
                             match b:
-                                case value.String(t): return Ok(value.String(f"{s}{t}"))
+                                case value.String(second):
+                                    return Ok(value.String(f"{first}{second}"))
                                 case _: return calculated(a, b, "added", fn(x, y) = x + y)
                         case value.Array(xs):
                             match b:
@@ -251,14 +252,14 @@ pub impl binary(
         case filter.MinBy: return leastBy(a, b)
         case filter.MaxBy: return mostBy(a, b)
 
-pub impl isTrue(v: value.Value) -> bool:
-    match v:
+pub impl isTrue(given: value.Value) -> bool:
+    match given:
         case value.Null: return false
         case value.Bool(isTrue): return isTrue
         case _: return true
 
-pub impl toFloat(v: value.Value) -> Option[f64]:
-    match v:
+pub impl toFloat(given: value.Value) -> Option[f64]:
+    match given:
         case value.Number(size): return Some(size)
         case value.Literal(digits): return Some(value.toFloat(digits))
         case _: return None
@@ -266,19 +267,19 @@ pub impl toFloat(v: value.Value) -> Option[f64]:
 pub impl failure(message: string) -> Result[value.Value, value.Value]:
     return Err(value.String(message.clone()))
 
-pub impl described(v: value.Value) -> string:
-    return typeName(v) + " (" + shortened(json(v)) + ")"
+pub impl described(given: value.Value) -> string:
+    return typeName(given) + " (" + shortened(json(given)) + ")"
 
 impl shortened(text: string) -> string:
-    s: view bytes = text.bytes
-    if len(s) <= mostShown:
+    content: view bytes = text.bytes
+    if len(content) <= mostShown:
         return text.clone()
-    return f"{textOf(s[:characterStart(s, mostShown - 4)])}...{textOf(s[len(s) - 1:])}"
+    return f"{textOf(content[:characterStart(content, mostShown - 4)])}...{textOf(content[len(content) - 1:])}"
 
 pub impl slice(
-    v: value.Value, start: value.Value, end: value.Value
+    given: value.Value, start: value.Value, end: value.Value
 ) -> Result[value.Value, value.Value]:
-    match v:
+    match given:
         case value.Null: return Ok(value.Null)
         case value.Array(items):
             if not (isBound(start) and isBound(end)):
@@ -295,7 +296,7 @@ pub impl slice(
             bounds = value.Object(
                 [value.Member("start", start.clone()), value.Member("end", end.clone())]
             )
-            return failure("Cannot index " + typeName(v) + " with " + described(bounds))
+            return failure("Cannot index " + typeName(given) + " with " + described(bounds))
 
 impl within(i: int, count: int) -> int:
     if i >= 0:

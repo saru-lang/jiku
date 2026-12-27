@@ -1,53 +1,53 @@
 use value
 
-impl utf8ByteLength(v: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+impl utf8ByteLength(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.String(text): return Ok(numberOf(text.countBytes()))
-        case _: return failure(described(v) + " only strings have UTF-8 byte length")
+        case _: return failure(described(given) + " only strings have UTF-8 byte length")
 
-impl toText(v: value.Value) -> string:
-    match v:
+impl toText(given: value.Value) -> string:
+    match given:
         case value.String(text): return text.clone()
-        case _: return json(v)
+        case _: return json(given)
 
 impl parsed(text: string) -> Result[value.Value, value.Value]:
-    s: view bytes = text.bytes
-    match value.next(s, 0):
-        case value.Found(v, end):
-            if value.next(s, end) is value.End:
-                return Ok(v.clone())
+    content: view bytes = text.bytes
+    match value.next(content, 0):
+        case value.Found(given, end):
+            if value.next(content, end) is value.End:
+                return Ok(given.clone())
             return failure("Unexpected extra JSON values (while parsing '" + text + "')")
         case value.End: return failure("Expected JSON value (while parsing '" + text + "')")
         case value.Malformed(_): return failure("Invalid JSON (while parsing '" + text + "')")
 
-impl toNumber(v: value.Value) -> Result[value.Value, value.Value]:
-    match v:
-        case value.Number(_) | value.Literal(_): return Ok(v.clone())
+impl toNumber(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Number(_) | value.Literal(_): return Ok(given.clone())
         case value.String(text):
             if isNumber(text):
                 return Ok(value.number(text.trimPrefix("+").clone()))
-            return failure(described(v) + " cannot be parsed as a number")
-        case _: return failure(described(v) + " cannot be parsed as a number")
+            return failure(described(given) + " cannot be parsed as a number")
+        case _: return failure(described(given) + " cannot be parsed as a number")
 
 impl isNumber(s: bytes) -> bool:
     return f64.canParse(s) and all(isNumberByte(c) for c in s)
 
-fn isNumberByte(c: int) -> bool:
-    return c == 48
-        or c == 49
-        or c == 50
-        or c == 51
-        or c == 52
-        or c == 53
-        or c == 54
-        or c == 55
-        or c == 56
-        or c == 57
-        or c == 43
-        or c == 45
-        or c == 46
-        or c == 101
-        or c == 69
+fn isNumberByte(code: int) -> bool:
+    return code == 48
+        or code == 49
+        or code == 50
+        or code == 51
+        or code == 52
+        or code == 53
+        or code == 54
+        or code == 55
+        or code == 56
+        or code == 57
+        or code == 43
+        or code == 45
+        or code == 46
+        or code == 101
+        or code == 69
 
 impl implodedFirst(items: List[value.Value], n: int) -> Result[value.Value, value.Value]:
     if n <= 0 or n > len(items):
@@ -102,8 +102,8 @@ lemma implodedFirstWorks(items: List[value.Value], k: int):
         assert implodedFirst(items, k - 1).value is value.String
         assert implodedFirst(items, k) is Ok
 
-impl join(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
-    items = try valuesOf(v)
+impl join(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    items = try valuesOf(given)
     found = try joinedFirst(items, by, len(items))
     if isTrue(found):
         return Ok(found)
@@ -241,8 +241,8 @@ lemma plusOfStringOk(a: value.Value, b: value.Value):
     ensure b is value.String or b is value.Null
     pass
 
-lemma wordOfIsNeverNull(v: value.Value):
-    ensure not wordOf(v) is value.Null
+lemma wordOfIsNeverNull(given: value.Value):
+    ensure not wordOf(given) is value.Null
     pass
 
 lemma plusOfStringErr(a: value.Value, b: value.Value):
@@ -257,14 +257,14 @@ lemma joinedFirstStepErr(items: List[value.Value], by: value.Value, i: int, out:
     ensure joinedFirst(items, by, i + 1) == plus(value.String(out.clone()), by)
     pass
 
-impl wordOf(v: value.Value) -> value.Value:
-    match v:
+impl wordOf(given: value.Value) -> value.Value:
+    match given:
         case value.Null: return value.String("")
-        case value.Bool(_) | value.Number(_) | value.Literal(_): return value.String(json(v))
-        case _: return v.clone()
+        case value.Bool(_) | value.Number(_) | value.Literal(_): return value.String(json(given))
+        case _: return given.clone()
 
-impl split(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+impl split(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.String(text):
             match by:
                 case value.String(gap):
@@ -276,32 +276,32 @@ impl split(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
                 case _: return failure("split input and separator must be strings")
         case _: return failure("split input and separator must be strings")
 
-impl startsWith(v: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+impl startsWith(given: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.String(text):
             match part:
                 case value.String(start): return Ok(value.Bool(text.startsWith(start)))
                 case _: return failure("startswith() requires string inputs")
         case _: return failure("startswith() requires string inputs")
 
-impl endsWith(v: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+impl endsWith(given: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.String(text):
             match part:
                 case value.String(end): return Ok(value.Bool(text.endsWith(end)))
                 case _: return failure("endswith() requires string inputs")
         case _: return failure("endswith() requires string inputs")
 
-impl trimPrefix(v: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+impl trimPrefix(given: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.String(text):
             match part:
                 case value.String(start): return Ok(value.String(text.trimPrefix(start)))
                 case _: return failure("startswith() requires string inputs")
         case _: return failure("startswith() requires string inputs")
 
-impl trimSuffix(v: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+impl trimSuffix(given: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.String(text):
             match part:
                 case value.String(end): return Ok(value.String(text.trimSuffix(end)))

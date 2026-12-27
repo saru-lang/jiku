@@ -86,9 +86,9 @@ impl variable(option: bytes, name: bytes, text: bytes) -> Result[value.Member, M
             )
         )
     match value.next(text, 0):
-        case value.Found(v, end):
+        case value.Found(given, end):
             if value.next(text, end) is value.End:
-                return Ok(value.Member(string.fromValid(name.clone()), v))
+                return Ok(value.Member(string.fromValid(name.clone()), given))
             return Err(NoJson(option.clone()))
         case _: return Err(NoJson(option.clone()))
 
@@ -293,66 +293,67 @@ fn keepFlags(
     )
 
 impl answerAll[W: io.Writer](
-    f: filter.Filter, options: Options, text: bytes, mut out: W
+    program: filter.Filter, options: Options, text: bytes, mut out: W
 ) -> Result[Ending, errors.Problem]:
-    found = replyWithin(f, options, text)
+    found = replyWithin(program, options, text)
     try out.write(found.output)
     match move found:
         case Reply(_, ending): return Ok(ending)
 
-fn replyWithin(f: filter.Filter, options: Options, text: bytes) -> Reply:
+fn replyWithin(program: filter.Filter, options: Options, text: bytes) -> Reply:
     require len(text) <= longestInput
-    ensure result == reply(f, options, text)
+    ensure result == reply(program, options, text)
     if options.isInputNull:
-        return answer(f, options, value.Null)
+        return answer(program, options, value.Null)
     if options.isInputText and options.isInputJoined:
-        return answer(f, options, valueOfShortText(text))
+        return answer(program, options, valueOfShortText(text))
     if options.isInputText:
-        return repliesToLinesWithin(f, options, text, 0)
+        return repliesToLinesWithin(program, options, text, 0)
     if options.isInputJoined:
-        return replyToWhole(f, options, text, markEnd(text), [])
-    return replies(f, options, text, markEnd(text))
+        return replyToWhole(program, options, text, markEnd(text), [])
+    return replies(program, options, text, markEnd(text))
 
 fn valueOfShortText(s: bytes) -> value.Value:
     require len(s) <= longestInput
     ensure result == valueOfText(s)
     return value.String(textOf(s.toUtf8()))
 
-fn repliesToLinesWithin(f: filter.Filter, options: Options, text: bytes, at: int) -> Reply:
+fn repliesToLinesWithin(program: filter.Filter, options: Options, text: bytes, at: int) -> Reply:
     require len(text) <= longestInput and 0 <= at
-    ensure result == repliesToLines(f, options, text, at)
+    ensure result == repliesToLines(program, options, text, at)
     decreases len(text) - at
     if at < 0 or at >= len(text):
         return Reply("", Ending("", None, Unused))
     end = lineEnd(text, at)
-    first = answer(f, options, valueOfShortText(text[at:end]))
-    return followed(first, repliesToLinesWithin(f, options, text, end + 1))
+    first = answer(program, options, valueOfShortText(text[at:end]))
+    return followed(first, repliesToLinesWithin(program, options, text, end + 1))
 
-impl replies(f: filter.Filter, options: Options, text: bytes, at: int) -> Reply:
+impl replies(program: filter.Filter, options: Options, text: bytes, at: int) -> Reply:
     decreases len(text) - at
     mut done = Reply("", Ending("", None, Unused))
     mut i = at
     while true:
         invariant at <= i <= len(text)
-        invariant followed(done, replies(f, options, text, i)) == replies(f, options, text, at)
+        invariant followed(done, replies(program, options, text, i))
+            == replies(program, options, text, at)
         decreases len(text) - i
         match value.next(text, i):
             case value.End: break
             case value.Malformed(place): return followed(done, unreadable(place))
             case value.Found(input, end):
-                done = followed(done, answer(f, options, input))
+                done = followed(done, answer(program, options, input))
                 i = end
     return done
 
 impl replyToWhole(
-    f: filter.Filter, options: Options, text: bytes, at: int, move before: List[value.Value]
+    program: filter.Filter, options: Options, text: bytes, at: int, move before: List[value.Value]
 ) -> Reply:
     mut items = before
     mut i = at
     while i < len(text):
         invariant at <= i <= len(text)
-        invariant replyToWhole(f, options, text, at, before)
-            == replyToWhole(f, options, text, i, items)
+        invariant replyToWhole(program, options, text, at, before)
+            == replyToWhole(program, options, text, i, items)
         decreases len(text) - i
         match value.next(text, i):
             case value.End: break
@@ -360,7 +361,7 @@ impl replyToWhole(
             case value.Found(input, end):
                 items.push(input)
                 i = end
-    return answer(f, options, value.Array(items))
+    return answer(program, options, value.Array(items))
 
 impl lineEnd(s: bytes, at: int) -> int:
     if at < 0 or at >= len(s):
@@ -393,8 +394,8 @@ impl followed(move first: Reply, move second: Reply) -> Reply:
 impl unreadable(at: int) -> Reply:
     return Reply("", Ending(f"jiku: parse error at byte {at}\n", None, Failed))
 
-impl answer(f: filter.Filter, options: Options, input: value.Value) -> Reply:
-    found = evaluation.run(f, input, known(options.variables))
+impl answer(program: filter.Filter, options: Options, input: value.Value) -> Reply:
+    found = evaluation.run(program, input, known(options.variables))
     count = len(found.values)
     mut last: Option[value.Value] = None
     if count > 0:
@@ -424,16 +425,16 @@ impl written(values: List[value.Value], n: int, options: Options) -> bytes:
         i += 1
     return out
 
-impl shown(v: value.Value, options: Options) -> bytes:
+impl shown(given: value.Value, options: Options) -> bytes:
     mut end: bytes = "\n"
     if options.isJoined:
         end = ""
-    match v:
+    match given:
         case value.String(text):
             if options.isRaw and not options.style.isAscii:
                 return f"{text.bytes}{end}"
-            return f"{value.write(v, options.style)}{end}"
-        case _: return f"{value.write(v, options.style)}{end}"
+            return f"{value.write(given, options.style)}{end}"
+        case _: return f"{value.write(given, options.style)}{end}"
 
 impl failureText(why: value.Value) -> bytes:
     match why:

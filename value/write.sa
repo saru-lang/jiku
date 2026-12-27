@@ -1,17 +1,17 @@
 use std::encoding::json
 
-pub impl write(v: Value, style: Style) -> bytes:
+pub impl write(given: Value, style: Style) -> bytes:
     mut out: bytes = []
     if style.isSorted:
-        appendWritten(mut out, withSortedNames(v), style, firstLine(style))
+        appendWritten(mut out, withSortedNames(given), style, firstLine(style))
     else:
-        appendWritten(mut out, v, style, firstLine(style))
+        appendWritten(mut out, given, style, firstLine(style))
     return out
 
-fn appendWritten(mut out: bytes, v: Value, style: Style, start: bytes):
-    ensure out == old(out) + written(v, style, start)
-    decreases size(v), 1, 0
-    match v:
+fn appendWritten(mut out: bytes, given: Value, style: Style, start: bytes):
+    ensure out == old(out) + written(given, style, start)
+    decreases size(given), 1, 0
+    match given:
         case Null:
             out.append("null")
         case Bool(isTrue):
@@ -81,10 +81,10 @@ fn appendQuotedAscii(mut out: bytes, s: bytes):
             from = i
     out.append(s[from:i])
 
-fn isPlainByte(c: int) -> bool:
-    require 0 <= c and c < 256
-    ensure result == (c != 0x7f and json.inString(c) == [c])
-    return c != 0x7f and c != '"' and c != '\\' and c >= ' '
+fn isPlainByte(code: int) -> bool:
+    require 0 <= code and code < 256
+    ensure result == (code != 0x7f and json.inString(code) == [code])
+    return code != 0x7f and code != '"' and code != '\\' and code >= ' '
 
 lemma quotedFromPlain(s: bytes, at: int, isAscii: bool):
     require 0 <= at and at < len(s)
@@ -99,13 +99,13 @@ lemma quotedFromSmall(s: bytes, at: int, isAscii: bool):
         == (json.inString(s[at]) if s[at] != 0x7f else "\\u007f") + quotedFrom(s, at + 1, isAscii)
     pass
 
-fn appendEscaped(mut out: bytes, c: int):
-    require 0 <= c and c < 256
-    ensure out == old(out) + (json.inString(c) if c != 0x7f else "\\u007f")
-    if c == 0x7f:
+fn appendEscaped(mut out: bytes, code: int):
+    require 0 <= code and code < 256
+    ensure out == old(out) + (json.inString(code) if code != 0x7f else "\\u007f")
+    if code == 0x7f:
         out.append("\\u007f")
         return
-    out.append(escapedByte(c))
+    out.append(escapedByte(code))
 
 fn escapedByte(c: int) -> bytes:
     require 0 <= c and c < 256
@@ -250,9 +250,9 @@ lemma membersWrittenStep(members: List[Member], i: int, style: Style, start: byt
             + written(members[i].value, style, start)
     pass
 
-impl written(v: Value, style: Style, start: bytes) -> bytes:
+impl written(given: Value, style: Style, start: bytes) -> bytes:
     mut out: bytes = []
-    appendWritten(mut out, v, style, start)
+    appendWritten(mut out, given, style, start)
     return out
 
 impl itemsWritten(items: List[Value], n: int, style: Style, start: bytes) -> bytes:

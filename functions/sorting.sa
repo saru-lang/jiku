@@ -101,11 +101,11 @@ lemma mergedTakesLeft(a: List[Entry], b: List[Entry], i: int, j: int):
     ensure merged(a[i:], b[j:]) == [a[i]] + merged(a[i + 1:], b[j:])
     pass
 
-impl unique(v: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+impl unique(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.Array(items):
             return Ok(value.Array([g[0].item.clone() for g in groups(sortedEntries(items, items))]))
-        case _: return failure(described(v) + " cannot be sorted, as it is not an array")
+        case _: return failure(described(given) + " cannot be sorted, as it is not an array")
 
 impl groups(entries: List[Entry]) -> found: List[List[Entry]]:
     mut found: List[List[Entry]] = []
@@ -119,14 +119,14 @@ impl groups(entries: List[Entry]) -> found: List[List[Entry]]:
             found.push([entries[i].clone()])
     return found
 
-impl leastBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+impl leastBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.Array(items):
             match by:
                 case value.Array(found):
                     return Ok(itemAt(items, leastPlace(found, min(len(items), len(found)))))
-                case _: return refused(v, by, "iterated over")
-        case _: return refused(v, by, "iterated over")
+                case _: return refused(given, by, "iterated over")
+        case _: return refused(given, by, "iterated over")
 
 impl leastPlace(keys: List[value.Value], n: int) -> int:
     if n <= 1 or n > len(keys):
@@ -143,14 +143,14 @@ impl leastPlace(keys: List[value.Value], n: int) -> int:
         i += 1
     return best
 
-impl mostBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+impl mostBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.Array(items):
             match by:
                 case value.Array(found):
                     return Ok(itemAt(items, mostPlace(found, min(len(items), len(found)))))
-                case _: return refused(v, by, "iterated over")
-        case _: return refused(v, by, "iterated over")
+                case _: return refused(given, by, "iterated over")
+        case _: return refused(given, by, "iterated over")
 
 impl mostPlace(keys: List[value.Value], n: int) -> int:
     if n <= 1 or n > len(keys):
@@ -167,17 +167,17 @@ impl mostPlace(keys: List[value.Value], n: int) -> int:
         i += 1
     return best
 
-impl sortBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+impl sortBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.Array(items):
             match by:
                 case value.Array(found):
                     return Ok(value.Array([e.item.clone() for e in sortedEntries(items, found)]))
-                case _: return refused(v, by, "sorted, as they are not both arrays")
-        case _: return refused(v, by, "sorted, as they are not both arrays")
+                case _: return refused(given, by, "sorted, as they are not both arrays")
+        case _: return refused(given, by, "sorted, as they are not both arrays")
 
-impl groupBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+impl groupBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.Array(items):
             match by:
                 case value.Array(found):
@@ -189,11 +189,11 @@ impl groupBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value
                             ]
                         )
                     )
-                case _: return refused(v, by, "sorted, as they are not both arrays")
-        case _: return refused(v, by, "sorted, as they are not both arrays")
+                case _: return refused(given, by, "sorted, as they are not both arrays")
+        case _: return refused(given, by, "sorted, as they are not both arrays")
 
-impl uniqueBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+impl uniqueBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.Array(items):
             match by:
                 case value.Array(found):
@@ -202,5 +202,5 @@ impl uniqueBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Valu
                             [g[0].item.clone() for g in groups(sortedEntries(items, found))]
                         )
                     )
-                case _: return refused(v, by, "sorted, as they are not both arrays")
-        case _: return refused(v, by, "sorted, as they are not both arrays")
+                case _: return refused(given, by, "sorted, as they are not both arrays")
+        case _: return refused(given, by, "sorted, as they are not both arrays")

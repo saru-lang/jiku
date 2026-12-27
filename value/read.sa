@@ -158,9 +158,9 @@ lemma wordEndStop(s: bytes, i: int):
     ensure wordEnd(s, i) == i
     pass
 
-impl fromJson(move v: json.Value) -> Value:
-    decreases size(v)
-    match move v:
+impl fromJson(move given: json.Value) -> Value:
+    decreases size(given)
+    match move given:
         case json.Null: return Null
         case json.Bool(isTrue): return Bool(isTrue)
         case json.Number(digits): return number(digits)

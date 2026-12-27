@@ -7,9 +7,9 @@ pub impl order(a: Value, b: Value) -> Order:
         return Before if rank(a) < rank(b) else After
     match a:
         case Null | Bool(_): return Same
-        case String(s):
+        case String(first):
             match b:
-                case String(t): return orderOfBytes(s, t)
+                case String(second): return orderOfBytes(first, second)
                 case _: return orderOfNumbers(a, b)
         case Array(xs):
             match b:
@@ -21,9 +21,9 @@ pub impl order(a: Value, b: Value) -> Order:
                 case _: return orderOfNumbers(a, b)
         case _: return orderOfNumbers(a, b)
 
-lemma rankOfSorted(v: Value):
-    ensure rank(withSortedNames(v)) == rank(v)
-    decreases size(v)
+lemma rankOfSorted(given: Value):
+    ensure rank(withSortedNames(given)) == rank(given)
+    decreases size(given)
     pass
 
 fn orderOfItemsAsTheyAre(xs: List[Value], ys: List[Value], i: int) -> Order:
@@ -55,9 +55,9 @@ impl orderOfSorted(a: Value, b: Value) -> Order:
         return Before if rank(a) < rank(b) else After
     match a:
         case Null | Bool(_): return Same
-        case String(s):
+        case String(first):
             match b:
-                case String(t): return orderOfBytes(s, t)
+                case String(second): return orderOfBytes(first, second)
                 case _: return orderOfNumbers(a, b)
         case Array(xs):
             match b:
@@ -73,18 +73,18 @@ impl orderOfSorted(a: Value, b: Value) -> Order:
 
 impl orderOfNumbers(a: Value, b: Value) -> Order:
     match a:
-        case Literal(s):
+        case Literal(first):
             match b:
-                case Literal(t): return orderOfDecimals(decimal(s), decimal(t))
+                case Literal(second): return orderOfDecimals(decimal(first), decimal(second))
                 case _: return orderOfFloats(floatOf(a), floatOf(b))
         case _: return orderOfFloats(floatOf(a), floatOf(b))
 
-impl withSortedNames(v: Value) -> Value:
-    decreases size(v)
-    match v:
+impl withSortedNames(given: Value) -> Value:
+    decreases size(given)
+    match given:
         case Array(items): return Array([withSortedNames(x) for x in items])
         case Object(members):
             return Object(
                 sorted([Member(m.name.clone(), withSortedNames(m.value)) for m in members])
             )
-        case _: return v.clone()
+        case _: return given.clone()

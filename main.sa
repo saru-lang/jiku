@@ -16,27 +16,7 @@ fn main(args: List[bytes]) -> int:
         case Err(why): return refuse(why)
 
 fn showUsage() -> int:
-    return 0
-        if os.stdout().write(
-            "jiku - a JSON processor, like jq\n"
-                + "usage: jiku [options] FILTER [FILES...]\n"
-                + "  -n, --null-input        do not read any input\n"
-                + "  -R, --raw-input         read each line as a string\n"
-                + "  -s, --slurp             read the whole input into an array\n"
-                + "  -c, --compact-output    write each value on one line\n"
-                + "  -r, --raw-output        write strings without quotes\n"
-                + "  -j, --join-output       write without line ends\n"
-                + "  -a, --ascii-output      write non-ASCII as escapes\n"
-                + "  -S, --sort-keys         sort the keys of objects\n"
-                + "  -M, --monochrome-output write without colours\n"
-                + "  -e, --exit-status       set the exit status from the last value\n"
-                + "  -f, --from-file         read the filter from a file\n"
-                + "      --tab               indent with a tab\n"
-                + "      --indent N          indent with N spaces\n"
-                + "      --arg NAME VALUE    set $NAME to a string\n"
-                + "      --argjson NAME VALUE set $NAME to a JSON value\n"
-        ) is Ok
-        else 2
+    return 0 if os.stdout().write(embed("usage.txt")) is Ok else 2
 
 fn showVersion() -> int:
     return 0 if os.stdout().write("jiku-0.1.0\n") is Ok else 2
@@ -67,9 +47,9 @@ fn execute(options: Options, filterText: bytes, move input: Input) -> int:
         case Err(why):
             _ = os.stderr().write(f"jiku: error: {problemText(why, filterText)}\n")
             return 3
-        case Ok(f): return writeResults(options, f, input)
+        case Ok(program): return writeResults(options, program, input)
 
-fn writeResults(options: Options, f: filter.Filter, move input: Input) -> int:
+fn writeResults(options: Options, program: filter.Filter, move input: Input) -> int:
     hasError = input.hasError
     mut given = input
     mut text: bytes = given.text.replace("")
@@ -82,7 +62,7 @@ fn writeResults(options: Options, f: filter.Filter, move input: Input) -> int:
         _ = os.stderr().write("jiku: error: the input is too long\n")
         return 2
     mut out = buffered.Writer.new(os.stdout())
-    match answerAll(f, options, text, mut out):
+    match answerAll(program, options, text, mut out):
         case Err(why): return wroteNothing(why)
         case Ok(ending):
             match out.flush():

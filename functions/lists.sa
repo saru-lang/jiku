@@ -1,7 +1,7 @@
 use value
 
-impl keys(v: value.Value, areSorted: bool) -> Result[value.Value, value.Value]:
-    match v:
+impl keys(given: value.Value, areSorted: bool) -> Result[value.Value, value.Value]:
+    match given:
         case value.Array(items):
             return Ok(value.Array([numberOf(i) for i in range(len(items))]))
         case value.Object(members):
@@ -12,36 +12,36 @@ impl keys(v: value.Value, areSorted: bool) -> Result[value.Value, value.Value]:
                     )
                 )
             return Ok(value.Array([value.String(m.name.clone()) for m in members]))
-        case _: return failure(described(v) + " has no keys")
+        case _: return failure(described(given) + " has no keys")
 
-impl reverse(v: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+impl reverse(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.Null: return Ok(value.Array([]))
         case value.Array(items): return Ok(value.Array(items.clone().reverse()))
         case _:
-            count = try length(v)
+            count = try length(given)
             if count == value.Number(0.0):
                 return Ok(value.Array([]))
-            return index(v, try minus(count, value.Number(1.0)))
+            return index(given, try minus(count, value.Number(1.0)))
 
-impl index(v: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+impl index(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.Object(members):
             match key:
                 case value.String(name): return Ok(memberOr(members, name, value.Null))
-                case _: return indexFailure(v, key)
+                case _: return indexFailure(given, key)
         case value.Null:
             match key:
                 case value.String(_) | value.Number(_) | value.Literal(_): return Ok(value.Null)
-                case _: return indexFailure(v, key)
+                case _: return indexFailure(given, key)
         case value.Array(items):
             match key:
                 case value.Number(_) | value.Literal(_): return Ok(itemAt(items, wholeOf(key)))
-                case _: return indexFailure(v, key)
-        case _: return indexFailure(v, key)
+                case _: return indexFailure(given, key)
+        case _: return indexFailure(given, key)
 
-fn indexFailure(v: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
-    return failure("Cannot index " + typeName(v) + " with " + described(key))
+fn indexFailure(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    return failure("Cannot index " + typeName(given) + " with " + described(key))
 
 impl memberOr(members: List[value.Member], name: string, missing: value.Value) -> value.Value:
     found = value.member(members, name)
@@ -64,33 +64,33 @@ impl minus(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
                 case _: return calculated(a, b, "subtracted", fn(x, y) = x - y)
         case _: return calculated(a, b, "subtracted", fn(x, y) = x - y)
 
-impl valuesOf(v: value.Value) -> Result[List[value.Value], value.Value]:
-    match v:
+impl valuesOf(given: value.Value) -> Result[List[value.Value], value.Value]:
+    match given:
         case value.Array(items): return Ok(items.clone())
         case value.Object(members): return Ok([m.value.clone() for m in members])
-        case _: return Err(value.String("Cannot iterate over " + described(v)))
+        case _: return Err(value.String("Cannot iterate over " + described(given)))
 
-impl hasKey(v: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+impl hasKey(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.Object(members):
             match key:
                 case value.String(name):
                     return Ok(value.Bool(value.member(members, name) is Some))
-                case _: return keyFailure(v, key)
+                case _: return keyFailure(given, key)
         case value.Array(items):
             match key:
                 case value.Number(_) | value.Literal(_):
                     return Ok(value.Bool(0 <= wholeOf(key) < len(items)))
-                case _: return keyFailure(v, key)
+                case _: return keyFailure(given, key)
         case value.Null:
             match key:
                 case value.String(_) | value.Number(_) | value.Literal(_):
                     return Ok(value.Bool(false))
-                case _: return keyFailure(v, key)
-        case _: return keyFailure(v, key)
+                case _: return keyFailure(given, key)
+        case _: return keyFailure(given, key)
 
-fn keyFailure(v: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
-    return failure("Cannot check whether " + typeName(v) + " has a " + typeName(key) + " key")
+fn keyFailure(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    return failure("Cannot check whether " + typeName(given) + " has a " + typeName(key) + " key")
 
 impl contains(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
     if typeName(a) != typeName(b) or a is value.Bool and a != b:
@@ -102,9 +102,9 @@ impl contains(a: value.Value, b: value.Value) -> Result[value.Value, value.Value
 impl isIn(b: value.Value, a: value.Value) -> bool:
     decreases size(b)
     match a:
-        case value.String(s):
+        case value.String(first):
             match b:
-                case value.String(t): return s.contains(t)
+                case value.String(second): return first.contains(second)
                 case _: return value.order(a, b) is value.Same
         case value.Array(xs):
             match b:

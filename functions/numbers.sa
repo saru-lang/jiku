@@ -1,32 +1,32 @@
 use value
 
-impl negate(v: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+impl negate(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.Number(size): return Ok(value.Number(0.0 - size))
         case value.Literal(digits):
             if digits.startsWith("-"):
                 return Ok(value.Literal(digits.trimPrefix("-")))
-            if isZero(v):
-                return Ok(v.clone())
+            if isZero(given):
+                return Ok(given.clone())
             return Ok(value.Literal("-" + digits))
-        case _: return failure(described(v) + " cannot be negated")
+        case _: return failure(described(given) + " cannot be negated")
 
-impl length(v: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+impl length(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.Null: return Ok(value.Number(0.0))
-        case value.Bool(_): return failure(described(v) + " has no length")
+        case value.Bool(_): return failure(described(given) + " has no length")
         case value.Number(_) | value.Literal(_):
-            if json(v).startsWith("-"):
-                return negate(v)
-            return Ok(v.clone())
+            if json(given).startsWith("-"):
+                return negate(given)
+            return Ok(given.clone())
         case value.String(text): return Ok(numberOf(text.countChars()))
         case value.Array(items): return Ok(numberOf(len(items)))
         case value.Object(members): return Ok(numberOf(len(members)))
 
-impl absolute(v: value.Value) -> Result[value.Value, value.Value]:
-    if value.order(v, value.Number(0.0)) is value.Before:
-        return negate(v)
-    return Ok(v.clone())
+impl absolute(given: value.Value) -> Result[value.Value, value.Value]:
+    if value.order(given, value.Number(0.0)) is value.Before:
+        return negate(given)
+    return Ok(given.clone())
 
 impl times(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
     match a:

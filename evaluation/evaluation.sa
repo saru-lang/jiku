@@ -1,9 +1,9 @@
 use filter
 use value
 
-pub impl run(f: filter.Filter, input: value.Value, variables: Variables) -> Outcome:
-    decreases size(f), 2, 0
-    match f:
+pub impl run(program: filter.Filter, input: value.Value, variables: Variables) -> Outcome:
+    decreases size(program), 2, 0
+    match program:
         case filter.Identity: return one(input)
         case filter.Descendants: return Outcome(descendants(input), None)
         case filter.Nothing: return Outcome([], None)
@@ -14,7 +14,7 @@ pub impl run(f: filter.Filter, input: value.Value, variables: Variables) -> Outc
         case filter.Collect(body): return collected(run(body, input, variables))
         case filter.Build(members): return built(members, len(members), input, variables)
         case filter.Iterate(from):
-            return each(run(from, input, variables), fn(v) = itemsOf(v))
+            return each(run(from, input, variables), fn(given) = itemsOf(given))
         case filter.Slice(from, start, end):
             return slices(
                 run(from, input, variables),
@@ -22,11 +22,17 @@ pub impl run(f: filter.Filter, input: value.Value, variables: Variables) -> Outc
                 run(end, input, variables)
             )
         case filter.Unary(function, from):
-            return each(run(from, input, variables), fn(v) = outcome(functions.unary(function, v)))
+            return each(
+                run(from, input, variables), fn(given) = outcome(functions.unary(function, given))
+            )
         case filter.Binary(function, left, right):
             return pairs(function, run(left, input, variables), run(right, input, variables))
         case filter.Alternative(left, right):
-            found = [v.clone() for v in run(left, input, variables).values if functions.isTrue(v)]
+            found = [
+                given.clone()
+                for given in run(left, input, variables).values
+                if functions.isTrue(given)
+            ]
             if len(found) > 0:
                 return Outcome(found, None)
             return run(right, input, variables)
@@ -53,16 +59,16 @@ pub impl run(f: filter.Filter, input: value.Value, variables: Variables) -> Outc
             match run(first, input, variables):
                 case Outcome(values, failure):
                     count = len(values)
-                    rest = restFirst(f, values, count, input, variables)
+                    rest = restFirst(program, values, count, input, variables)
                     return followed(rest, Outcome([], failure))
 
-pub impl one(v: value.Value) -> Outcome:
-    return Outcome([v.clone()], None)
+pub impl one(given: value.Value) -> Outcome:
+    return Outcome([given.clone()], None)
 
-pub impl descendants(v: value.Value) -> List[value.Value]:
-    decreases size(v), 1, 0
-    mut out: List[value.Value] = [v.clone()]
-    match v:
+pub impl descendants(given: value.Value) -> List[value.Value]:
+    decreases size(given), 1, 0
+    mut out: List[value.Value] = [given.clone()]
+    match given:
         case value.Array(items): out.append(descendantsOfItems(items, len(items)))
         case value.Object(members): out.append(descendantsOfMembers(members, len(members)))
         case _: pass
@@ -117,17 +123,18 @@ pub impl collected(move found: Outcome) -> Outcome:
 
 pub impl extended(objects: Outcome, keys: Outcome, values: Outcome) -> Outcome:
     return each(
-        objects, fn(o) = each(keys, fn(k) = each(values, fn(v) = outcome(withMember(o, k, v))))
+        objects,
+        fn(o) = each(keys, fn(k) = each(values, fn(given) = outcome(withMember(o, k, given))))
     )
 
 pub impl withMember(
-    object: value.Value, key: value.Value, v: value.Value
+    object: value.Value, key: value.Value, given: value.Value
 ) -> Result[value.Value, value.Value]:
     match object:
         case value.Object(members):
             match key:
                 case value.String(name):
-                    return Ok(value.Object(value.put(members.clone(), name.clone(), v.clone())))
+                    return Ok(value.Object(value.put(members.clone(), name.clone(), given.clone())))
                 case _:
                     return functions.failure(
                         "Cannot use " + functions.described(key) + " as object key"
@@ -135,7 +142,7 @@ pub impl withMember(
         case _:
             return functions.failure("Cannot use " + functions.described(key) + " as object key")
 
-pub impl each(from: Outcome, f: fn(value.Value) -> Outcome) -> Outcome:
+pub impl each(from: Outcome, step: fn(value.Value) -> Outcome) -> Outcome:
     match from:
         case Outcome(values, failure):
             count = len(values)
@@ -143,29 +150,31 @@ pub impl each(from: Outcome, f: fn(value.Value) -> Outcome) -> Outcome:
             mut i = 0
             while i < count:
                 invariant 0 <= i <= count
-                invariant acc == eachFirst(values, i, f)
+                invariant acc == eachFirst(values, i, step)
                 decreases count - i
-                acc = followed(acc, f(values[i]))
+                acc = followed(acc, step(values[i]))
                 i += 1
             match move acc:
                 case Outcome(got, Some(why)): return Outcome(got, Some(why))
                 case Outcome(got, None): return Outcome(got, failure.clone())
 
-pub impl itemsOf(v: value.Value) -> Outcome:
-    copy = v.clone()
+pub impl itemsOf(given: value.Value) -> Outcome:
+    copy = given.clone()
     match move copy:
         case value.Array(items): return Outcome(items, None)
         case value.Object(members): return Outcome([m.value.clone() for m in members], None)
-        case _: return outcome(functions.failure("Cannot iterate over " + functions.described(v)))
+        case _:
+            return outcome(functions.failure("Cannot iterate over " + functions.described(given)))
 
 pub impl slices(froms: Outcome, starts: Outcome, ends: Outcome) -> Outcome:
     return each(
-        starts, fn(a) = each(ends, fn(b) = each(froms, fn(v) = outcome(functions.slice(v, a, b))))
+        starts,
+        fn(a) = each(ends, fn(b) = each(froms, fn(given) = outcome(functions.slice(given, a, b))))
     )
 
 pub impl outcome(move found: Result[value.Value, value.Value]) -> Outcome:
     match move found:
-        case Ok(v): return Outcome([v], None)
+        case Ok(given): return Outcome([given], None)
         case Err(why): return Outcome([], Some(why))
 
 pub impl pairs(function: filter.Binary, lefts: Outcome, rights: Outcome) -> Outcome:
@@ -196,47 +205,51 @@ pub impl rangeFrom(at: f64, end: f64, by: f64, left: int) -> Outcome:
     return followed(Outcome(out, None), outcome(functions.failure("Range is too long")))
 
 pub impl restFirst(
-    f: filter.Filter, values: List[value.Value], n: int, input: value.Value, variables: Variables
+    program: filter.Filter,
+    values: List[value.Value],
+    n: int,
+    input: value.Value,
+    variables: Variables
 ) -> Outcome:
-    decreases size(f), 1, n
+    decreases size(program), 1, n
     if n <= 0 or n > len(values):
         return Outcome([], None)
     mut acc = Outcome([], None)
     mut i = 0
     while i < n:
         invariant 0 <= i <= n
-        invariant acc == restFirst(f, values, i, input, variables)
+        invariant acc == restFirst(program, values, i, input, variables)
         decreases n - i
-        acc = followed(acc, rest(f, values[i], input, variables))
+        acc = followed(acc, rest(program, values[i], input, variables))
         i += 1
     return acc
 
 pub impl rest(
-    f: filter.Filter, v: value.Value, input: value.Value, variables: Variables
+    program: filter.Filter, given: value.Value, input: value.Value, variables: Variables
 ) -> Outcome:
-    decreases size(f), 0, 0
-    match f:
-        case filter.Pipe(_, second): return run(second, v, variables)
+    decreases size(program), 0, 0
+    match program:
+        case filter.Pipe(_, second): return run(second, given, variables)
         case filter.And(_, right):
-            if not functions.isTrue(v):
+            if not functions.isTrue(given):
                 return one(value.Bool(false))
             return truths(run(right, input, variables))
         case filter.Or(_, right):
-            if functions.isTrue(v):
+            if functions.isTrue(given):
                 return one(value.Bool(true))
             return truths(run(right, input, variables))
         case filter.If(_, then, otherwise):
-            if functions.isTrue(v):
+            if functions.isTrue(given):
                 return run(then, input, variables)
             return run(otherwise, input, variables)
         case filter.Bind(_, name, body):
-            return run(body, input, variables.clone().put(name, v.clone()))
-        case _: return one(v)
+            return run(body, input, variables.clone().put(name, given.clone()))
+        case _: return one(given)
 
 pub impl truths(move found: Outcome) -> Outcome:
     match move found:
         case Outcome(values, failure):
-            return Outcome([value.Bool(functions.isTrue(v)) for v in values], failure)
+            return Outcome([value.Bool(functions.isTrue(given)) for given in values], failure)
 
 lemma outcomeFollowedIsAssociative(a: Outcome, b: Outcome, c: Outcome):
     ensure followed(followed(a, b), c) == followed(a, followed(b, c))

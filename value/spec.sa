@@ -95,9 +95,9 @@ fn wordEnd(s: bytes, at: int) -> end: int:
         return at
     return wordEnd(s, at + 1)
 
-fn fromJson(v: json.Value) -> Value:
-    decreases size(v)
-    match v:
+fn fromJson(given: json.Value) -> Value:
+    decreases size(given)
+    match given:
         case json.Null: return Null
         case json.Bool(isTrue): return Bool(isTrue)
         case json.Number(digits): return number(digits)
@@ -228,15 +228,15 @@ fn significant(digits: bytes) -> bytes:
     decreases len(digits)
     return significant(digits[1:]) if len(digits) > 1 and digits[0] == '0' else digits
 
-# Not promised yet, since f64.text does not say it: no fewer digits read back as x.
-fn floatText(x: f64) -> bytes:
-    if f64.isNan(x):
+# Not promised yet, since f64.text does not say it: no fewer digits read back as size.
+fn floatText(size: f64) -> bytes:
+    if f64.isNan(size):
         return "null"
-    if x > largest or x < -largest:
-        return "1.7976931348623157e+308" if x > 0.0 else "-1.7976931348623157e+308"
-    if x > -mostExact and x < mostExact and f64(f64.trunc(x)) == x:
-        return f64.trunc(x).decimal()
-    return shortestText(decimal(x.text()))
+    if size > largest or size < -largest:
+        return "1.7976931348623157e+308" if size > 0.0 else "-1.7976931348623157e+308"
+    if size > -mostExact and size < mostExact and f64(f64.trunc(size)) == size:
+        return f64.trunc(size).decimal()
+    return shortestText(decimal(size.text()))
 
 fn shortestText(d: Decimal) -> bytes:
     text = amountText(withoutZeros(d.digits), len(d.digits) + d.power)
@@ -275,15 +275,15 @@ fn orderOfSorted(a: Value, b: Value) -> Order:
         return Before if rank(a) < rank(b) else After
     match (a, b):
         case(Null, _) |(Bool(_), _): return Same
-        case(String(s), String(t)): return orderOfBytes(s, t)
+        case(String(first), String(second)): return orderOfBytes(first, second)
         case(Array(xs), Array(ys)): return orderOfItems(xs, ys, 0)
         case(Object(ms), Object(ns)):
             names = orderOfNames(ms, ns, 0)
             return orderOfMembers(ms, ns, 0) if names is Same else names
         case _: return orderOfNumbers(a, b)
 
-fn rank(v: Value) -> int:
-    match v:
+fn rank(given: Value) -> int:
+    match given:
         case Null: return 0
         case Bool(isTrue): return 2 if isTrue else 1
         case Number(_) | Literal(_): return 3
@@ -324,7 +324,8 @@ fn orderOfMembers(ms: List[Member], ns: List[Member], i: int) -> Order:
 
 fn orderOfNumbers(a: Value, b: Value) -> Order:
     match (a, b):
-        case(Literal(s), Literal(t)): return orderOfDecimals(decimal(s), decimal(t))
+        case(Literal(first), Literal(second)):
+            return orderOfDecimals(decimal(first), decimal(second))
         case _: return orderOfFloats(floatOf(a), floatOf(b))
 
 fn orderOfDecimals(a: Decimal, b: Decimal) -> Order:
@@ -354,22 +355,22 @@ fn orderOfFloats(x: f64, y: f64) -> Order:
         return Before
     return After if y < x or f64.isNan(y) and not f64.isNan(x) else Same
 
-fn floatOf(v: Value) -> f64:
-    match v:
+fn floatOf(given: Value) -> f64:
+    match given:
         case Number(size): return size
         case Literal(digits): return toFloat(digits)
         case _: return 0.0
 
-fn withSortedNames(v: Value) -> Value:
-    decreases size(v)
-    match v:
+fn withSortedNames(given: Value) -> Value:
+    decreases size(given)
+    match given:
         case Array(items): return Array([withSortedNames(x) for x in items])
         case Object(members):
             return Object(sorted([Member(m.name, withSortedNames(m.value)) for m in members]))
-        case _: return v
+        case _: return given
 
-fn write(v: Value, style: Style = oneLine) -> bytes:
-    return written(withSortedNames(v) if style.isSorted else v, style, firstLine(style))
+fn write(given: Value, style: Style = oneLine) -> bytes:
+    return written(withSortedNames(given) if style.isSorted else given, style, firstLine(style))
 
 law textsAreEscaped():
     ensure write(String("a\n\x7f")) == "\"a\\n\\u007f\""
@@ -381,9 +382,9 @@ law arraysAreIndented():
 fn firstLine(style: Style) -> bytes:
     return "" if style.indent is None else "\n"
 
-fn written(v: Value, style: Style, start: bytes) -> bytes:
-    decreases size(v), 1, 0
-    match v:
+fn written(given: Value, style: Style, start: bytes) -> bytes:
+    decreases size(given), 1, 0
+    match given:
         case Null: return "null"
         case Bool(isTrue): return "true" if isTrue else "false"
         case Number(size): return floatText(size)

@@ -175,16 +175,16 @@ impl significant(digits: bytes) -> bytes:
         i += 1
     return digits[i:].clone()
 
-impl floatText(x: f64) -> bytes:
-    if f64.isNan(x):
+impl floatText(size: f64) -> bytes:
+    if f64.isNan(size):
         return "null"
-    if x > largest or x < -largest:
-        if x > 0.0:
+    if size > largest or size < -largest:
+        if size > 0.0:
             return "1.7976931348623157e+308"
         return "-1.7976931348623157e+308"
-    if x > -mostExact and x < mostExact and f64(f64.trunc(x)) == x:
-        return f64.trunc(x).decimal()
-    return shortestText(decimal(x.text()))
+    if size > -mostExact and size < mostExact and f64(f64.trunc(size)) == size:
+        return f64.trunc(size).decimal()
+    return shortestText(decimal(size.text()))
 
 impl shortestText(d: Decimal) -> bytes:
     mut out: bytes = ""

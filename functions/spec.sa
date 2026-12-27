@@ -8,47 +8,47 @@ const mostShown = 29
 
 type Entry(key: value.Value, item: value.Value)
 
-fn unary(function: filter.Unary, v: value.Value) -> Result[value.Value, value.Value]:
+fn unary(function: filter.Unary, given: value.Value) -> Result[value.Value, value.Value]:
     match function:
-        case filter.Negate: return negate(v)
-        case filter.Not: return Ok(value.Bool(not isTrue(v)))
-        case filter.Length: return length(v)
-        case filter.Utf8ByteLength: return utf8ByteLength(v)
-        case filter.Keys: return keys(v, true)
-        case filter.KeysUnsorted: return keys(v, false)
-        case filter.TypeName: return Ok(value.String(typeName(v)))
-        case filter.ToString: return Ok(value.String(toText(v)))
-        case filter.ToJson: return Ok(value.String(json(v)))
-        case filter.FromJson: return fromJson(v)
-        case filter.ToNumber: return toNumber(v)
-        case filter.Sort: return sort(v)
-        case filter.Unique: return unique(v)
-        case filter.Reverse: return reverse(v)
-        case filter.Min: return least(v)
-        case filter.Max: return most(v)
-        case filter.Add: return add(v)
-        case filter.Floor: return rounded(v, fn(x) = f64.floor(x))
-        case filter.Ceil: return rounded(v, fn(x) = f64.ceil(x))
-        case filter.Round: return rounded(v, fn(x) = math.round(x))
-        case filter.Sqrt: return rounded(v, fn(x) = f64.sqrt(x))
-        case filter.Abs: return absolute(v)
+        case filter.Negate: return negate(given)
+        case filter.Not: return Ok(value.Bool(not isTrue(given)))
+        case filter.Length: return length(given)
+        case filter.Utf8ByteLength: return utf8ByteLength(given)
+        case filter.Keys: return keys(given, true)
+        case filter.KeysUnsorted: return keys(given, false)
+        case filter.TypeName: return Ok(value.String(typeName(given)))
+        case filter.ToString: return Ok(value.String(toText(given)))
+        case filter.ToJson: return Ok(value.String(json(given)))
+        case filter.FromJson: return fromJson(given)
+        case filter.ToNumber: return toNumber(given)
+        case filter.Sort: return sort(given)
+        case filter.Unique: return unique(given)
+        case filter.Reverse: return reverse(given)
+        case filter.Min: return least(given)
+        case filter.Max: return most(given)
+        case filter.Add: return add(given)
+        case filter.Floor: return rounded(given, fn(x) = f64.floor(x))
+        case filter.Ceil: return rounded(given, fn(x) = f64.ceil(x))
+        case filter.Round: return rounded(given, fn(x) = math.round(x))
+        case filter.Sqrt: return rounded(given, fn(x) = f64.sqrt(x))
+        case filter.Abs: return absolute(given)
         case filter.AsciiDowncase:
-            return changedText(v, "explode input must be a string", fn(s) = s.toLowerAscii())
+            return changedText(given, "explode input must be a string", fn(s) = s.toLowerAscii())
         case filter.AsciiUpcase:
-            return changedText(v, "explode input must be a string", fn(s) = s.toUpperAscii())
-        case filter.Trim: return changedText(v, "trim input must be a string", fn(s) = s.trim())
+            return changedText(given, "explode input must be a string", fn(s) = s.toUpperAscii())
+        case filter.Trim: return changedText(given, "trim input must be a string", fn(s) = s.trim())
         case filter.TrimStart:
-            return changedText(v, "trim input must be a string", fn(s) = s.trimStart())
+            return changedText(given, "trim input must be a string", fn(s) = s.trimStart())
         case filter.TrimEnd:
-            return changedText(v, "trim input must be a string", fn(s) = s.trimEnd())
-        case filter.Explode: return explode(v)
-        case filter.Implode: return implode(v)
-        case filter.ToEntries: return toEntries(v)
-        case filter.FromEntries: return fromEntries(v)
-        case filter.Fail: return Err(v)
+            return changedText(given, "trim input must be a string", fn(s) = s.trimEnd())
+        case filter.Explode: return explode(given)
+        case filter.Implode: return implode(given)
+        case filter.ToEntries: return toEntries(given)
+        case filter.FromEntries: return fromEntries(given)
+        case filter.Fail: return Err(given)
 
-fn typeName(v: value.Value) -> string:
-    match v:
+fn typeName(given: value.Value) -> string:
+    match given:
         case value.Null: return "null"
         case value.Bool(_): return "boolean"
         case value.Number(_) | value.Literal(_): return "number"
@@ -56,65 +56,65 @@ fn typeName(v: value.Value) -> string:
         case value.Array(_): return "array"
         case value.Object(_): return "object"
 
-fn json(v: value.Value) -> string:
-    return textOf(value.write(v))
+fn json(given: value.Value) -> string:
+    return textOf(value.write(given))
 
-fn fromJson(v: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+fn fromJson(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.String(text): return parsed(text)
-        case _: return failure(described(v) + " only strings can be parsed")
+        case _: return failure(described(given) + " only strings can be parsed")
 
-fn sort(v: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+fn sort(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.Array(items): return Ok(value.Array(inOrder(items)))
-        case _: return failure(described(v) + " cannot be sorted, as it is not an array")
+        case _: return failure(described(given) + " cannot be sorted, as it is not an array")
 
-fn least(v: value.Value) -> Result[value.Value, value.Value]:
-    return leastBy(v, v)
+fn least(given: value.Value) -> Result[value.Value, value.Value]:
+    return leastBy(given, given)
 
-fn most(v: value.Value) -> Result[value.Value, value.Value]:
-    return mostBy(v, v)
+fn most(given: value.Value) -> Result[value.Value, value.Value]:
+    return mostBy(given, given)
 
-fn add(v: value.Value) -> Result[value.Value, value.Value]:
-    items = try valuesOf(v)
+fn add(given: value.Value) -> Result[value.Value, value.Value]:
+    items = try valuesOf(given)
     return sumOfFirst(items, len(items))
 
-fn rounded(v: value.Value, change: fn(f64) -> f64) -> Result[value.Value, value.Value]:
-    size = toFloat(v)
+fn rounded(given: value.Value, change: fn(f64) -> f64) -> Result[value.Value, value.Value]:
+    size = toFloat(given)
     if size is None:
-        return failure(described(v) + " number required")
+        return failure(described(given) + " number required")
     return Ok(value.Number(change(size.value)))
 
 fn changedText(
-    v: value.Value, message: string, change: fn(string) -> string
+    given: value.Value, message: string, change: fn(string) -> string
 ) -> Result[value.Value, value.Value]:
-    match v:
+    match given:
         case value.String(text): return Ok(value.String(change(text)))
         case _: return failure(message)
 
-fn explode(v: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+fn explode(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.String(text): return Ok(value.Array([numberOf(c.code) for c in text.chars()]))
         case _: return failure("explode input must be a string")
 
 fn numberOf(n: int) -> value.Value:
     return value.Number(f64(n))
 
-fn implode(v: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+fn implode(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.Array(items): return implodedFirst(items, len(items))
         case _: return failure("implode input must be an array")
 
-fn toEntries(v: value.Value) -> Result[value.Value, value.Value]:
-    names = try keys(v, false)
-    items = try valuesOf(v)
+fn toEntries(given: value.Value) -> Result[value.Value, value.Value]:
+    names = try keys(given, false)
+    items = try valuesOf(given)
     match names:
         case value.Array(found):
             return Ok(value.Array([entry(found[i], items[i]) for i in range(len(items))]))
         case _: return Ok(value.Null)
 
-fn fromEntries(v: value.Value) -> Result[value.Value, value.Value]:
-    items = try valuesOf(v)
+fn fromEntries(given: value.Value) -> Result[value.Value, value.Value]:
+    items = try valuesOf(given)
     return Ok(value.Object(value.joined(try membersOfFirst(items, len(items)))))
 
 law entriesComeBack():
@@ -129,68 +129,68 @@ fn membersOfFirst(items: List[value.Value], n: int) -> Result[List[value.Member]
     before = try membersOfFirst(items, n - 1)
     return Ok(before + [try memberOf(items[n - 1])])
 
-fn negate(v: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+fn negate(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.Number(size): return Ok(value.Number(0.0 - size))
         case value.Literal(digits):
             if digits.startsWith("-"):
                 return Ok(value.Literal(digits.trimPrefix("-")))
-            return Ok(v) if isZero(v) else Ok(value.Literal("-" + digits))
-        case _: return failure(described(v) + " cannot be negated")
+            return Ok(given) if isZero(given) else Ok(value.Literal("-" + digits))
+        case _: return failure(described(given) + " cannot be negated")
 
-fn isZero(v: value.Value) -> bool:
-    size = toFloat(v)
+fn isZero(given: value.Value) -> bool:
+    size = toFloat(given)
     return size is Some and size.value >= 0.0 and size.value <= 0.0
 
-fn length(v: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+fn length(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.Null: return Ok(value.Number(0.0))
-        case value.Bool(_): return failure(described(v) + " has no length")
+        case value.Bool(_): return failure(described(given) + " has no length")
         case value.Number(_) | value.Literal(_):
-            return negate(v) if json(v).startsWith("-") else Ok(v)
+            return negate(given) if json(given).startsWith("-") else Ok(given)
         case value.String(text): return Ok(numberOf(len(text.chars())))
         case value.Array(items): return Ok(numberOf(len(items)))
         case value.Object(members): return Ok(numberOf(len(members)))
 
-fn utf8ByteLength(v: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+fn utf8ByteLength(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.String(text): return Ok(numberOf(len(text.bytes)))
-        case _: return failure(described(v) + " only strings have UTF-8 byte length")
+        case _: return failure(described(given) + " only strings have UTF-8 byte length")
 
-fn keys(v: value.Value, areSorted: bool) -> Result[value.Value, value.Value]:
-    match v:
+fn keys(given: value.Value, areSorted: bool) -> Result[value.Value, value.Value]:
+    match given:
         case value.Array(items): return Ok(value.Array([numberOf(i) for i in range(len(items))]))
         case value.Object(members):
             ordered = value.sorted(members) if areSorted else members
             return Ok(value.Array([value.String(m.name) for m in ordered]))
-        case _: return failure(described(v) + " has no keys")
+        case _: return failure(described(given) + " has no keys")
 
-fn toText(v: value.Value) -> string:
-    match v:
+fn toText(given: value.Value) -> string:
+    match given:
         case value.String(text): return text
-        case _: return json(v)
+        case _: return json(given)
 
 fn textOf(s: bytes) -> string:
     return string.fromValid(s) if string.isText(s) else ""
 
 fn parsed(text: string) -> Result[value.Value, value.Value]:
-    s = text.bytes
-    match value.next(s, 0):
-        case value.Found(v, end):
-            if value.next(s, end) is value.End:
-                return Ok(v)
+    content = text.bytes
+    match value.next(content, 0):
+        case value.Found(given, end):
+            if value.next(content, end) is value.End:
+                return Ok(given)
             return failure("Unexpected extra JSON values (while parsing '" + text + "')")
         case value.End: return failure("Expected JSON value (while parsing '" + text + "')")
         case value.Malformed(_): return failure("Invalid JSON (while parsing '" + text + "')")
 
-fn toNumber(v: value.Value) -> Result[value.Value, value.Value]:
-    match v:
-        case value.Number(_) | value.Literal(_): return Ok(v)
+fn toNumber(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Number(_) | value.Literal(_): return Ok(given)
         case value.String(text):
             if isNumber(text):
                 return Ok(value.number(text.trimPrefix("+")))
-            return failure(described(v) + " cannot be parsed as a number")
-        case _: return failure(described(v) + " cannot be parsed as a number")
+            return failure(described(given) + " cannot be parsed as a number")
+        case _: return failure(described(given) + " cannot be parsed as a number")
 
 fn isNumber(s: bytes) -> bool:
     return f64.canParse(s) and all(c in "0123456789+-.eE" for c in s)
@@ -221,11 +221,11 @@ fn merged(a: List[Entry], b: List[Entry]) -> List[Entry]:
         return [b[0]] + merged(a, b[1:])
     return [a[0]] + merged(a[1:], b)
 
-fn unique(v: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+fn unique(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.Array(items):
             return Ok(value.Array([g[0].item for g in groups(sortedEntries(items, items))]))
-        case _: return failure(described(v) + " cannot be sorted, as it is not an array")
+        case _: return failure(described(given) + " cannot be sorted, as it is not an array")
 
 fn groups(entries: List[Entry]) -> found: List[List[Entry]]:
     decreases len(entries)
@@ -240,18 +240,18 @@ fn groups(entries: List[Entry]) -> found: List[List[Entry]]:
         return before[:len(before) - 1] + [before[len(before) - 1] + [entries[n - 1]]]
     return before + [[entries[n - 1]]]
 
-fn reverse(v: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+fn reverse(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
         case value.Null: return Ok(value.Array([]))
         case value.Array(items): return Ok(value.Array(items.reverse()))
         case _:
-            count = try length(v)
+            count = try length(given)
             if count == value.Number(0.0):
                 return Ok(value.Array([]))
-            return index(v, try minus(count, value.Number(1.0)))
+            return index(given, try minus(count, value.Number(1.0)))
 
-fn index(v: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
-    match (v, key):
+fn index(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    match (given, key):
         case(value.Object(members), value.String(name)):
             return Ok(memberOr(members, name, value.Null))
         case(value.Null, value.String(_) | value.Number(_) | value.Literal(_)):
@@ -259,11 +259,11 @@ fn index(v: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
         case(value.Array(items), value.Number(_) | value.Literal(_)):
             return Ok(itemAt(items, wholeOf(key)))
         case _:
-            return failure("Cannot index " + typeName(v) + " with " + described(key))
+            return failure("Cannot index " + typeName(given) + " with " + described(key))
 
-fn wholeOf(v: value.Value) -> n: int:
+fn wholeOf(given: value.Value) -> n: int:
     ensure -largestInt - 1 <= n <= largestInt
-    size = toFloat(v)
+    size = toFloat(given)
     return 0 if size is None else whole(size.value)
 
 fn whole(x: f64) -> n: int:
@@ -291,8 +291,8 @@ fn minus(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
             return Ok(value.Array([x for x in xs if not has(ys, x)]))
         case _: return calculated(a, b, "subtracted", fn(x, y) = x - y)
 
-fn has(items: List[value.Value], v: value.Value) -> bool:
-    return any(value.order(x, v) is value.Same for x in items)
+fn has(items: List[value.Value], given: value.Value) -> bool:
+    return any(value.order(x, given) is value.Same for x in items)
 
 fn calculated(
     a: value.Value, b: value.Value, what: string, of: fn(f64, f64) -> f64
@@ -306,11 +306,11 @@ fn calculated(
 fn refused(a: value.Value, b: value.Value, what: string) -> Result[value.Value, value.Value]:
     return failure(described(a) + " and " + described(b) + " cannot be " + what)
 
-fn leastBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
-    match (v, by):
+fn leastBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match (given, by):
         case(value.Array(items), value.Array(found)):
             return Ok(itemAt(items, leastPlace(found, min(len(items), len(found)))))
-        case _: return refused(v, by, "iterated over")
+        case _: return refused(given, by, "iterated over")
 
 fn leastPlace(keys: List[value.Value], n: int) -> at: int:
     decreases n
@@ -320,11 +320,11 @@ fn leastPlace(keys: List[value.Value], n: int) -> at: int:
     before = leastPlace(keys, n - 1)
     return n - 1 if value.order(keys[n - 1], keys[before]) is value.Before else before
 
-fn mostBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
-    match (v, by):
+fn mostBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match (given, by):
         case(value.Array(items), value.Array(found)):
             return Ok(itemAt(items, mostPlace(found, min(len(items), len(found)))))
-        case _: return refused(v, by, "iterated over")
+        case _: return refused(given, by, "iterated over")
 
 fn mostPlace(keys: List[value.Value], n: int) -> at: int:
     decreases n
@@ -334,11 +334,11 @@ fn mostPlace(keys: List[value.Value], n: int) -> at: int:
     before = mostPlace(keys, n - 1)
     return before if value.order(keys[n - 1], keys[before]) is value.Before else n - 1
 
-fn valuesOf(v: value.Value) -> Result[List[value.Value], value.Value]:
-    match v:
+fn valuesOf(given: value.Value) -> Result[List[value.Value], value.Value]:
+    match given:
         case value.Array(items): return Ok(items)
         case value.Object(members): return Ok([m.value for m in members])
-        case _: return Err(value.String("Cannot iterate over " + described(v)))
+        case _: return Err(value.String("Cannot iterate over " + described(given)))
 
 fn sumOfFirst(items: List[value.Value], n: int) -> Result[value.Value, value.Value]:
     decreases n
@@ -350,14 +350,14 @@ fn plus(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
     match (a, b):
         case(value.Null, _): return Ok(b)
         case(_, value.Null): return Ok(a)
-        case(value.String(s), value.String(t)): return Ok(value.String(s + t))
+        case(value.String(first), value.String(second)): return Ok(value.String(first + second))
         case(value.Array(xs), value.Array(ys)): return Ok(value.Array(xs + ys))
         case(value.Object(ms), value.Object(ns)):
             return Ok(value.Object(value.joined(ms + ns)))
         case _: return calculated(a, b, "added", fn(x, y) = x + y)
 
-fn absolute(v: value.Value) -> Result[value.Value, value.Value]:
-    return negate(v) if value.order(v, value.Number(0.0)) is value.Before else Ok(v)
+fn absolute(given: value.Value) -> Result[value.Value, value.Value]:
+    return negate(given) if value.order(given, value.Number(0.0)) is value.Before else Ok(given)
 
 fn implodedFirst(items: List[value.Value], n: int) -> Result[value.Value, value.Value]:
     decreases n
@@ -372,11 +372,11 @@ fn implodedFirst(items: List[value.Value], n: int) -> Result[value.Value, value.
     found = char.from(whole(size.value))
     return plus(before, value.String(found.value.text() if found is Some else "�"))
 
-fn entry(key: value.Value, v: value.Value) -> value.Value:
-    return value.Object([value.Member("key", key), value.Member("value", v)])
+fn entry(key: value.Value, given: value.Value) -> value.Value:
+    return value.Object([value.Member("key", key), value.Member("value", given)])
 
-fn memberOf(v: value.Value) -> Result[value.Member, value.Value]:
-    match v:
+fn memberOf(given: value.Value) -> Result[value.Member, value.Value]:
+    match given:
         case value.Object(members):
             name = firstTrue(members, ["key", "Key", "name", "Name"], 0)
             item = memberOr(members, "value", memberOr(members, "Value", value.Null))
@@ -385,7 +385,7 @@ fn memberOf(v: value.Value) -> Result[value.Member, value.Value]:
                 case _: return Err(value.String("Cannot use " + described(name) + " as object key"))
         case value.Null: return Err(value.String("Cannot use null (null) as object key"))
         case _:
-            return Err(value.String("Cannot index " + typeName(v) + " with string (\"key\")"))
+            return Err(value.String("Cannot index " + typeName(given) + " with string (\"key\")"))
 
 fn firstTrue(members: List[value.Member], names: List[string], i: int) -> value.Value:
     decreases len(names) - i
@@ -425,10 +425,10 @@ fn binary(
         case filter.MinBy: return leastBy(a, b)
         case filter.MaxBy: return mostBy(a, b)
 
-fn flatten(v: value.Value, depth: value.Value) -> Result[value.Value, value.Value]:
+fn flatten(given: value.Value, depth: value.Value) -> Result[value.Value, value.Value]:
     if value.order(depth, value.Number(0.0)) is value.Before:
         return failure("flatten depth must not be negative")
-    items = try valuesOf(v)
+    items = try valuesOf(given)
     return Ok(value.Array(flat(items, len(items), wholeOf(depth))))
 
 fn times(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
@@ -489,8 +489,8 @@ fn remainder(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]
 fn distance(n: int) -> int:
     return -n if n < 0 else n
 
-fn hasKey(v: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
-    match (v, key):
+fn hasKey(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    match (given, key):
         case(value.Object(members), value.String(name)):
             return Ok(value.Bool(value.member(members, name) is Some))
         case(value.Array(items), value.Number(_) | value.Literal(_)):
@@ -499,7 +499,7 @@ fn hasKey(v: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
             return Ok(value.Bool(false))
         case _:
             return failure(
-                "Cannot check whether " + typeName(v) + " has a " + typeName(key) + " key"
+                "Cannot check whether " + typeName(given) + " has a " + typeName(key) + " key"
             )
 
 fn contains(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
@@ -512,7 +512,7 @@ fn contains(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
 fn isIn(b: value.Value, a: value.Value) -> bool:
     decreases size(b)
     match (a, b):
-        case(value.String(s), value.String(t)): return s.contains(t)
+        case(value.String(first), value.String(second)): return first.contains(second)
         case(value.Array(xs), value.Array(ys)): return all(any(isIn(y, x) for x in xs) for y in ys)
         case(value.Object(ms), value.Object(ns)):
             return all(any(m.name == n.name and isIn(n.value, m.value) for m in ms) for n in ns)
@@ -529,8 +529,8 @@ fn flat(items: List[value.Value], n: int, depth: int) -> List[value.Value]:
             return flat(items, n - 1, depth) + [items[n - 1]]
         case _: return flat(items, n - 1, depth) + [items[n - 1]]
 
-fn join(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
-    items = try valuesOf(v)
+fn join(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    items = try valuesOf(given)
     found = try joinedFirst(items, by, len(items))
     return Ok(found if isTrue(found) else value.String(""))
 
@@ -545,14 +545,14 @@ fn joinedFirst(
     before = try joinedFirst(items, by, n - 1)
     return plus(try plus(before, by), wordOf(items[n - 1]))
 
-fn wordOf(v: value.Value) -> value.Value:
-    match v:
+fn wordOf(given: value.Value) -> value.Value:
+    match given:
         case value.Null: return value.String("")
-        case value.Bool(_) | value.Number(_) | value.Literal(_): return value.String(json(v))
-        case _: return v
+        case value.Bool(_) | value.Number(_) | value.Literal(_): return value.String(json(given))
+        case _: return given
 
-fn split(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
-    match (v, by):
+fn split(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match (given, by):
         case(value.String(text), value.String(gap)):
             if text == "":
                 return Ok(value.Array([]))
@@ -561,57 +561,57 @@ fn split(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
             return Ok(value.Array([value.String(part) for part in text.split(gap)]))
         case _: return failure("split input and separator must be strings")
 
-fn startsWith(v: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
-    match (v, part):
+fn startsWith(given: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
+    match (given, part):
         case(value.String(text), value.String(start)): return Ok(value.Bool(text.startsWith(start)))
         case _: return failure("startswith() requires string inputs")
 
-fn endsWith(v: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
-    match (v, part):
+fn endsWith(given: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
+    match (given, part):
         case(value.String(text), value.String(end)): return Ok(value.Bool(text.endsWith(end)))
         case _: return failure("endswith() requires string inputs")
 
-fn trimPrefix(v: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
-    match (v, part):
+fn trimPrefix(given: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
+    match (given, part):
         case(value.String(text), value.String(start)):
             return Ok(value.String(text.trimPrefix(start)))
         case _: return failure("startswith() requires string inputs")
 
-fn trimSuffix(v: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
-    match (v, part):
+fn trimSuffix(given: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
+    match (given, part):
         case(value.String(text), value.String(end)): return Ok(value.String(text.trimSuffix(end)))
         case _: return failure("endswith() requires string inputs")
 
-fn sortBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
-    match (v, by):
+fn sortBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match (given, by):
         case(value.Array(items), value.Array(found)):
             return Ok(value.Array([e.item for e in sortedEntries(items, found)]))
-        case _: return refused(v, by, "sorted, as they are not both arrays")
+        case _: return refused(given, by, "sorted, as they are not both arrays")
 
-fn groupBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
-    match (v, by):
+fn groupBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match (given, by):
         case(value.Array(items), value.Array(found)):
             return Ok(
                 value.Array(
                     [value.Array([e.item for e in g]) for g in groups(sortedEntries(items, found))]
                 )
             )
-        case _: return refused(v, by, "sorted, as they are not both arrays")
+        case _: return refused(given, by, "sorted, as they are not both arrays")
 
-fn uniqueBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
-    match (v, by):
+fn uniqueBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match (given, by):
         case(value.Array(items), value.Array(found)):
             return Ok(value.Array([g[0].item for g in groups(sortedEntries(items, found))]))
-        case _: return refused(v, by, "sorted, as they are not both arrays")
+        case _: return refused(given, by, "sorted, as they are not both arrays")
 
-fn isTrue(v: value.Value) -> bool:
-    match v:
+fn isTrue(given: value.Value) -> bool:
+    match given:
         case value.Null: return false
         case value.Bool(isTrue): return isTrue
         case _: return true
 
-fn toFloat(v: value.Value) -> Option[f64]:
-    match v:
+fn toFloat(given: value.Value) -> Option[f64]:
+    match given:
         case value.Number(size): return Some(size)
         case value.Literal(digits): return Some(value.toFloat(digits))
         case _: return None
@@ -619,14 +619,16 @@ fn toFloat(v: value.Value) -> Option[f64]:
 fn failure(message: string) -> Result[value.Value, value.Value]:
     return Err(value.String(message))
 
-fn described(v: value.Value) -> string:
-    return typeName(v) + " (" + shortened(json(v)) + ")"
+fn described(given: value.Value) -> string:
+    return typeName(given) + " (" + shortened(json(given)) + ")"
 
 fn shortened(text: string) -> string:
-    s = text.bytes
-    if len(s) <= mostShown:
+    content = text.bytes
+    if len(content) <= mostShown:
         return text
-    return textOf(s[:characterStart(s, mostShown - 4)]) + "..." + textOf(s[len(s) - 1:])
+    return textOf(content[:characterStart(content, mostShown - 4)])
+        + "..."
+        + textOf(content[len(content) - 1:])
 
 law longValuesAreCutShort():
     ensure shortened("\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"") == "\"xxxxxxxxxxxxxxxxxxxxxxxx...\""
@@ -639,8 +641,10 @@ fn characterStart(s: bytes, at: int) -> start: int:
         return max(at, 0)
     return characterStart(s, at - 1) if 0x80 <= s[at] < 0xc0 else at
 
-fn slice(v: value.Value, start: value.Value, end: value.Value) -> Result[value.Value, value.Value]:
-    match v:
+fn slice(
+    given: value.Value, start: value.Value, end: value.Value
+) -> Result[value.Value, value.Value]:
+    match given:
         case value.Null: return Ok(value.Null)
         case value.Array(items):
             if not (isBound(start) and isBound(end)):
@@ -655,7 +659,7 @@ fn slice(v: value.Value, start: value.Value, end: value.Value) -> Result[value.V
             return Ok(value.String(joined(cs[from:max(from, endOf(end, len(cs)))])))
         case _:
             bounds = value.Object([value.Member("start", start), value.Member("end", end)])
-            return failure("Cannot index " + typeName(v) + " with " + described(bounds))
+            return failure("Cannot index " + typeName(given) + " with " + described(bounds))
 
 law partsAreTaken():
     items = [value.Null, value.Bool(true), value.Bool(false)]
@@ -664,17 +668,17 @@ law partsAreTaken():
     ensure slice(value.Array(items), value.Null, value.Null) == Ok(value.Array(items))
     ensure slice(value.String("aéb"), value.Null, value.Null) == Ok(value.String("aéb"))
 
-fn isBound(v: value.Value) -> bool:
-    return v is value.Null or toFloat(v) is Some
+fn isBound(given: value.Value) -> bool:
+    return given is value.Null or toFloat(given) is Some
 
-fn startOf(v: value.Value, count: int) -> at: int:
+fn startOf(given: value.Value, count: int) -> at: int:
     ensure 0 <= count implies 0 <= at <= count
-    size = toFloat(v)
+    size = toFloat(given)
     return 0 if size is None else within(whole(f64.floor(size.value)), count)
 
-fn endOf(v: value.Value, count: int) -> at: int:
+fn endOf(given: value.Value, count: int) -> at: int:
     ensure 0 <= count implies 0 <= at <= count
-    size = toFloat(v)
+    size = toFloat(given)
     return max(count, 0) if size is None else within(whole(f64.ceil(size.value)), count)
 
 fn within(i: int, count: int) -> at: int:
