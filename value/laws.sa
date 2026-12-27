@@ -1,0 +1,134 @@
+proof valuesFollowEachOther():
+    pass
+
+proof joinedInSteps(a: List[Member], b: List[Member]):
+    joinedSteps(a, b)
+
+lemma joinedSteps(a: List[Member], b: List[Member]):
+    ensure joined(joined(a) + b) == joined(a + b)
+    decreases len(b)
+    if len(b) > 0:
+        before = b[:len(b) - 1]
+        last = b[len(b) - 1]
+        joinedSteps(a, before)
+        joinedStep(joined(a) + before, last)
+        assert joined(a) + b == (joined(a) + before) + [last]
+        assert a + b == (a + before) + [last]
+    else:
+        joinedIdempotent(a)
+
+lemma joinedIdempotent(a: List[Member]):
+    ensure joined(joined(a)) == joined(a)
+    decreases len(a)
+    joinedNamesApart(a)
+    joinedOfDistinct(joined(a))
+
+lemma joinedNamesApart(xs: List[Member]):
+    ensure namesApart(joined(xs))
+    decreases len(xs)
+    if len(xs) > 0:
+        before = xs[:len(xs) - 1]
+        last = xs[len(xs) - 1]
+        assert xs == before + [last]
+        joinedNamesApart(before)
+        putNamesApart(joined(before), last.name, last.value)
+        joinedStep(before, last)
+    else:
+        assert joined(xs) == []
+
+fn namesApart(xs: List[Member]) -> bool:
+    return all(all(xs[i].name != xs[j].name for i in range(j)) for j in range(len(xs)))
+
+lemma putNamesApart(xs: List[Member], name: string, value: Value):
+    require namesApart(xs)
+    ensure namesApart(put(xs, name, value))
+    decreases len(xs)
+    if len(xs) == 0:
+        assert put(xs, name, value) == [Member(name, value)]
+    elif xs[0].name == name:
+        assert put(xs, name, value) == [Member(name, value)] + xs[1:]
+        assert namesApart(xs[1:])
+    else:
+        assert put(xs, name, value) == [xs[0]] + put(xs[1:], name, value)
+        assert namesApart(xs[1:])
+        assert all(xs[0].name != xs[j].name for j in range(1, len(xs)))
+        assert all(xs[0].name != xs[1:][k].name for k in range(len(xs) - 1)):
+            assert xs[1:][k] == xs[k + 1]
+        putNamesApart(xs[1:], name, value)
+        putNamesAreKnown(xs[1:], name, value)
+        assert all(
+            xs[0].name != put(xs[1:], name, value)[i].name
+            for i in range(len(put(xs[1:], name, value)))
+        )
+        assert namesApart(put(xs, name, value))
+
+lemma putNamesAreKnown(xs: List[Member], name: string, value: Value):
+    ensure all(
+        put(xs, name, value)[i].name == name
+            or any(put(xs, name, value)[i].name == m.name for m in xs)
+        for i in range(len(put(xs, name, value)))
+    )
+    decreases len(xs)
+    pass
+
+lemma joinedOfDistinct(xs: List[Member]):
+    require namesApart(xs)
+    ensure joined(xs) == xs
+    decreases len(xs)
+    if len(xs) > 0:
+        before = xs[:len(xs) - 1]
+        last = xs[len(xs) - 1]
+        assert xs == before + [last]
+        assert namesApart(before)
+        joinedOfDistinct(before)
+        assert all(before[i].name != last.name for i in range(len(before)))
+        putAppends(before, last.name, last.value)
+        joinedStep(before, last)
+    else:
+        assert joined(xs) == []
+
+proof lastMemberCounts():
+    pass
+
+proof numbersAreKept():
+    assert decimal("1.50") == Decimal(false, "150", -2)
+
+proof zerosAheadAreLeftOut():
+    pass
+
+proof largeNumbersHaveAnExponent():
+    pass
+
+proof smallNumbersHaveAnExponent():
+    pass
+
+proof ordersOfValues():
+    decimalsOfOne()
+    decimalsOfMinusHundred()
+    arraysOfTwoAndOne()
+
+lemma decimalsOfOne():
+    ensure orderOfDecimals(decimal("1.0"), decimal("1")) is Same
+    pass
+
+lemma decimalsOfMinusHundred():
+    ensure orderOfDecimals(decimal("-1e2"), decimal("-99")) is Before
+    assert decimal("-1e2") == Decimal(true, "1", 2)
+    assert decimal("-99") == Decimal(true, "99", 0)
+
+lemma arraysOfTwoAndOne():
+    ensure order(Array([Null, Null]), Array([Null])) is After
+    two = [Null, Null]
+    single = [Null]
+    assert withSortedNames(Null) == Null
+    assert withSortedNames(Array(two)) == Array(two)
+    assert withSortedNames(Array(single)) == Array(single)
+    assert orderOfSorted(Null, Null) is Same
+    assert orderOfItems(two, single, 1) is After
+    assert orderOfItems(two, single, 0) is After
+
+proof textsAreEscaped():
+    pass
+
+proof arraysAreIndented():
+    pass

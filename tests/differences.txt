@@ -1,0 +1,3 @@
+tojson | fromjson
+map(try implode catch .)
+try fromjson catch .

@@ -1,0 +1,206 @@
+use value
+
+impl inOrder(items: List[value.Value]) -> List[value.Value]:
+    return [e.item.clone() for e in sortedEntries(items, items)]
+
+impl sortedEntries(items: List[value.Value], by: List[value.Value]) -> List[Entry]:
+    return sortedByKey(
+        [Entry(by[i].clone(), items[i].clone()) for i in range(min(len(items), len(by)))]
+    )
+
+impl sortedByKey(move entries: List[Entry]) -> List[Entry]:
+    decreases len(entries)
+    half = len(entries) // 2
+    if half <= 0:
+        return entries
+    mut source = entries
+    mut left: List[Entry] = []
+    mut right: List[Entry] = []
+    mut i = 0
+    while i < half:
+        invariant left == entries[:i]
+        invariant i <= half
+        invariant len(source) == len(entries)
+        invariant all(source[k] == entries[k] for k in range(i, len(source)))
+        decreases half - i
+        proof:
+            assert source[i] == entries[i]
+            replaceTail(source, i, Entry(value.Null, value.Null))
+        taken = source[i].replace(Entry(value.Null, value.Null))
+        left.push(taken)
+        i += 1
+    mut j = half
+    while j < len(source):
+        invariant right == entries[half:j]
+        invariant half <= j
+        invariant j <= len(source)
+        invariant len(source) == len(entries)
+        invariant all(source[k] == entries[k] for k in range(j, len(source)))
+        decreases len(source) - j
+        proof:
+            assert source[j] == entries[j]
+            replaceTail(source, j, Entry(value.Null, value.Null))
+        taken = source[j].replace(Entry(value.Null, value.Null))
+        right.push(taken)
+        j += 1
+    return merged(sortedByKey(left), sortedByKey(right))
+
+lemma replaceTail(a: List[Entry], i: int, e: Entry):
+    require 0 <= i < len(a)
+    ensure set(a, i, e)[i + 1:] == a[i + 1:]
+    pass
+
+impl merged(move a: List[Entry], move b: List[Entry]) -> List[Entry]:
+    mut left = a
+    mut right = b
+    mut out: List[Entry] = []
+    mut i = 0
+    mut j = 0
+    while i < len(left) or j < len(right):
+        invariant out + merged(left[i:], right[j:]) == merged(a, b)
+        invariant i <= len(left) and j <= len(right)
+        decreases len(left) - i + len(right) - j
+        if i < len(left) and j < len(right):
+            if value.order(right[j].key, left[i].key) is value.Before:
+                proof:
+                    mergedTakesRight(left, right, i, j)
+                    replaceTail(right, j, Entry(value.Null, value.Null))
+                taken = right[j].replace(Entry(value.Null, value.Null))
+                out.push(taken)
+                j += 1
+            else:
+                proof:
+                    mergedTakesLeft(left, right, i, j)
+                    replaceTail(left, i, Entry(value.Null, value.Null))
+                taken = left[i].replace(Entry(value.Null, value.Null))
+                out.push(taken)
+                i += 1
+        elif i < len(left):
+            proof:
+                replaceTail(left, i, Entry(value.Null, value.Null))
+            taken = left[i].replace(Entry(value.Null, value.Null))
+            out.push(taken)
+            i += 1
+        else:
+            proof:
+                replaceTail(right, j, Entry(value.Null, value.Null))
+            taken = right[j].replace(Entry(value.Null, value.Null))
+            out.push(taken)
+            j += 1
+    return out
+
+lemma mergedTakesRight(a: List[Entry], b: List[Entry], i: int, j: int):
+    require 0 <= i and i < len(a) and 0 <= j and j < len(b)
+    require value.order(b[j].key, a[i].key) is value.Before
+    ensure merged(a[i:], b[j:]) == [b[j]] + merged(a[i:], b[j + 1:])
+    pass
+
+lemma mergedTakesLeft(a: List[Entry], b: List[Entry], i: int, j: int):
+    require 0 <= i and i < len(a) and 0 <= j and j < len(b)
+    require not value.order(b[j].key, a[i].key) is value.Before
+    ensure merged(a[i:], b[j:]) == [a[i]] + merged(a[i + 1:], b[j:])
+    pass
+
+impl unique(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Array(items):
+            return Ok(value.Array([g[0].item.clone() for g in groups(sortedEntries(items, items))]))
+        case _: return failure(described(given) + " cannot be sorted, as it is not an array")
+
+impl groups(entries: List[Entry]) -> found: List[List[Entry]]:
+    mut found: List[List[Entry]] = []
+    for i in range(len(entries)):
+        invariant found == groups(entries[:i])
+        if i > 0
+                and len(found) > 0
+                and value.order(entries[i - 1].key, entries[i].key) is value.Same:
+            found[len(found) - 1].push(entries[i].clone())
+        else:
+            found.push([entries[i].clone()])
+    return found
+
+impl leastBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Array(items):
+            match by:
+                case value.Array(found):
+                    return Ok(itemAt(items, leastPlace(found, min(len(items), len(found)))))
+                case _: return refused(given, by, "iterated over")
+        case _: return refused(given, by, "iterated over")
+
+impl leastPlace(keys: List[value.Value], n: int) -> int:
+    if n <= 1 or n > len(keys):
+        return 0
+    mut best = 0
+    mut i = 1
+    while i < n:
+        invariant 0 <= best < i
+        invariant i <= n
+        invariant leastPlace(keys, i) == best
+        decreases n - i
+        if value.order(keys[i], keys[best]) is value.Before:
+            best = i
+        i += 1
+    return best
+
+impl mostBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Array(items):
+            match by:
+                case value.Array(found):
+                    return Ok(itemAt(items, mostPlace(found, min(len(items), len(found)))))
+                case _: return refused(given, by, "iterated over")
+        case _: return refused(given, by, "iterated over")
+
+impl mostPlace(keys: List[value.Value], n: int) -> int:
+    if n <= 1 or n > len(keys):
+        return 0
+    mut best = 0
+    mut i = 1
+    while i < n:
+        invariant 0 <= best < i
+        invariant i <= n
+        invariant mostPlace(keys, i) == best
+        decreases n - i
+        if not value.order(keys[i], keys[best]) is value.Before:
+            best = i
+        i += 1
+    return best
+
+impl sortBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Array(items):
+            match by:
+                case value.Array(found):
+                    return Ok(value.Array([e.item.clone() for e in sortedEntries(items, found)]))
+                case _: return refused(given, by, "sorted, as they are not both arrays")
+        case _: return refused(given, by, "sorted, as they are not both arrays")
+
+impl groupBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Array(items):
+            match by:
+                case value.Array(found):
+                    return Ok(
+                        value.Array(
+                            [
+                                value.Array([e.item.clone() for e in g])
+                                for g in groups(sortedEntries(items, found))
+                            ]
+                        )
+                    )
+                case _: return refused(given, by, "sorted, as they are not both arrays")
+        case _: return refused(given, by, "sorted, as they are not both arrays")
+
+impl uniqueBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Array(items):
+            match by:
+                case value.Array(found):
+                    return Ok(
+                        value.Array(
+                            [g[0].item.clone() for g in groups(sortedEntries(items, found))]
+                        )
+                    )
+                case _: return refused(given, by, "sorted, as they are not both arrays")
+        case _: return refused(given, by, "sorted, as they are not both arrays")

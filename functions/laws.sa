@@ -1,0 +1,30 @@
+use value
+
+proof entriesComeBack():
+    pass
+
+proof equalKeysKeepTheirOrder():
+    yes = value.Bool(true)
+    first = Entry(yes, value.Null)
+    second = Entry(yes, yes)
+    third = Entry(value.Null, yes)
+    trueIsTrue()
+    nullIsBeforeTrue()
+    assert merged([second], [third]) == [third, second]
+    assert sortedByKey([second, third]) == [third, second]
+    assert merged([first], [second]) == [first, second]
+    assert merged([first], [third, second]) == [third, first, second]
+
+lemma trueIsTrue():
+    ensure value.order(value.Bool(true), value.Bool(true)) is value.Same
+    pass
+
+lemma nullIsBeforeTrue():
+    ensure value.order(value.Null, value.Bool(true)) is value.Before
+    pass
+
+proof longValuesAreCutShort():
+    pass
+
+proof partsAreTaken():
+    pass

@@ -1,0 +1,153 @@
+pub impl joined(move members: List[Member]) -> List[Member]:
+    if len(members) <= 16:
+        return joinedSmall(members)
+    return joinedLarge(members)
+
+fn joinedSmall(move members: List[Member]) -> List[Member]:
+    ensure result == joined(members)
+    mut rest = members
+    mut out: List[Member] = []
+    mut i = 0
+    while i < len(rest):
+        invariant 0 <= i and i <= len(rest)
+        invariant len(rest) == len(members)
+        invariant all(rest[j] == members[j] for j in range(i, len(rest)))
+        invariant out == joined(members[:i])
+        decreases len(rest) - i
+        proof:
+            assert i < len(members)
+            assert members[:i + 1] == members[:i] + [members[i]]
+            assert rest[i] == members[i]
+            joinedStep(members[:i], members[i])
+        match move rest[i].replace(Member("", Null)):
+            case Member(name, value):
+                out = put(out, name, value)
+        i += 1
+    return out
+
+lemma joinedStep(xs: List[Member], m: Member):
+    ensure joined(xs + [m]) == put(joined(xs), m.name, m.value)
+    pass
+
+fn joinedLarge(move members: List[Member]) -> List[Member]:
+    ensure result == joined(members)
+    mut rest = members
+    mut out: List[Member] = []
+    mut places: Map[string, int] = Map.new()
+    mut i = 0
+    while i < len(rest):
+        invariant 0 <= i and i <= len(rest)
+        invariant len(rest) == len(members)
+        invariant all(rest[j] == members[j] for j in range(i, len(rest)))
+        invariant out == joined(members[:i])
+        invariant all(out[j].name in places for j in range(len(out)))
+        invariant all(
+            0 <= e.value
+                and e.value < len(out)
+                and out[e.value].name == e.key
+                and all(out[j].name != e.key for j in range(e.value))
+            for e in places
+        )
+        decreases len(rest) - i
+        proof:
+            assert i < len(members)
+            assert members[:i + 1] == members[:i] + [members[i]]
+            assert rest[i] == members[i]
+            joinedStep(members[:i], members[i])
+        match move rest[i].replace(Member("", Null)):
+            case Member(name, value):
+                found = places.get(name)
+                if found is Some:
+                    proof:
+                        assert all(out[k].name != name for k in range(found.value))
+                        assert out[found.value].name == name
+                        putReplaces(out, name, value, found.value)
+                        assert set(out, found.value, Member(name, value)) == joined(members[:i + 1])
+                    out[found.value] = Member(name, value)
+                else:
+                    proof:
+                        assert all(out[k].name != name for k in range(len(out)))
+                        putAppends(out, name, value)
+                        assert out + [Member(name, value)] == joined(members[:i + 1])
+                    places.add(name.clone(), len(out))
+                    out.push(Member(name, value))
+                    proof:
+                        assert places.has(name)
+                        assert all(places.has(out[j].name) for j in range(len(out) - 1))
+                        assert all(out[j].name in places for j in range(len(out)))
+                        assert all(
+                            0 <= e.value
+                                and e.value < len(out)
+                                and out[e.value].name == e.key
+                                and all(out[j].name != e.key for j in range(e.value))
+                            for e in places
+                        )
+        i += 1
+    return out
+
+lemma putReplaces(members: List[Member], name: string, value: Value, i: int):
+    require 0 <= i < len(members)
+    require members[i].name == name
+    require all(members[j].name != name for j in range(i))
+    ensure put(members, name, value) == set(members, i, Member(name, value))
+    decreases i
+    pass
+
+lemma putAppends(members: List[Member], name: string, value: Value):
+    require all(m.name != name for m in members)
+    ensure put(members, name, value) == members + [Member(name, value)]
+    decreases len(members)
+    pass
+
+pub impl put(move members: List[Member], move name: string, move value: Value) -> List[Member]:
+    mut result = members
+    mut i = 0
+    while i < len(result) and result[i].name != name:
+        invariant i <= len(result)
+        invariant result == members
+        invariant all(result[j].name != name for j in range(i))
+        decreases len(result) - i
+        i += 1
+    if i == len(result):
+        proof:
+            putAppends(members, name, value)
+        result.push(Member(name, value))
+        return result
+    proof:
+        putReplaces(members, name, value, i)
+    result[i] = Member(name, value)
+    return result
+
+pub impl member(members: List[Member], name: string) -> Option[view Value] from members:
+    mut i = 0
+    while i < len(members) and members[i].name != name:
+        invariant i <= len(members)
+        invariant all(members[j].name != name for j in range(i))
+        decreases len(members) - i
+        i += 1
+    if i == len(members):
+        proof:
+            memberNone(members, name)
+        return None
+    proof:
+        memberAt(members, name, i)
+    return Some(members[i].value)
+
+lemma memberNone(members: List[Member], name: string):
+    require all(m.name != name for m in members)
+    ensure member(members, name) == None
+    decreases len(members)
+    pass
+
+lemma memberAt(members: List[Member], name: string, i: int):
+    require 0 <= i < len(members)
+    require members[i].name == name
+    require all(members[j].name != name for j in range(i))
+    ensure member(members, name) == Some(members[i].value)
+    decreases i
+    pass
+
+pub impl sorted(move members: List[Member]) -> List[Member]:
+    mut result = members
+    result.sortBy(fn(m) = m.name)
+    return result

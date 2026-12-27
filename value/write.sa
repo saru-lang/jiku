@@ -1,0 +1,286 @@
+use std::encoding::json
+
+pub impl write(given: Value, style: Style) -> bytes:
+    mut out: bytes = []
+    if style.isSorted:
+        appendWritten(mut out, withSortedNames(given), style, firstLine(style))
+    else:
+        appendWritten(mut out, given, style, firstLine(style))
+    return out
+
+fn appendWritten(mut out: bytes, given: Value, style: Style, start: bytes):
+    ensure out == old(out) + written(given, style, start)
+    decreases size(given), 1, 0
+    match given:
+        case Null:
+            out.append("null")
+        case Bool(isTrue):
+            if isTrue:
+                out.append("true")
+            else:
+                out.append("false")
+        case Number(size):
+            out.append(floatText(size))
+        case Literal(digits):
+            out.append(digits)
+        case String(text):
+            appendQuoted(mut out, text, style.isAscii)
+        case Array(items):
+            if len(items) == 0:
+                out.append("[]")
+            else:
+                out.append("[")
+                inner = deeper(start, style)
+                appendItems(mut out, items, len(items), style, inner)
+                out.append(start)
+                out.append("]")
+        case Object(members):
+            if len(members) == 0:
+                out.append("{}")
+            else:
+                out.append("{")
+                inner = deeper(start, style)
+                appendMembers(mut out, members, len(members), style, inner)
+                out.append(start)
+                out.append("}")
+
+fn appendQuoted(mut out: bytes, text: string, isAscii: bool):
+    ensure out == old(out) + quoted(text, isAscii)
+    out.push('"')
+    if isAscii:
+        appendQuotedAscii(mut out, text.bytes)
+    else:
+        appendQuotedBytes(mut out, text.bytes)
+    out.push('"')
+
+fn appendQuotedAscii(mut out: bytes, s: bytes):
+    ensure out == old(out) + quotedFrom(s, 0, true)
+    mut i = 0
+    mut from = 0
+    while i < len(s):
+        invariant 0 <= from and from <= i and i <= len(s)
+        invariant out + s[from:i] + quotedFrom(s, i, true) == old(out) + quotedFrom(s, 0, true)
+        decreases len(s) - i
+        if s[i] < 0x80 and isPlainByte(s[i]):
+            proof:
+                quotedFromPlain(s, i, true)
+            i += 1
+        else:
+            out.append(s[from:i])
+            if s[i] < 0x80:
+                proof:
+                    quotedFromSmall(s, i, true)
+                appendEscaped(mut out, s[i])
+                i += 1
+            else:
+                proof:
+                    quotedFromLarge(s, i)
+                found = s.charAt(i)
+                appendEscapedCode(mut out, found.value)
+                i += max(found.size, 1)
+            from = i
+    out.append(s[from:i])
+
+fn isPlainByte(code: int) -> bool:
+    require 0 <= code and code < 256
+    ensure result == (code != 0x7f and json.inString(code) == [code])
+    return code != 0x7f and code != '"' and code != '\\' and code >= ' '
+
+lemma quotedFromPlain(s: bytes, at: int, isAscii: bool):
+    require 0 <= at and at < len(s)
+    require isPlainByte(s[at])
+    require not isAscii or s[at] < 0x80
+    ensure quotedFrom(s, at, isAscii) == [s[at]] + quotedFrom(s, at + 1, isAscii)
+    pass
+
+lemma quotedFromSmall(s: bytes, at: int, isAscii: bool):
+    require 0 <= at and at < len(s) and (s[at] < 0x80 or not isAscii)
+    ensure quotedFrom(s, at, isAscii)
+        == (json.inString(s[at]) if s[at] != 0x7f else "\\u007f") + quotedFrom(s, at + 1, isAscii)
+    pass
+
+fn appendEscaped(mut out: bytes, code: int):
+    require 0 <= code and code < 256
+    ensure out == old(out) + (json.inString(code) if code != 0x7f else "\\u007f")
+    if code == 0x7f:
+        out.append("\\u007f")
+        return
+    out.append(escapedByte(code))
+
+fn escapedByte(c: int) -> bytes:
+    require 0 <= c and c < 256
+    ensure result == json.inString(c)
+    if c == '"':
+        return "\\\""
+    if c == '\\':
+        return "\\\\"
+    if c == 10:
+        return "\\n"
+    if c == 13:
+        return "\\r"
+    if c == 9:
+        return "\\t"
+    mut out: bytes = []
+    if 0 <= c and c < ' ':
+        out.append("\\u00")
+        out.push(digitOf(c // 16))
+        out.push(digitOf(c % 16))
+        return out
+    out.push(c)
+    return out
+
+fn digitOf(d: int) -> int:
+    require 0 <= d and d < 16
+    if d < 10:
+        return '0' + d
+    return 'a' + d - 10
+
+lemma quotedFromLarge(s: bytes, at: int):
+    require 0 <= at and at < len(s) and s[at] >= 0x80
+    ensure quotedFrom(s, at, true)
+        == escaped(s.charAt(at).value) + quotedFrom(s, at + max(s.charAt(at).size, 1), true)
+    pass
+
+fn appendEscapedCode(mut out: bytes, code: int):
+    ensure out == old(out) + escaped(code)
+    if code < 0x10000:
+        out.append("\\u")
+        appendHexadecimal(mut out, code, 4)
+        return
+    above = code - 0x10000
+    out.append("\\u")
+    appendHexadecimal(mut out, 0xd800 + above // 1024, 4)
+    out.append("\\u")
+    appendHexadecimal(mut out, 0xdc00 + above % 1024, 4)
+
+fn appendHexadecimal(mut out: bytes, n: int, places: int):
+    ensure out == old(out) + hexadecimal(n, places)
+    decreases places
+    if places <= 0:
+        return
+    appendHexadecimal(mut out, n // 16, places - 1)
+    proof:
+        digitIsHexadecimalDigit(n % 16)
+    out.push(digitOf(n % 16))
+
+lemma digitIsHexadecimalDigit(d: int):
+    require 0 <= d and d < 16
+    ensure digitOf(d) == "0123456789abcdef"[d]
+    pass
+
+fn appendQuotedBytes(mut out: bytes, s: bytes):
+    ensure out == old(out) + quotedFrom(s, 0, false)
+    mut i = 0
+    mut from = 0
+    while i < len(s):
+        invariant 0 <= from and from <= i and i <= len(s)
+        invariant out + s[from:i] + quotedFrom(s, i, false) == old(out) + quotedFrom(s, 0, false)
+        decreases len(s) - i
+        if isPlainByte(s[i]):
+            proof:
+                quotedFromPlain(s, i, false)
+            i += 1
+        else:
+            out.append(s[from:i])
+            proof:
+                quotedFromSmall(s, i, false)
+            appendEscaped(mut out, s[i])
+            i += 1
+            from = i
+    out.append(s[from:i])
+
+fn appendItems(mut out: bytes, items: List[Value], n: int, style: Style, start: bytes):
+    ensure out == old(out) + itemsWritten(items, n, style, start)
+    decreases size(items), 0, max(n, 0)
+    if n <= 0 or n > len(items):
+        return
+    mut i = 0
+    while i < n:
+        invariant i <= n and i <= len(items)
+        invariant out == old(out) + itemsWritten(items, i, style, start)
+        decreases n - i
+        proof:
+            itemsWrittenStep(items, i, style, start)
+        if i > 0:
+            out.append(",")
+        out.append(start)
+        appendWritten(mut out, items[i], style, start)
+        i += 1
+
+lemma itemsWrittenStep(items: List[Value], i: int, style: Style, start: bytes):
+    require 0 <= i and i < len(items)
+    ensure itemsWritten(items, i + 1, style, start)
+        == itemsWritten(items, i, style, start)
+            + ("," if i > 0 else "")
+            + start
+            + written(items[i], style, start)
+    pass
+
+fn appendMembers(mut out: bytes, members: List[Member], n: int, style: Style, start: bytes):
+    ensure out == old(out) + membersWritten(members, n, style, start)
+    decreases size(members), 0, max(n, 0)
+    if n <= 0 or n > len(members):
+        return
+    mut i = 0
+    while i < n:
+        invariant i <= n and i <= len(members)
+        invariant out == old(out) + membersWritten(members, i, style, start)
+        decreases n - i
+        proof:
+            membersWrittenStep(members, i, style, start)
+        if i > 0:
+            out.append(",")
+        out.append(start)
+        appendQuoted(mut out, members[i].name, style.isAscii)
+        if style.indent is None:
+            out.append(":")
+        else:
+            out.append(": ")
+        appendWritten(mut out, members[i].value, style, start)
+        i += 1
+
+lemma membersWrittenStep(members: List[Member], i: int, style: Style, start: bytes):
+    require 0 <= i and i < len(members)
+    ensure membersWritten(members, i + 1, style, start)
+        == membersWritten(members, i, style, start)
+            + ("," if i > 0 else "")
+            + start
+            + quoted(members[i].name, style.isAscii)
+            + (":" if style.indent is None else ": ")
+            + written(members[i].value, style, start)
+    pass
+
+impl written(given: Value, style: Style, start: bytes) -> bytes:
+    mut out: bytes = []
+    appendWritten(mut out, given, style, start)
+    return out
+
+impl itemsWritten(items: List[Value], n: int, style: Style, start: bytes) -> bytes:
+    mut out: bytes = []
+    appendItems(mut out, items, n, style, start)
+    return out
+
+impl deeper(start: bytes, style: Style) -> bytes:
+    if style.indent is None:
+        return start.clone()
+    return f"{start}{style.indent.value}"
+
+impl membersWritten(members: List[Member], n: int, style: Style, start: bytes) -> bytes:
+    mut out: bytes = []
+    appendMembers(mut out, members, n, style, start)
+    return out
+
+impl quoted(text: string, isAscii: bool) -> bytes:
+    mut out: bytes = []
+    appendQuoted(mut out, text, isAscii)
+    return out
+
+impl escaped(code: int) -> bytes:
+    mut out: bytes = []
+    appendEscapedCode(mut out, code)
+    return out
+
+impl hexadecimal(n: int, places: int) -> bytes:
+    mut out: bytes = []
+    appendHexadecimal(mut out, n, places)
+    return out

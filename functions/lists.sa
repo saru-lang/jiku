@@ -1,0 +1,150 @@
+use value
+
+impl keys(given: value.Value, areSorted: bool) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Array(items):
+            return Ok(value.Array([numberOf(i) for i in range(len(items))]))
+        case value.Object(members):
+            if areSorted:
+                return Ok(
+                    value.Array(
+                        [value.String(m.name.clone()) for m in value.sorted(members.clone())]
+                    )
+                )
+            return Ok(value.Array([value.String(m.name.clone()) for m in members]))
+        case _: return failure(described(given) + " has no keys")
+
+impl reverse(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Null: return Ok(value.Array([]))
+        case value.Array(items): return Ok(value.Array(items.clone().reverse()))
+        case _:
+            count = try length(given)
+            if count == value.Number(0.0):
+                return Ok(value.Array([]))
+            return index(given, try minus(count, value.Number(1.0)))
+
+impl index(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Object(members):
+            match key:
+                case value.String(name): return Ok(memberOr(members, name, value.Null))
+                case _: return indexFailure(given, key)
+        case value.Null:
+            match key:
+                case value.String(_) | value.Number(_) | value.Literal(_): return Ok(value.Null)
+                case _: return indexFailure(given, key)
+        case value.Array(items):
+            match key:
+                case value.Number(_) | value.Literal(_): return Ok(itemAt(items, wholeOf(key)))
+                case _: return indexFailure(given, key)
+        case _: return indexFailure(given, key)
+
+fn indexFailure(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    return failure("Cannot index " + typeName(given) + " with " + described(key))
+
+impl memberOr(members: List[value.Member], name: string, missing: value.Value) -> value.Value:
+    found = value.member(members, name)
+    if found is None:
+        return missing.clone()
+    return found.value.clone()
+
+impl itemAt(items: List[value.Value], i: int) -> value.Value:
+    at = i + len(items) if i < 0 else i
+    if 0 <= at < len(items):
+        return items[at].clone()
+    return value.Null
+
+impl minus(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
+    match a:
+        case value.Array(xs):
+            match b:
+                case value.Array(ys):
+                    return Ok(value.Array([x.clone() for x in xs if not has(ys, x)]))
+                case _: return calculated(a, b, "subtracted", fn(x, y) = x - y)
+        case _: return calculated(a, b, "subtracted", fn(x, y) = x - y)
+
+impl valuesOf(given: value.Value) -> Result[List[value.Value], value.Value]:
+    match given:
+        case value.Array(items): return Ok(items.clone())
+        case value.Object(members): return Ok([m.value.clone() for m in members])
+        case _: return Err(value.String("Cannot iterate over " + described(given)))
+
+impl hasKey(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Object(members):
+            match key:
+                case value.String(name):
+                    return Ok(value.Bool(value.member(members, name) is Some))
+                case _: return keyFailure(given, key)
+        case value.Array(items):
+            match key:
+                case value.Number(_) | value.Literal(_):
+                    return Ok(value.Bool(0 <= wholeOf(key) < len(items)))
+                case _: return keyFailure(given, key)
+        case value.Null:
+            match key:
+                case value.String(_) | value.Number(_) | value.Literal(_):
+                    return Ok(value.Bool(false))
+                case _: return keyFailure(given, key)
+        case _: return keyFailure(given, key)
+
+fn keyFailure(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    return failure("Cannot check whether " + typeName(given) + " has a " + typeName(key) + " key")
+
+impl contains(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
+    if typeName(a) != typeName(b) or a is value.Bool and a != b:
+        return failure(
+            described(a) + " and " + described(b) + " cannot have their containment checked"
+        )
+    return Ok(value.Bool(isIn(b, a)))
+
+impl isIn(b: value.Value, a: value.Value) -> bool:
+    decreases size(b)
+    match a:
+        case value.String(first):
+            match b:
+                case value.String(second): return first.contains(second)
+                case _: return value.order(a, b) is value.Same
+        case value.Array(xs):
+            match b:
+                case value.Array(ys):
+                    return all(any(isIn(y, x) for x in xs) for y in ys)
+                case _: return value.order(a, b) is value.Same
+        case value.Object(ms):
+            match b:
+                case value.Object(ns):
+                    return all(
+                        any(m.name == n.name and isIn(n.value, m.value) for m in ms) for n in ns
+                    )
+                case _: return value.order(a, b) is value.Same
+        case _: return value.order(a, b) is value.Same
+
+impl flat(items: List[value.Value], n: int, depth: int) -> List[value.Value]:
+    if n <= 0 or n > len(items):
+        return []
+    mut out: List[value.Value] = []
+    for i in range(n):
+        invariant out == flat(items, i, depth)
+        proof:
+            flatStep(items, i, depth)
+        flattenInto(mut out, items[i], depth)
+    return out
+
+lemma flatStep(items: List[value.Value], n: int, depth: int):
+    require 0 <= n and n < len(items)
+    ensure flat(items, n + 1, depth) == flat(items, n, depth) + flat([items[n]], 1, depth)
+    pass
+
+fn flattenInto(mut out: List[value.Value], item: value.Value, depth: int):
+    decreases depth
+    ensure out == old(out) + flat([item], 1, depth)
+    match item:
+        case value.Array(inner):
+            if depth > 0:
+                for j in range(len(inner)):
+                    invariant out == old(out) + flat(inner, j, depth - 1)
+                    flattenInto(mut out, inner[j], depth - 1)
+                return
+            out.push(item.clone())
+        case _: out.push(item.clone())

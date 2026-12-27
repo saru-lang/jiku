@@ -1,0 +1,82 @@
+use value
+
+impl membersOfFirst(items: List[value.Value], n: int) -> Result[List[value.Member], value.Value]:
+    if n <= 0 or n > len(items):
+        return Ok([])
+    mut out: List[value.Member] = []
+    mut i = 0
+    while i < n:
+        invariant i <= n
+        invariant membersOfFirst(items, i) == Ok(out)
+        decreases n - i
+        match memberOf(items[i]):
+            case Ok(found):
+                proof:
+                    membersOfFirstStepOk(items, i, out, found)
+                out.push(found)
+                i += 1
+            case Err(why):
+                proof:
+                    membersOfFirstStepErr(items, i, out, why)
+                    if i + 1 < n:
+                        membersOfFirstPropagates(items, n, i + 1)
+                return Err(why)
+    return Ok(out)
+
+lemma membersOfFirstStepOk(
+    items: List[value.Value], i: int, out: List[value.Member], found: value.Member
+):
+    require 0 <= i and i < len(items)
+    require membersOfFirst(items, i) == Ok(out)
+    require memberOf(items[i]) == Ok(found)
+    ensure membersOfFirst(items, i + 1) == Ok(out + [found])
+    pass
+
+lemma membersOfFirstStepErr(
+    items: List[value.Value], i: int, out: List[value.Member], why: value.Value
+):
+    require 0 <= i and i < len(items)
+    require membersOfFirst(items, i) == Ok(out)
+    require memberOf(items[i]) == Err(why)
+    ensure membersOfFirst(items, i + 1) == Err(why)
+    pass
+
+lemma membersOfFirstPropagates(items: List[value.Value], n: int, i: int):
+    require 1 <= i and i < n and n <= len(items)
+    require membersOfFirst(items, i) is Err
+    ensure membersOfFirst(items, n) == membersOfFirst(items, i)
+    decreases n - i
+    pass
+
+impl entry(key: value.Value, given: value.Value) -> value.Value:
+    return value.Object([value.Member("key", key.clone()), value.Member("value", given.clone())])
+
+impl memberOf(given: value.Value) -> Result[value.Member, value.Value]:
+    match given:
+        case value.Object(members):
+            name = firstTrue(members, ["key", "Key", "name", "Name"], 0)
+            item = memberOr(members, "value", memberOr(members, "Value", value.Null))
+            match name:
+                case value.String(text): return Ok(value.Member(text.clone(), item))
+                case _: return Err(value.String("Cannot use " + described(name) + " as object key"))
+        case value.Null: return Err(value.String("Cannot use null (null) as object key"))
+        case _:
+            return Err(value.String("Cannot index " + typeName(given) + " with string (\"key\")"))
+
+impl mergedFirst(
+    members: List[value.Member], more: List[value.Member], n: int
+) -> List[value.Member]:
+    decreases size(more), n
+    if n <= 0 or n > len(more):
+        return members.clone()
+    before = mergedFirst(members, more, n - 1)
+    last: view value.Member = more[n - 1]
+    match memberOr(before, last.name, value.Null):
+        case value.Object(ms):
+            match last.value:
+                case value.Object(ns):
+                    return value.put(
+                        before, last.name.clone(), value.Object(mergedFirst(ms, ns, len(ns)))
+                    )
+                case _: return value.put(before, last.name.clone(), last.value.clone())
+        case _: return value.put(before, last.name.clone(), last.value.clone())

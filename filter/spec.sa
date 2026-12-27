@@ -1,0 +1,751 @@
+use std::encoding::json
+use value
+
+pub const deepest = 1000
+
+const levels = 6
+
+const operators = [
+    Operator("//", 0, None),
+    Operator("or", 1, None),
+    Operator("and", 2, None),
+    Operator("==", 3, Some(Equal)),
+    Operator("!=", 3, Some(NotEqual)),
+    Operator("<", 3, Some(Less)),
+    Operator("<=", 3, Some(LessOrEqual)),
+    Operator(">", 3, Some(Greater)),
+    Operator(">=", 3, Some(GreaterOrEqual)),
+    Operator("+", 4, Some(Plus)),
+    Operator("-", 4, Some(Minus)),
+    Operator("*", 5, Some(Times)),
+    Operator("/", 5, Some(Divide)),
+    Operator("%", 5, Some(Remainder))
+]
+
+const keywords = [
+    "as",
+    "def",
+    "module",
+    "import",
+    "include",
+    "if",
+    "then",
+    "else",
+    "elif",
+    "reduce",
+    "foreach",
+    "end",
+    "and",
+    "or",
+    "try",
+    "catch",
+    "label",
+    "break"
+]
+
+const longSigns = [
+    "?//", "//=", "|=", "+=", "-=", "*=", "/=", "%=", "==", "!=", "<=", ">=", "//", ".."
+]
+
+pub type Filter = Identity
+    | Descendants
+    | Nothing
+    | Constant(value: value.Value)
+    | Variable(name: string)
+    | Pipe(first: Filter, second: Filter)
+    | Comma(first: Filter, second: Filter)
+    | Collect(body: Filter)
+    | Build(members: List[Pair])
+    | Iterate(from: Filter)
+    | Slice(from: Filter, start: Filter, end: Filter)
+    | Unary(function: Unary, input: Filter)
+    | Binary(function: Binary, left: Filter, right: Filter)
+    | And(left: Filter, right: Filter)
+    | Or(left: Filter, right: Filter)
+    | Alternative(left: Filter, right: Filter)
+    | If(condition: Filter, then: Filter, otherwise: Filter)
+    | Try(body: Filter, handler: Filter)
+    | Bind(source: Filter, name: string, body: Filter)
+    | First(body: Filter)
+    | Range(from: Filter, to: Filter, step: Filter)
+
+pub type Pair(key: Filter, value: Filter)
+
+pub type Unary = Negate
+    | Not
+    | Length
+    | Utf8ByteLength
+    | Keys
+    | KeysUnsorted
+    | TypeName
+    | ToString
+    | ToJson
+    | FromJson
+    | ToNumber
+    | Sort
+    | Unique
+    | Reverse
+    | Min
+    | Max
+    | Add
+    | Floor
+    | Ceil
+    | Round
+    | Sqrt
+    | Abs
+    | AsciiDowncase
+    | AsciiUpcase
+    | Trim
+    | TrimStart
+    | TrimEnd
+    | Explode
+    | Implode
+    | ToEntries
+    | FromEntries
+    | Fail
+
+pub type Binary = Plus
+    | Minus
+    | Times
+    | Divide
+    | Remainder
+    | Equal
+    | NotEqual
+    | Less
+    | LessOrEqual
+    | Greater
+    | GreaterOrEqual
+    | Index
+    | Has
+    | Contains
+    | Flatten
+    | Join
+    | Split
+    | StartsWith
+    | EndsWith
+    | TrimPrefix
+    | TrimSuffix
+    | SortBy
+    | GroupBy
+    | UniqueBy
+    | MinBy
+    | MaxBy
+
+pub type Problem = Unexpected(at: int)
+    | Undefined(at: int, name: string, count: int)
+    | Unbound(at: int, name: string)
+    | TooDeep(at: int)
+
+type Kind = Word | Field | Binding | Format | Digits | Quote | Sign | End
+
+type Token(kind: Kind, start: int, end: int)
+
+type Parsed(filter: Filter, end: int)
+
+type Source(text: bytes, variables: List[string])
+
+type Operator(sign: string, level: int, function: Option[Binary])
+
+fn parse(text: bytes, variables: List[string]) -> Result[Filter, Problem]:
+    found = try pipeAt(Source(text, variables), 0, deepest)
+    rest = tokenAt(text, found.end)
+    return Ok(found.filter) if rest.kind is End else Err(Unexpected(rest.start))
+
+law operatorsBind():
+    one = Constant(value.Null)
+    ensure parse("null, null | null", []) == Ok(Pipe(Comma(one, one), one))
+    ensure parse("null + null * null", []) == Ok(Binary(Plus, one, Binary(Times, one, one)))
+    ensure parse("null - null - null", []) == Ok(Binary(Minus, Binary(Minus, one, one), one))
+    ensure parse("null < null < null", []) == Err(Unexpected(12))
+    ensure parse("null as $x | $x, null", []) == Ok(Bind(one, "x", Comma(Variable("x"), one)))
+
+law functionsAreNamed():
+    ensure parse("map(.)", []) == Ok(Collect(Pipe(Iterate(Identity), Identity)))
+    ensure parse("map", []) == Err(Undefined(0, "map", 0))
+    ensure parse("$x", []) == Err(Unbound(0, "x"))
+
+fn pipeAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 10
+    if depth <= 0:
+        return Err(TooDeep(at))
+    first = try boundAt(source, at, depth)
+    return afterComma(source, first, depth)
+
+fn boundAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 8
+    first = try operationAt(source, at, 0, depth)
+    if not isNext(source, first.end, "as"):
+        return Ok(first)
+    name = tokenAt(source.text, tokenAt(source.text, first.end).end)
+    if name.kind is not Binding:
+        return Err(Unexpected(name.start))
+    body = try expect(source, name.end, "|")
+    if depth <= 0:
+        return Err(TooDeep(at))
+    bound = textOf(source.text, name.start + 1, name.end)
+    found = try pipeAt(Source(source.text, source.variables + [bound]), body, depth - 1)
+    return Ok(Parsed(Bind(first.filter, bound, found.filter), found.end))
+
+fn operationAt(source: Source, at: int, level: int, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 1 + max(levels - level, 0)
+    if level < 0 or level >= levels:
+        return termAt(source, at, depth)
+    left = try operationAt(source, at, level + 1, depth)
+    return afterOperand(source, left, level, depth)
+
+fn isNext(source: Source, at: int, word: string) -> bool:
+    return isSign(source, tokenAt(source.text, at), word)
+
+fn expect(source: Source, at: int, word: string) -> Result[int, Problem]:
+    token = tokenAt(source.text, at)
+    return Ok(token.end) if isNext(source, at, word) else Err(Unexpected(token.start))
+
+fn termAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 0
+    if depth <= 0:
+        return Err(TooDeep(at))
+    token = tokenAt(source.text, at)
+    if isSign(source, token, "-"):
+        inner = try termAt(source, token.end, depth - 1)
+        return Ok(Parsed(Unary(Negate, inner.filter), inner.end))
+    first = try primaryAt(source, token, depth - 1)
+    return afterTerm(source, first, depth - 1)
+
+fn isSign(source: Source, token: Token, word: string) -> bool:
+    return (token.kind is Sign or token.kind is Word)
+        and textOf(source.text, token.start, token.end) == word
+
+fn primaryAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 5
+    if depth <= 0:
+        return Err(TooDeep(token.start))
+    match token.kind:
+        case Field: return Ok(Parsed(Identity, token.start))
+        case Digits:
+            return Ok(
+                Parsed(
+                    Constant(value.number(textOf(source.text, token.start, token.end))), token.end
+                )
+            )
+        case Quote: return textFrom(source, token.end, textConstant(""), depth - 1)
+        case Binding: return variableAt(source, token)
+        case Word: return wordAt(source, token, depth)
+        case _: return signAt(source, token, depth)
+
+fn textFrom(source: Source, at: int, before: Filter, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 10
+    if depth <= 0:
+        return Err(TooDeep(at))
+    if at < 0:
+        return Err(Unexpected(at))
+    end = plainEnd(source.text, at)
+    plain = try unescaped(source.text[at:end]) else Err(Unexpected(at))
+    left = joined(before, plain)
+    if end >= len(source.text):
+        return Err(Unexpected(len(source.text)))
+    if source.text[end] == '"':
+        return Ok(Parsed(left, end + 1))
+    inner = try pipeAt(source, end + 2, depth - 1)
+    whole = Binary(Plus, left, Unary(ToString, inner.filter))
+    return textFrom(source, try expect(source, inner.end, ")"), whole, depth - 1)
+
+fn plainEnd(s: bytes, at: int) -> end: int:
+    decreases len(s) - at
+    require 0 <= at
+    ensure at <= end and (at <= len(s) implies end <= len(s))
+    if at < 0 or at >= len(s) or s[at] == '"':
+        return at
+    if s[at] != '\\' or at + 1 >= len(s):
+        return plainEnd(s, at + 1)
+    return at if s[at + 1] == '(' else plainEnd(s, at + 2)
+
+fn unescaped(s: bytes) -> Option[string]:
+    match json.parse("\"" + withoutControls(s) + "\""):
+        case Ok(json.String(text)): return Some(text)
+        case _: return None
+
+fn withoutControls(s: bytes) -> bytes:
+    decreases len(s)
+    if len(s) == 0:
+        return ""
+    return withoutControls(s[:len(s) - 1])
+        + (json.inString(s[len(s) - 1]) if s[len(s) - 1] < ' ' else s[len(s) - 1:])
+
+fn joined(before: Filter, plain: string) -> Filter:
+    if before == textConstant(""):
+        return textConstant(plain)
+    return before if plain == "" else Binary(Plus, before, textConstant(plain))
+
+fn textConstant(text: string) -> Filter:
+    return Constant(value.String(text))
+
+law onlyTheStepIsTried():
+    a = Binary(Index, Identity, textConstant("a"))
+    ensure parse(".a[]?", []) == Ok(Pipe(a, Try(Iterate(Identity), Nothing)))
+    ensure parse("(.a)?", []) == Ok(Try(a, Nothing))
+
+law textsAreJoined():
+    ensure parse("\"a\\n\"", []) == Ok(textConstant("a\n"))
+    ensure parse("\"a\\(.)b\"", [])
+        == Ok(
+            Binary(
+                Plus, Binary(Plus, textConstant("a"), Unary(ToString, Identity)), textConstant("b")
+            )
+        )
+
+fn variableAt(source: Source, token: Token) -> Result[Parsed, Problem]:
+    name = textOf(source.text, token.start + 1, token.end)
+    if not name in source.variables:
+        return Err(Unbound(token.start, name))
+    return Ok(Parsed(Variable(name), token.end))
+
+fn wordAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 4
+    if depth <= 0:
+        return Err(TooDeep(token.start))
+    name = textOf(source.text, token.start, token.end)
+    match name:
+        case "null": return Ok(Parsed(Constant(value.Null), token.end))
+        case "true": return Ok(Parsed(Constant(value.Bool(true)), token.end))
+        case "false": return Ok(Parsed(Constant(value.Bool(false)), token.end))
+        case "if": return conditionAt(source, token.end, depth - 1)
+        case "try":
+            body = try termAt(source, token.end, depth - 1)
+            if not isNext(source, body.end, "catch"):
+                return Ok(Parsed(Try(body.filter, Nothing), body.end))
+            handler = try termAt(source, tokenAt(source.text, body.end).end, depth - 1)
+            return Ok(Parsed(Try(body.filter, handler.filter), handler.end))
+        case _:
+            if name in keywords:
+                return Err(Unexpected(token.start))
+            if isNext(source, token.end, "("):
+                return argumentsFrom(
+                    source, token, tokenAt(source.text, token.end).end, [], depth - 1
+                )
+            return called(token, name, [], token.end)
+
+fn conditionAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 10
+    if depth <= 0:
+        return Err(TooDeep(at))
+    condition = try pipeAt(source, at, depth - 1)
+    then = try pipeAt(source, try expect(source, condition.end, "then"), depth - 1)
+    word = tokenAt(source.text, then.end)
+    if isNext(source, then.end, "elif"):
+        rest = try conditionAt(source, word.end, depth - 1)
+        return Ok(Parsed(If(condition.filter, then.filter, rest.filter), rest.end))
+    if isNext(source, then.end, "else"):
+        rest = try pipeAt(source, word.end, depth - 1)
+        end = try expect(source, rest.end, "end")
+        return Ok(Parsed(If(condition.filter, then.filter, rest.filter), end))
+    return Ok(
+        Parsed(If(condition.filter, then.filter, Identity), try expect(source, then.end, "end"))
+    )
+
+fn argumentsFrom(
+    source: Source, name: Token, at: int, before: List[Filter], depth: int
+) -> Result[Parsed, Problem]:
+    decreases depth, 10
+    if depth <= 0:
+        return Err(TooDeep(at))
+    argument = try pipeAt(source, at, depth - 1)
+    arguments = before + [argument.filter]
+    if isNext(source, argument.end, ";"):
+        return argumentsFrom(
+            source, name, tokenAt(source.text, argument.end).end, arguments, depth - 1
+        )
+    end = try expect(source, argument.end, ")")
+    return called(name, textOf(source.text, name.start, name.end), arguments, end)
+
+fn called(token: Token, name: string, arguments: List[Filter], end: int) -> Result[Parsed, Problem]:
+    found = definition(name, arguments)
+    if found is None:
+        return Err(Undefined(token.start, name, len(arguments)))
+    return Ok(Parsed(found.value, end))
+
+fn definition(name: string, arguments: List[Filter]) -> Option[Filter]:
+    match len(arguments):
+        case 0: return definitionOfNone(name)
+        case 1: return definitionOfOne(name, arguments[0])
+        case 2: return definitionOfTwo(name, arguments[0], arguments[1])
+        case 3:
+            return Some(Range(arguments[0], arguments[1], arguments[2]))
+                if name == "range"
+                else None
+        case _: return None
+
+fn definitionOfNone(name: string) -> Option[Filter]:
+    function = unaryNamed(name)
+    if function is Some:
+        return Some(Unary(function.value, Identity))
+    match name:
+        case "empty": return Some(Nothing)
+        case "recurse": return Some(Descendants)
+        case "first": return Some(Binary(Index, Identity, numberConstant(0.0)))
+        case "last": return Some(Binary(Index, Identity, numberConstant(-1.0)))
+        case "any" | "all": return definitionOfOne(name, Identity)
+        case "flatten": return Some(Binary(Flatten, Identity, numberConstant(1e9)))
+        case "values": return Some(select(Binary(NotEqual, Identity, Constant(value.Null))))
+        case "nulls": return Some(ofType("null"))
+        case "booleans": return Some(ofType("boolean"))
+        case "numbers": return Some(ofType("number"))
+        case "strings": return Some(ofType("string"))
+        case "arrays": return Some(ofType("array"))
+        case "objects": return Some(ofType("object"))
+        case "iterables": return Some(select(Or(isOfType("array"), isOfType("object"))))
+        case "scalars":
+            return Some(select(Unary(Not, Or(isOfType("array"), isOfType("object")))))
+        case _: return None
+
+fn unaryNamed(name: string) -> Option[Unary]:
+    match name:
+        case "not": return Some(Not)
+        case "length": return Some(Length)
+        case "utf8bytelength": return Some(Utf8ByteLength)
+        case "keys": return Some(Keys)
+        case "keys_unsorted": return Some(KeysUnsorted)
+        case "type": return Some(TypeName)
+        case "tostring": return Some(ToString)
+        case "tojson": return Some(ToJson)
+        case "fromjson": return Some(FromJson)
+        case "tonumber": return Some(ToNumber)
+        case "sort": return Some(Sort)
+        case "unique": return Some(Unique)
+        case "reverse": return Some(Reverse)
+        case "min": return Some(Min)
+        case "max": return Some(Max)
+        case "add": return Some(Add)
+        case "floor": return Some(Floor)
+        case "ceil": return Some(Ceil)
+        case "round": return Some(Round)
+        case "sqrt": return Some(Sqrt)
+        case "abs": return Some(Abs)
+        case "ascii_downcase": return Some(AsciiDowncase)
+        case "ascii_upcase": return Some(AsciiUpcase)
+        case "trim": return Some(Trim)
+        case "ltrim": return Some(TrimStart)
+        case "rtrim": return Some(TrimEnd)
+        case "explode": return Some(Explode)
+        case "implode": return Some(Implode)
+        case "to_entries": return Some(ToEntries)
+        case "from_entries": return Some(FromEntries)
+        case "error": return Some(Fail)
+        case _: return None
+
+fn numberConstant(size: f64) -> Filter:
+    return Constant(value.Number(size))
+
+fn ofType(name: string) -> Filter:
+    return select(isOfType(name))
+
+fn isOfType(name: string) -> Filter:
+    return Binary(Equal, Unary(TypeName, Identity), textConstant(name))
+
+fn select(body: Filter) -> Filter:
+    return If(body, Identity, Nothing)
+
+fn definitionOfOne(name: string, argument: Filter) -> Option[Filter]:
+    function = binaryNamed(name)
+    if function is Some:
+        return Some(Binary(function.value, Identity, argument))
+    match name:
+        case "map": return Some(map(argument))
+        case "select": return Some(select(argument))
+        case "error": return Some(Unary(Fail, argument))
+        case "add": return Some(Unary(Add, Collect(argument)))
+        case "first": return Some(First(argument))
+        case "nth": return Some(Binary(Index, Identity, argument))
+        case "isempty": return Some(isEmpty(argument))
+        case "any" | "all": return definitionOfTwo(name, Iterate(Identity), argument)
+        case "range": return Some(Range(numberConstant(0.0), argument, numberConstant(1.0)))
+        case "with_entries":
+            return Some(Pipe(Unary(ToEntries, Identity), Unary(FromEntries, map(argument))))
+        case "in": return Some(asArgument(Has, argument))
+        case "inside": return Some(asArgument(Contains, argument))
+        case "sort_by": return Some(Binary(SortBy, Identity, map(Collect(argument))))
+        case "group_by": return Some(Binary(GroupBy, Identity, map(Collect(argument))))
+        case "unique_by": return Some(Binary(UniqueBy, Identity, map(Collect(argument))))
+        case "min_by": return Some(Binary(MinBy, Identity, map(Collect(argument))))
+        case "max_by": return Some(Binary(MaxBy, Identity, map(Collect(argument))))
+        case _: return None
+
+fn binaryNamed(name: string) -> Option[Binary]:
+    match name:
+        case "has": return Some(Has)
+        case "contains": return Some(Contains)
+        case "flatten": return Some(Flatten)
+        case "join": return Some(Join)
+        case "split": return Some(Split)
+        case "startswith": return Some(StartsWith)
+        case "endswith": return Some(EndsWith)
+        case "ltrimstr": return Some(TrimPrefix)
+        case "rtrimstr": return Some(TrimSuffix)
+        case _: return None
+
+fn map(body: Filter) -> Filter:
+    return Collect(Pipe(Iterate(Identity), body))
+
+fn isEmpty(body: Filter) -> Filter:
+    return First(Comma(Pipe(body, Constant(value.Bool(false))), Constant(value.Bool(true))))
+
+fn asArgument(function: Binary, body: Filter) -> Filter:
+    return Bind(Identity, "*input", Pipe(body, Binary(function, Identity, Variable("*input"))))
+
+fn definitionOfTwo(name: string, first: Filter, second: Filter) -> Option[Filter]:
+    yes = Constant(value.Bool(true))
+    no = Constant(value.Bool(false))
+    match name:
+        case "range": return Some(Range(first, second, numberConstant(1.0)))
+        case "any": return Some(First(Comma(Pipe(first, If(second, yes, Nothing)), no)))
+        case "all": return Some(First(Comma(Pipe(first, If(second, Nothing, no)), yes)))
+        case _: return None
+
+fn signAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 4
+    if depth <= 0:
+        return Err(TooDeep(token.start))
+    match textOf(source.text, token.start, token.end):
+        case "..": return Ok(Parsed(Descendants, token.end))
+        case ".":
+            after = tokenAt(source.text, token.end)
+            return Ok(Parsed(Identity, token.start if after.kind is Quote else token.end))
+        case "(":
+            inner = try pipeAt(source, token.end, depth - 1)
+            return Ok(Parsed(inner.filter, try expect(source, inner.end, ")")))
+        case "[":
+            if isNext(source, token.end, "]"):
+                return Ok(Parsed(Constant(value.Array([])), tokenAt(source.text, token.end).end))
+            inner = try pipeAt(source, token.end, depth - 1)
+            return Ok(Parsed(Collect(inner.filter), try expect(source, inner.end, "]")))
+        case "{": return pairsFrom(source, token.end, [], depth - 1)
+        case _: return Err(Unexpected(token.start))
+
+fn pairsFrom(source: Source, at: int, before: List[Pair], depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 10
+    if depth <= 0:
+        return Err(TooDeep(at))
+    if isNext(source, at, "}"):
+        return Ok(Parsed(Build(before), tokenAt(source.text, at).end))
+    key = try keyAt(source, tokenAt(source.text, at), depth - 1)
+    found = try valueOfKey(source, tokenAt(source.text, at), key, depth - 1)
+    pairs = before + [Pair(key.filter, found.filter)]
+    if isNext(source, found.end, ","):
+        return pairsFrom(source, tokenAt(source.text, found.end).end, pairs, depth - 1)
+    return Ok(Parsed(Build(pairs), try expect(source, found.end, "}")))
+
+fn keyAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 10
+    if depth <= 0:
+        return Err(TooDeep(token.start))
+    match token.kind:
+        case Word:
+            return Ok(Parsed(textConstant(textOf(source.text, token.start, token.end)), token.end))
+        case Binding:
+            if isNext(source, token.end, ":"):
+                return variableAt(source, token)
+            return Ok(
+                Parsed(textConstant(textOf(source.text, token.start + 1, token.end)), token.end)
+            )
+        case Quote: return textFrom(source, token.end, textConstant(""), depth - 1)
+        case _:
+            if not isSign(source, token, "("):
+                return Err(Unexpected(token.start))
+            inner = try pipeAt(source, token.end, depth - 1)
+            return Ok(Parsed(inner.filter, try expect(source, inner.end, ")")))
+
+fn valueOfKey(source: Source, token: Token, key: Parsed, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 10
+    if isNext(source, key.end, ":"):
+        return pairValueAt(source, tokenAt(source.text, key.end).end, depth)
+    if token.kind is Binding:
+        return variableAt(source, token)
+    if token.kind is Word or token.kind is Quote:
+        return Ok(Parsed(Binary(Index, Identity, key.filter), key.end))
+    return Err(Unexpected(tokenAt(source.text, key.end).start))
+
+fn pairValueAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 9
+    if depth <= 0:
+        return Err(TooDeep(at))
+    first = try operationAt(source, at, 0, depth - 1)
+    if not isNext(source, first.end, "|"):
+        return Ok(first)
+    second = try pairValueAt(source, tokenAt(source.text, first.end).end, depth - 1)
+    return Ok(Parsed(Pipe(first.filter, second.filter), second.end))
+
+fn afterTerm(source: Source, left: Parsed, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 10
+    if depth <= 0:
+        return Err(TooDeep(left.end))
+    token = tokenAt(source.text, left.end)
+    if token.kind is Field:
+        name = textConstant(textOf(source.text, token.start + 1, token.end))
+        return afterTerm(source, access(source, left.filter, name, token.end), depth - 1)
+    if isSign(source, token, "?"):
+        return afterTerm(source, Parsed(Try(left.filter, Nothing), token.end), depth - 1)
+    if isSign(source, token, "["):
+        return afterTerm(
+            source, try bracketAt(source, left.filter, token.end, depth - 1), depth - 1
+        )
+    after = tokenAt(source.text, token.end)
+    if isSign(source, token, ".") and isSign(source, after, "["):
+        return afterTerm(
+            source, try bracketAt(source, left.filter, after.end, depth - 1), depth - 1
+        )
+    if isSign(source, token, ".") and after.kind is Quote:
+        name = try textFrom(source, after.end, textConstant(""), depth - 1)
+        return afterTerm(source, access(source, left.filter, name.filter, name.end), depth - 1)
+    return Ok(left)
+
+fn access(source: Source, from: Filter, key: Filter, end: int) -> Parsed:
+    if not isNext(source, end, "?"):
+        return Parsed(Binary(Index, from, key), end)
+    step = Try(Binary(Index, Identity, Variable("*key")), Nothing)
+    return Parsed(Bind(key, "*key", Pipe(from, step)), tokenAt(source.text, end).end)
+
+fn bracketAt(source: Source, from: Filter, at: int, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 10
+    if depth <= 0:
+        return Err(TooDeep(at))
+    none = Constant(value.Null)
+    if isNext(source, at, "]"):
+        end = tokenAt(source.text, at).end
+        if isNext(source, end, "?"):
+            each = Try(Iterate(Identity), Nothing)
+            return Ok(Parsed(Pipe(from, each), tokenAt(source.text, end).end))
+        return Ok(Parsed(Iterate(from), end))
+    if isNext(source, at, ":"):
+        last = try pipeAt(source, tokenAt(source.text, at).end, depth - 1)
+        return Ok(slice(source, from, none, last.filter, try expect(source, last.end, "]")))
+    first = try pipeAt(source, at, depth - 1)
+    if not isNext(source, first.end, ":"):
+        return Ok(access(source, from, first.filter, try expect(source, first.end, "]")))
+    colon = tokenAt(source.text, first.end).end
+    if isNext(source, colon, "]"):
+        return Ok(slice(source, from, first.filter, none, tokenAt(source.text, colon).end))
+    last = try pipeAt(source, colon, depth - 1)
+    return Ok(slice(source, from, first.filter, last.filter, try expect(source, last.end, "]")))
+
+fn slice(source: Source, from: Filter, first: Filter, last: Filter, end: int) -> Parsed:
+    if not isNext(source, end, "?"):
+        return Parsed(Slice(from, first, last), end)
+    step = Try(Slice(Identity, Variable("*first"), Variable("*last")), Nothing)
+    whole = Bind(first, "*first", Bind(last, "*last", Pipe(from, step)))
+    return Parsed(whole, tokenAt(source.text, end).end)
+
+fn afterOperand(source: Source, left: Parsed, level: int, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 0
+    token = tokenAt(source.text, left.end)
+    operator = operatorOf(textOf(source.text, token.start, token.end), level, len(operators))
+    if operator is None:
+        return Ok(left)
+    if depth <= 0:
+        return Err(TooDeep(token.start))
+    right = try operationAt(source, token.end, level if level == 0 else level + 1, depth - 1)
+    whole = Parsed(operation(operator.value, left.filter, right.filter), right.end)
+    return Ok(whole) if level == 0 or level == 3 else afterOperand(source, whole, level, depth - 1)
+
+fn operatorOf(sign: string, level: int, n: int) -> Option[Operator]:
+    decreases n
+    if n <= 0 or n > len(operators):
+        return None
+    if operators[n - 1].sign == sign and operators[n - 1].level == level:
+        return Some(operators[n - 1])
+    return operatorOf(sign, level, n - 1)
+
+fn operation(operator: Operator, left: Filter, right: Filter) -> Filter:
+    if operator.function is Some:
+        return Binary(operator.function.value, left, right)
+    match operator.level:
+        case 0: return Alternative(left, right)
+        case 1: return Or(left, right)
+        case _: return And(left, right)
+
+fn textOf(s: bytes, start: int, end: int) -> string:
+    return string.fromValid(s[start:end]) if string.isText(s[start:end]) else ""
+
+fn afterComma(source: Source, left: Parsed, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 9
+    if depth <= 0:
+        return Err(TooDeep(left.end))
+    if isNext(source, left.end, ","):
+        right = try boundAt(source, tokenAt(source.text, left.end).end, depth - 1)
+        return afterComma(source, Parsed(Comma(left.filter, right.filter), right.end), depth - 1)
+    if isNext(source, left.end, "|"):
+        right = try pipeAt(source, tokenAt(source.text, left.end).end, depth - 1)
+        return Ok(Parsed(Pipe(left.filter, right.filter), right.end))
+    return Ok(left)
+
+fn tokenAt(s: bytes, at: int) -> t: Token:
+    ensure 0 <= t.start <= t.end <= len(s)
+    ensure 0 <= at <= len(s) implies at <= t.start
+    ensure t.kind is End or t.start < t.end
+    start = afterGaps(s, at)
+    if start < 0 or start >= len(s):
+        return Token(End, len(s), len(s))
+    c = s[start]
+    if isLetter(c):
+        return Token(Word, start, nameEnd(s, start))
+    if c == '"':
+        return Token(Quote, start, start + 1)
+    if start + 1 < len(s) and isLetter(s[start + 1]) and c in ".$@":
+        kind = match c:
+            case '.': Field
+            case '$': Binding
+            case _: Format
+        return Token(kind, start, nameEnd(s, start + 1))
+    if isDigit(c) or c == '.' and start + 1 < len(s) and isDigit(s[start + 1]):
+        return Token(Digits, start, numberEnd(s, start))
+    return Token(Sign, start, start + signSize(s, start, len(longSigns)))
+
+fn isLetter(c: int) -> bool:
+    return 'a' <= c <= 'z' or 'A' <= c <= 'Z' or c == '_'
+
+fn isDigit(c: int) -> bool:
+    return '0' <= c <= '9'
+
+fn numberEnd(s: bytes, at: int) -> end: int:
+    whole = digitsEnd(s, at)
+    part = digitsEnd(s, whole + 1) if 0 <= whole < len(s) and s[whole] == '.' else whole
+    if part < 0 or part >= len(s) or s[part] != 'e' and s[part] != 'E':
+        return part
+    signed = part + 1 < len(s) and (s[part + 1] == '+' or s[part + 1] == '-')
+    first = part + 2 if signed else part + 1
+    return digitsEnd(s, first) if first < digitsEnd(s, first) else part
+
+fn afterGaps(s: bytes, at: int) -> end: int:
+    decreases len(s) - at
+    ensure 0 <= at <= len(s) implies at <= end <= len(s)
+    if at < 0 or at >= len(s):
+        return at
+    if s[at] == ' ' or s[at] == '\t' or s[at] == '\n' or s[at] == '\r':
+        return afterGaps(s, at + 1)
+    return afterGaps(s, lineEnd(s, at + 1)) if s[at] == '#' else at
+
+fn lineEnd(s: bytes, at: int) -> end: int:
+    decreases len(s) - at
+    ensure at <= end and (at <= len(s) implies end <= len(s))
+    return at if at < 0 or at >= len(s) or s[at] == '\n' else lineEnd(s, at + 1)
+
+fn nameEnd(s: bytes, at: int) -> end: int:
+    decreases len(s) - at
+    ensure at <= end and (at <= len(s) implies end <= len(s))
+    ensure 0 <= at < len(s) and isLetter(s[at]) implies at < end
+    if at < 0 or at >= len(s) or not (isLetter(s[at]) or isDigit(s[at])):
+        return at
+    return nameEnd(s, at + 1)
+
+fn digitsEnd(s: bytes, at: int) -> end: int:
+    decreases len(s) - at
+    ensure at <= end and (at <= len(s) implies end <= len(s))
+    if at < 0 or at >= len(s) or not isDigit(s[at]):
+        return at
+    return digitsEnd(s, at + 1)
+
+fn signSize(s: bytes, at: int, n: int) -> size: int:
+    decreases n
+    ensure 1 <= size and (0 <= at < len(s) implies at + size <= len(s))
+    if n <= 0 or n > len(longSigns):
+        return 1
+    sign = longSigns[n - 1].bytes
+    return max(len(sign), 1) if s[at:].startsWith(sign) else signSize(s, at, n - 1)

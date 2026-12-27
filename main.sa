@@ -1,0 +1,105 @@
+use filter
+use std::errors
+use std::fs
+use std::io
+use std::io::buffered
+use std::os
+use value
+
+type Input(text: bytes, hasError: bool)
+
+fn main(args: List[bytes]) -> int:
+    match readCommand(args):
+        case Ok(Help): return showUsage()
+        case Ok(Version): return showVersion()
+        case Ok(Run(options, arguments)): return runCommand(options, arguments)
+        case Err(why): return refuse(why)
+
+fn showUsage() -> int:
+    return 0 if os.stdout().write(embed("usage.txt")) is Ok else 2
+
+fn showVersion() -> int:
+    return 0 if os.stdout().write("jiku-0.1.0\n") is Ok else 2
+
+fn runCommand(options: Options, arguments: List[bytes]) -> int:
+    match filterTextOf(options, arguments):
+        case Err(code): return code
+        case Ok(filterText):
+            files = arguments[min(1, len(arguments)):]
+            return execute(options, filterText, inputTextOf(options, files))
+
+fn filterTextOf(options: Options, arguments: List[bytes]) -> Result[bytes, int]:
+    if len(arguments) == 0:
+        return Ok(".")
+    if not options.isFilterInFile:
+        return Ok(arguments[0].clone())
+    match fs.read(arguments[0]):
+        case Ok(text): return Ok(text)
+        case Err(why):
+            _ = os.stderr().write(
+                f"jiku: error: Could not open file {arguments[0]}: {why.text()}\n"
+            )
+            return Err(2)
+
+fn execute(options: Options, filterText: bytes, move input: Input) -> int:
+    names = [m.name.clone() for m in options.variables]
+    match filter.parse(filterText, names):
+        case Err(why):
+            _ = os.stderr().write(f"jiku: error: {problemText(why, filterText)}\n")
+            return 3
+        case Ok(program): return writeResults(options, program, input)
+
+fn writeResults(options: Options, program: filter.Filter, move input: Input) -> int:
+    hasError = input.hasError
+    mut given = input
+    mut text: bytes = given.text.replace("")
+    if len(text) > longestInput:
+        _ = os.stderr().write("jiku: error: the input is too long\n")
+        return 2
+    if not text.isUtf8():
+        text = text.toUtf8()
+    if len(text) > longestInput:
+        _ = os.stderr().write("jiku: error: the input is too long\n")
+        return 2
+    mut out = buffered.Writer.new(os.stdout())
+    match answerAll(program, options, text, mut out):
+        case Err(why): return wroteNothing(why)
+        case Ok(ending):
+            match out.flush():
+                case Err(why): return wroteNothing(why)
+                case Ok:
+                    _ = os.stderr().write(ending.messages)
+                    if hasError:
+                        return 2
+                    return exitStatus(ending, options)
+
+fn wroteNothing(why: errors.Problem) -> int:
+    if not why is errors.Closed:
+        _ = os.stderr().write(f"jiku: error: {why.text()}\n")
+    return 2
+
+fn inputTextOf(options: Options, files: List[bytes]) -> Input:
+    if options.isInputNull:
+        return Input("", false)
+    if len(files) == 0:
+        mut source = os.stdin()
+        match io.readAll(mut source, longestInput + 1):
+            case Ok(text): return Input(text, false)
+            case Err(why):
+                _ = os.stderr().write(f"jiku: error: Could not read the input: {why.text()}\n")
+                return Input("", true)
+    mut text: bytes = ""
+    mut failed = false
+    for file in files:
+        match fs.read(file):
+            case Ok(found): text.append(found)
+            case Err(why):
+                _ = os.stderr().write(f"jiku: error: Could not open file {file}: {why.text()}\n")
+                failed = true
+    return Input(text, failed)
+
+fn refuse(why: Misuse) -> int:
+    _ = os.stderr().write(
+        f"jiku: {message(why)}\nUse jiku --help for help with command-line options.\n"
+    )
+    return 2
