@@ -1,27 +1,1070 @@
 use filter
+use std::math
 use value
 
 pub impl unary(function: filter.Unary, v: value.Value) -> Result[value.Value, value.Value]:
-    return Ok(value.Null)
+    match function:
+        case filter.Negate: return negate(v)
+        case filter.Not: return Ok(value.Bool(not isTrue(v)))
+        case filter.Length: return length(v)
+        case filter.Utf8ByteLength: return utf8ByteLength(v)
+        case filter.Keys: return keys(v, true)
+        case filter.KeysUnsorted: return keys(v, false)
+        case filter.TypeName: return Ok(value.String(typeName(v)))
+        case filter.ToString: return Ok(value.String(toText(v)))
+        case filter.ToJson: return Ok(value.String(json(v)))
+        case filter.FromJson: return fromJson(v)
+        case filter.ToNumber: return toNumber(v)
+        case filter.Sort: return sort(v)
+        case filter.Unique: return unique(v)
+        case filter.Reverse: return reverse(v)
+        case filter.Min: return least(v)
+        case filter.Max: return most(v)
+        case filter.Add: return add(v)
+        case filter.Floor: return rounded(v, fn(x) = f64.floor(x))
+        case filter.Ceil: return rounded(v, fn(x) = f64.ceil(x))
+        case filter.Round: return rounded(v, fn(x) = math.round(x))
+        case filter.Sqrt: return rounded(v, fn(x) = f64.sqrt(x))
+        case filter.Abs: return absolute(v)
+        case filter.AsciiDowncase:
+            return changedText(v, "explode input must be a string", fn(s) = s.toLowerAscii())
+        case filter.AsciiUpcase:
+            return changedText(v, "explode input must be a string", fn(s) = s.toUpperAscii())
+        case filter.Trim: return changedText(v, "trim input must be a string", fn(s) = s.trim())
+        case filter.TrimStart:
+            return changedText(v, "trim input must be a string", fn(s) = s.trimStart())
+        case filter.TrimEnd:
+            return changedText(v, "trim input must be a string", fn(s) = s.trimEnd())
+        case filter.Explode: return explode(v)
+        case filter.Implode: return implode(v)
+        case filter.ToEntries: return toEntries(v)
+        case filter.FromEntries: return fromEntries(v)
+        case filter.Fail: return Err(v.clone())
+
+impl negate(v: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.Number(size): return Ok(value.Number(-size))
+        case value.Literal(digits):
+            if digits.startsWith("-"):
+                return Ok(value.Literal(digits.trimPrefix("-").clone()))
+            return Ok(value.Literal(f"-{digits}"))
+        case _: return failure(described(v) + " cannot be negated")
+
+impl length(v: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.Null: return Ok(value.Number(0.0))
+        case value.Bool(_): return failure(described(v) + " has no length")
+        case value.Number(_) | value.Literal(_): return absolute(v)
+        case value.String(text): return Ok(numberOf(text.countChars()))
+        case value.Array(items): return Ok(numberOf(len(items)))
+        case value.Object(members): return Ok(numberOf(len(members)))
+
+impl utf8ByteLength(v: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.String(text): return Ok(numberOf(text.countBytes()))
+        case _: return failure(described(v) + " only strings have UTF-8 byte length")
+
+impl keys(v: value.Value, areSorted: bool) -> Result[value.Value, value.Value]:
+    match v:
+        case value.Array(items):
+            return Ok(value.Array([numberOf(i) for i in range(len(items))]))
+        case value.Object(members):
+            if areSorted:
+                return Ok(
+                    value.Array([value.String(m.name.clone()) for m in value.sorted(members)])
+                )
+            return Ok(value.Array([value.String(m.name.clone()) for m in members]))
+        case _: return failure(described(v) + " has no keys")
+
+impl toText(v: value.Value) -> string:
+    match v:
+        case value.String(text): return text.clone()
+        case _: return json(v)
+
+impl textOf(s: bytes) -> string:
+    if string.isText(s):
+        return string.fromValid(s.clone())
+    return ""
+
+impl parsed(text: string) -> Result[value.Value, value.Value]:
+    s: view bytes = text.bytes
+    match value.next(s, 0):
+        case value.Found(v, end):
+            if value.next(s, end) is value.End:
+                return Ok(v.clone())
+            return failure("Unexpected extra JSON values (while parsing '" + text + "')")
+        case value.End: return failure("Expected JSON value (while parsing '" + text + "')")
+        case value.Malformed(_): return failure("Invalid JSON (while parsing '" + text + "')")
+
+impl toNumber(v: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.Number(_) | value.Literal(_): return Ok(v.clone())
+        case value.String(text):
+            if isNumber(text):
+                return Ok(value.number(text.trimPrefix("+").clone()))
+            return failure(described(v) + " cannot be parsed as a number")
+        case _: return failure(described(v) + " cannot be parsed as a number")
+
+impl isNumber(s: bytes) -> bool:
+    return f64.canParse(s) and all(isNumberByte(c) for c in s)
+
+fn isNumberByte(c: int) -> bool:
+    return c == 48
+        or c == 49
+        or c == 50
+        or c == 51
+        or c == 52
+        or c == 53
+        or c == 54
+        or c == 55
+        or c == 56
+        or c == 57
+        or c == 43
+        or c == 45
+        or c == 46
+        or c == 101
+        or c == 69
+
+impl inOrder(items: List[value.Value]) -> List[value.Value]:
+    return [e.item.clone() for e in sortedEntries(items, items)]
+
+impl entriesFirst(items: List[value.Value], by: List[value.Value], n: int) -> List[Entry]:
+    decreases n
+    if n <= 0 or n > len(items) or n > len(by):
+        return []
+    return inserted(entriesFirst(items, by, n - 1), Entry(by[n - 1].clone(), items[n - 1].clone()))
+
+impl inserted(entries: List[Entry], e: Entry) -> List[Entry]:
+    decreases len(entries)
+    n = len(entries)
+    if n == 0 or value.order(entries[n - 1].key, e.key) is not value.After:
+        mut out = entries.clone()
+        out.push(e.clone())
+        return out
+    mut out = inserted(entries[:n - 1], e)
+    out.push(entries[n - 1].clone())
+    return out
+
+impl unique(v: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.Array(items):
+            return Ok(value.Array([g[0].item.clone() for g in groups(sortedEntries(items, items))]))
+        case _: return failure(described(v) + " cannot be sorted, as it is not an array")
+
+impl groups(entries: List[Entry]) -> found: List[List[Entry]]:
+    mut found: List[List[Entry]] = []
+    for i in range(len(entries)):
+        invariant found == groups(entries[:i])
+        if i > 0
+                and len(found) > 0
+                and value.order(entries[i - 1].key, entries[i].key) is value.Same:
+            found[len(found) - 1].push(entries[i].clone())
+        else:
+            found.push([entries[i].clone()])
+    return found
+
+impl reverse(v: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.Null: return Ok(value.Array([]))
+        case value.Array(items): return Ok(value.Array(items.clone().reverse()))
+        case _:
+            count = try length(v)
+            if count == value.Number(0.0):
+                return Ok(value.Array([]))
+            return index(v, try minus(count, value.Number(1.0)))
+
+impl index(v: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.Object(members):
+            match key:
+                case value.String(name): return Ok(memberOr(members, name, value.Null))
+                case _: return indexFailure(v, key)
+        case value.Null:
+            match key:
+                case value.String(_) | value.Number(_) | value.Literal(_): return Ok(value.Null)
+                case _: return indexFailure(v, key)
+        case value.Array(items):
+            match key:
+                case value.Number(_) | value.Literal(_): return Ok(itemAt(items, wholeOf(key)))
+                case _: return indexFailure(v, key)
+        case _: return indexFailure(v, key)
+
+fn indexFailure(v: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    return failure("Cannot index " + typeName(v) + " with " + described(key))
+
+impl memberOr(members: List[value.Member], name: string, missing: value.Value) -> value.Value:
+    found = value.member(members, name)
+    if found is None:
+        return missing.clone()
+    return found.value.clone()
+
+impl itemAt(items: List[value.Value], i: int) -> value.Value:
+    at = i + len(items) if i < 0 else i
+    if 0 <= at < len(items):
+        return items[at].clone()
+    return value.Null
+
+impl minus(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
+    match a:
+        case value.Array(xs):
+            match b:
+                case value.Array(ys):
+                    return Ok(value.Array([x.clone() for x in xs if not has(ys, x)]))
+                case _: return calculated(a, b, "subtracted", fn(x, y) = x - y)
+        case _: return calculated(a, b, "subtracted", fn(x, y) = x - y)
+
+impl leastBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.Array(items):
+            match by:
+                case value.Array(found):
+                    ordered = sortedEntries(items, found)
+                    if len(ordered) > 0:
+                        return Ok(ordered[0].item.clone())
+                    return Ok(value.Null)
+                case _: return refused(v, by, "iterated over")
+        case _: return refused(v, by, "iterated over")
+
+impl mostBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.Array(items):
+            match by:
+                case value.Array(found):
+                    ordered = sortedEntries(items, found)
+                    if len(ordered) > 0:
+                        return Ok(ordered[len(ordered) - 1].item.clone())
+                    return Ok(value.Null)
+                case _: return refused(v, by, "iterated over")
+        case _: return refused(v, by, "iterated over")
+
+impl valuesOf(v: value.Value) -> Result[List[value.Value], value.Value]:
+    match v:
+        case value.Array(items): return Ok(items.clone())
+        case value.Object(members): return Ok([m.value.clone() for m in members])
+        case _: return Err(value.String("Cannot iterate over " + described(v)))
+
+impl sumOfFirst(items: List[value.Value], n: int) -> Result[value.Value, value.Value]:
+    if n <= 0 or n > len(items):
+        return Ok(value.Null)
+    start = firstPresent(items, n)
+    if start >= n:
+        proof:
+            sumOfNulls(items, n)
+        return Ok(value.Null)
+    match items[start]:
+        case value.Array(_): return sumArraysFrom(items, n, start)
+        case value.String(_): return sumTextsFrom(items, n, start)
+        case _: return sumRestFrom(items, n, start)
+
+fn firstPresent(items: List[value.Value], n: int) -> at: int:
+    require 0 <= n and n <= len(items)
+    ensure at == n or 0 <= at < n and not items[at] is value.Null
+    ensure all(items[k] is value.Null for k in range(at))
+    mut i = 0
+    while i < n and items[i] is value.Null:
+        invariant all(items[k] is value.Null for k in range(i))
+        decreases n - i
+        i += 1
+    return i
+
+lemma sumOfNulls(items: List[value.Value], k: int):
+    require all(items[j] is value.Null for j in range(k))
+    ensure sumOfFirst(items, k) == Ok(value.Null)
+    decreases k
+    pass
+
+fn sumArraysFrom(items: List[value.Value], n: int, start: int) -> Result[value.Value, value.Value]:
+    require 0 <= start and start < n and n <= len(items)
+    require all(items[k] is value.Null for k in range(start))
+    require items[start] is value.Array
+    ensure result == sumOfFirst(items, n)
+    mut collected: List[value.Value] = []
+    match items[start]:
+        case value.Array(more):
+            collected.append(more)
+            assert sumOfFirst(items, start + 1) == Ok(value.Array(collected))
+        case _: pass
+    mut i = start + 1
+    while i < n:
+        invariant sumOfFirst(items, i) == Ok(value.Array(collected))
+        invariant i <= n
+        decreases n - i
+        match items[i]:
+            case value.Array(more): collected.append(more)
+            case value.Null: pass
+            case _:
+                proof:
+                    plusOfArrayAndOther(value.Array(collected.clone()), items[i])
+                if i + 1 < n:
+                    proof:
+                        sumOfFirstPropagates(items, n, i + 1)
+                return plus(value.Array(collected.clone()), items[i])
+        i += 1
+    return Ok(value.Array(collected))
+
+lemma plusOfArrayAndOther(a: value.Value, b: value.Value):
+    require a is value.Array and not b is value.Array and not b is value.Null
+    ensure plus(a, b) is Err
+    pass
+
+lemma sumOfFirstPropagates(items: List[value.Value], n: int, i: int):
+    require 1 <= i and i < n and n <= len(items)
+    require sumOfFirst(items, i) is Err
+    ensure sumOfFirst(items, n) == sumOfFirst(items, i)
+    decreases n - i
+    pass
+
+fn sumTextsFrom(items: List[value.Value], n: int, start: int) -> Result[value.Value, value.Value]:
+    require 0 <= start and start < n and n <= len(items)
+    require all(items[k] is value.Null for k in range(start))
+    require items[start] is value.String
+    ensure result == sumOfFirst(items, n)
+    mut collected: string = ""
+    match items[start]:
+        case value.String(text):
+            collected.append(text.clone())
+            proof:
+                sumOfNulls(items, start)
+            assert sumOfFirst(items, start + 1) == Ok(value.String(collected))
+        case _: pass
+    mut i = start + 1
+    while i < n:
+        invariant sumOfFirst(items, i) == Ok(value.String(collected))
+        invariant i <= n
+        decreases n - i
+        match items[i]:
+            case value.String(text): collected.append(text.clone())
+            case value.Null: pass
+            case _:
+                proof:
+                    plusOfStringAndOther(value.String(collected.clone()), items[i])
+                if i + 1 < n:
+                    proof:
+                        sumOfFirstPropagates(items, n, i + 1)
+                return plus(value.String(collected.clone()), items[i])
+        i += 1
+    return Ok(value.String(collected))
+
+lemma plusOfStringAndOther(a: value.Value, b: value.Value):
+    require a is value.String and not b is value.String and not b is value.Null
+    ensure plus(a, b) is Err
+    pass
+
+fn sumRestFrom(items: List[value.Value], n: int, start: int) -> Result[value.Value, value.Value]:
+    require 0 <= start and start < n and n <= len(items)
+    require all(items[k] is value.Null for k in range(start))
+    ensure result == sumOfFirst(items, n)
+    mut total = items[start].clone()
+    mut i = start + 1
+    while i < n:
+        invariant sumOfFirst(items, i) == Ok(total)
+        invariant i <= n
+        decreases n - i
+        step = plus(total, items[i])
+        match step:
+            case Ok(grown):
+                proof:
+                    sumOfFirstStepOk(items, i, total, grown)
+                total = grown.clone()
+            case Err(_):
+                proof:
+                    sumOfFirstStepErr(items, i, total)
+                if i + 1 < n:
+                    proof:
+                        sumOfFirstPropagates(items, n, i + 1)
+                return plus(total, items[i])
+        i += 1
+    return Ok(total)
+
+lemma sumOfFirstStepOk(items: List[value.Value], i: int, total: value.Value, grown: value.Value):
+    require 0 <= i and i < len(items)
+    require sumOfFirst(items, i) == Ok(total)
+    require plus(total, items[i]) == Ok(grown)
+    ensure sumOfFirst(items, i + 1) == Ok(grown)
+    pass
+
+lemma sumOfFirstStepErr(items: List[value.Value], i: int, total: value.Value):
+    require 0 <= i and i < len(items)
+    require sumOfFirst(items, i) == Ok(total)
+    require plus(total, items[i]) is Err
+    ensure sumOfFirst(items, i + 1) == plus(total, items[i])
+    pass
+
+impl plus(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
+    match a:
+        case value.Null: return Ok(b.clone())
+        case _:
+            match b:
+                case value.Null: return Ok(a.clone())
+                case _:
+                    match a:
+                        case value.String(s):
+                            match b:
+                                case value.String(t): return Ok(value.String(f"{s}{t}"))
+                                case _: return calculated(a, b, "added", fn(x, y) = x + y)
+                        case value.Array(xs):
+                            match b:
+                                case value.Array(ys):
+                                    mut out = xs.clone()
+                                    out.append(ys)
+                                    return Ok(value.Array(out))
+                                case _: return calculated(a, b, "added", fn(x, y) = x + y)
+                        case value.Object(ms):
+                            match b:
+                                case value.Object(ns):
+                                    return Ok(value.Object(withFirst(ms, ns, len(ns))))
+                                case _: return calculated(a, b, "added", fn(x, y) = x + y)
+                        case _: return calculated(a, b, "added", fn(x, y) = x + y)
+
+impl withFirst(members: List[value.Member], more: List[value.Member], n: int) -> List[value.Member]:
+    decreases n
+    if n <= 0 or n > len(more):
+        return members.clone()
+    return value.put(withFirst(members, more, n - 1), more[n - 1].name, more[n - 1].value.clone())
+
+impl absolute(v: value.Value) -> Result[value.Value, value.Value]:
+    if value.order(v, value.Number(0.0)) is value.Before:
+        return negate(v)
+    return Ok(v.clone())
+
+impl implodedFirst(items: List[value.Value], n: int) -> Result[value.Value, value.Value]:
+    if n <= 0 or n > len(items):
+        return Ok(value.String(""))
+    mut out: string = ""
+    for i in range(n):
+        invariant implodedFirst(items, i) == Ok(value.String(out))
+        invariant all(toFloat(items[k]) is Some for k in range(i))
+        size = toFloat(items[i])
+        if size is None:
+            proof:
+                implodedFirstFails(items, n, i)
+            return failure(
+                described(items[i]) + " can't be imploded, unicode codepoint needs to be numeric"
+            )
+        found = char.from(whole(size.value))
+        mut text = char.fromValid(0xfffd).text()
+        if found is Some:
+            text = found.value.text()
+        assert implodedFirst(items, i + 1) == Ok(value.String(f"{out}{text}"))
+        out.append(text)
+    return Ok(value.String(out))
+
+lemma implodedFirstFails(items: List[value.Value], n: int, i: int):
+    require 0 <= i and i < n and n <= len(items)
+    require toFloat(items[i]) is None
+    require all(toFloat(items[k]) is Some for k in range(i))
+    ensure implodedFirst(items, n)
+        == failure(
+            described(items[i]) + " can't be imploded, unicode codepoint needs to be numeric"
+        )
+    decreases n - i
+    if i + 1 < n:
+        implodedFirstFails(items, n - 1, i)
+        assert implodedFirst(items, n) == implodedFirst(items, n - 1)
+    else:
+        implodedFirstWorks(items, i)
+        assert implodedFirst(items, i + 1)
+            == failure(
+                described(items[i]) + " can't be imploded, unicode codepoint needs to be numeric"
+            )
+
+lemma implodedFirstWorks(items: List[value.Value], k: int):
+    require 0 <= k and k <= len(items)
+    require all(toFloat(items[j]) is Some for j in range(k))
+    ensure implodedFirst(items, k) is Ok
+    ensure implodedFirst(items, k).value is value.String
+    decreases k
+    if k > 0:
+        implodedFirstWorks(items, k - 1)
+        assert toFloat(items[k - 1]) is Some
+        assert implodedFirst(items, k - 1).value is value.String
+        assert implodedFirst(items, k) is Ok
+
+impl entry(key: value.Value, v: value.Value) -> value.Value:
+    return value.Object([value.Member("key", key.clone()), value.Member("value", v.clone())])
+
+impl fromEntriesFirst(items: List[value.Value], n: int) -> Result[value.Value, value.Value]:
+    decreases n
+    if n <= 0 or n > len(items):
+        return Ok(value.Object([]))
+    before = try fromEntriesFirst(items, n - 1)
+    return plus(before, try memberOf(items[n - 1]))
+
+impl memberOf(v: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.Object(members):
+            name = firstTrue(members, ["key", "Key", "name", "Name"], 0)
+            item = memberOr(members, "value", memberOr(members, "Value", value.Null))
+            match name:
+                case value.String(text): return Ok(value.Object([value.Member(text.clone(), item)]))
+                case _: return failure("Cannot use " + described(name) + " as object key")
+        case value.Null: return failure("Cannot use null (null) as object key")
+        case _: return index(v, value.String("key"))
 
 pub impl binary(
     function: filter.Binary, a: value.Value, b: value.Value
 ) -> Result[value.Value, value.Value]:
-    return Ok(value.Null)
+    match function:
+        case filter.Plus: return plus(a, b)
+        case filter.Minus: return minus(a, b)
+        case filter.Times: return times(a, b)
+        case filter.Divide: return divide(a, b)
+        case filter.Remainder: return remainder(a, b)
+        case filter.Equal: return Ok(value.Bool(value.order(a, b) is value.Same))
+        case filter.NotEqual: return Ok(value.Bool(value.order(a, b) is not value.Same))
+        case filter.Less: return Ok(value.Bool(value.order(a, b) is value.Before))
+        case filter.LessOrEqual: return Ok(value.Bool(value.order(a, b) is not value.After))
+        case filter.Greater: return Ok(value.Bool(value.order(a, b) is value.After))
+        case filter.GreaterOrEqual: return Ok(value.Bool(value.order(a, b) is not value.Before))
+        case filter.Index: return index(a, b)
+        case filter.Has: return hasKey(a, b)
+        case filter.Contains: return contains(a, b)
+        case filter.Flatten: return flatten(a, b)
+        case filter.Join: return join(a, b)
+        case filter.Split: return split(a, b)
+        case filter.StartsWith: return startsWith(a, b)
+        case filter.EndsWith: return endsWith(a, b)
+        case filter.TrimPrefix: return trimPrefix(a, b)
+        case filter.TrimSuffix: return trimSuffix(a, b)
+        case filter.SortBy: return sortBy(a, b)
+        case filter.GroupBy: return groupBy(a, b)
+        case filter.UniqueBy: return uniqueBy(a, b)
+        case filter.MinBy: return leastBy(a, b)
+        case filter.MaxBy: return mostBy(a, b)
+
+impl times(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
+    match a:
+        case value.Object(ms):
+            match b:
+                case value.Object(ns):
+                    return Ok(value.Object(mergedFirst(ms, ns, len(ns))))
+                case value.String(text):
+                    count = toFloat(a)
+                    if count is None:
+                        return refused(a, b, "multiplied")
+                    return repeated(text, count.value)
+                case _: return calculated(a, b, "multiplied", fn(x, y) = x * y)
+        case value.String(text):
+            count = toFloat(b)
+            if count is None:
+                return refused(a, b, "multiplied")
+            return repeated(text, count.value)
+        case _:
+            match b:
+                case value.String(text):
+                    count = toFloat(a)
+                    if count is None:
+                        return refused(a, b, "multiplied")
+                    return repeated(text, count.value)
+                case _: return calculated(a, b, "multiplied", fn(x, y) = x * y)
+
+impl mergedFirst(
+    members: List[value.Member], more: List[value.Member], n: int
+) -> List[value.Member]:
+    decreases size(more), n
+    if n <= 0 or n > len(more):
+        return members.clone()
+    before = mergedFirst(members, more, n - 1)
+    last: view value.Member = more[n - 1]
+    match memberOr(before, last.name, value.Null):
+        case value.Object(ms):
+            match last.value:
+                case value.Object(ns):
+                    return value.put(before, last.name, value.Object(mergedFirst(ms, ns, len(ns))))
+                case _: return value.put(before, last.name, last.value.clone())
+        case _: return value.put(before, last.name, last.value.clone())
+
+impl repeated(text: string, count: f64) -> Result[value.Value, value.Value]:
+    if not count >= 0.0:
+        return Ok(value.Null)
+    n = whole(count)
+    if n > 0 and len(text.bytes) > longestText // n:
+        return failure("Repeat string result too long")
+    return Ok(value.String(copies(text, n)))
+
+impl copies(text: string, n: int) -> string:
+    if len(text.bytes) == 0:
+        assert text == ""
+        proof:
+            copiesOfEmpty(n)
+        assert copies(text, n) == ""
+        return ""
+    mut out: string = ""
+    for i in range(n):
+        invariant out == copies(text, i)
+        out.append(text.clone())
+    return out
+
+lemma copiesOfEmpty(n: int):
+    ensure copies("", n) == ""
+    decreases n
+    pass
+
+impl divide(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
+    match a:
+        case value.String(_):
+            match b:
+                case value.String(_): return split(a, b)
+                case _:
+                    if toFloat(a) is Some and isZero(b):
+                        return refused(a, b, "divided because the divisor is zero")
+                    return calculated(a, b, "divided", fn(x, y) = x / y)
+        case _:
+            if toFloat(a) is Some and isZero(b):
+                return refused(a, b, "divided because the divisor is zero")
+            return calculated(a, b, "divided", fn(x, y) = x / y)
+
+impl remainder(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
+    x = toFloat(a)
+    y = toFloat(b)
+    if x is None or y is None:
+        return refused(a, b, "divided (remainder)")
+    if f64.isNan(x.value) or f64.isNan(y.value):
+        return Ok(value.Null)
+    n = whole(x.value)
+    ny = whole(y.value)
+    if ny == 0:
+        return refused(a, b, "divided (remainder) because the divisor is zero")
+    if ny <= -largestInt - 1:
+        if n <= -largestInt - 1:
+            proof:
+                negModByTwoPowerLeast(n)
+            return Ok(numberOf(0))
+        if n < 0:
+            proof:
+                negModByTwoPower(n)
+            return Ok(numberOf(n))
+        proof:
+            modByTwoPower(n)
+        return Ok(numberOf(n))
+    by = -ny if ny < 0 else ny
+    proof:
+        assert by == distance(ny)
+    r = n % by
+    if n >= 0:
+        return Ok(numberOf(r))
+    if r == 0:
+        proof:
+            negRemainderZero(n, by)
+        return Ok(numberOf(r))
+    proof:
+        negRemainder(n, by)
+    return Ok(numberOf(r - by))
+
+lemma negModByTwoPowerLeast(n: int):
+    require n == -largestInt - 1
+    ensure -((-n) % (largestInt + 1)) == 0
+    pass
+
+lemma negModByTwoPower(n: int):
+    require -largestInt - 1 < n and n < 0
+    ensure -((-n) % (largestInt + 1)) == n
+    pass
+
+lemma modByTwoPower(n: int):
+    require 0 <= n <= largestInt
+    ensure n % (largestInt + 1) == n
+    pass
+
+lemma negRemainderZero(n: int, by: int):
+    require 0 < by and n < 0 and n % by == 0
+    ensure -((-n) % by) == 0
+    assert (-n) % by == -n - by * ((-n) // by)
+    assert (-n) // by == -(n // by)
+    pass
+
+lemma negRemainder(n: int, by: int):
+    require 0 < by and n < 0 and n % by != 0
+    ensure -((-n) % by) == (n % by) - by
+    assert (-n) % by == -n - by * ((-n) // by)
+    assert (-n) // by == -(n // by) - 1
+    assert n % by == n - by * (n // by)
+    pass
+
+impl hasKey(v: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.Object(members):
+            match key:
+                case value.String(name):
+                    return Ok(value.Bool(value.member(members, name) is Some))
+                case _: return keyFailure(v, key)
+        case value.Array(items):
+            match key:
+                case value.Number(_) | value.Literal(_):
+                    return Ok(value.Bool(0 <= wholeOf(key) < len(items)))
+                case _: return keyFailure(v, key)
+        case value.Null:
+            match key:
+                case value.String(_) | value.Number(_) | value.Literal(_):
+                    return Ok(value.Bool(false))
+                case _: return keyFailure(v, key)
+        case _: return keyFailure(v, key)
+
+fn keyFailure(v: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    return failure("Cannot check whether " + typeName(v) + " has a " + typeName(key) + " key")
+
+impl contains(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
+    if typeName(a) != typeName(b) or a is value.Bool and a != b:
+        return refused(a, b, "have their containment checked")
+    return Ok(value.Bool(isIn(b, a)))
+
+impl isIn(b: value.Value, a: value.Value) -> bool:
+    decreases size(b)
+    match a:
+        case value.String(s):
+            match b:
+                case value.String(t): return s.contains(t)
+                case _: return value.order(a, b) is value.Same
+        case value.Array(xs):
+            match b:
+                case value.Array(ys):
+                    return all(any(isIn(y, x) for x in xs) for y in ys)
+                case _: return value.order(a, b) is value.Same
+        case value.Object(ms):
+            match b:
+                case value.Object(ns):
+                    return all(
+                        any(m.name == n.name and isIn(n.value, m.value) for m in ms) for n in ns
+                    )
+                case _: return value.order(a, b) is value.Same
+        case _: return value.order(a, b) is value.Same
+
+impl flat(items: List[value.Value], n: int, depth: int) -> List[value.Value]:
+    if n <= 0 or n > len(items):
+        return []
+    mut out: List[value.Value] = []
+    for i in range(n):
+        invariant out == flat(items, i, depth)
+        proof:
+            flatStep(items, i, depth)
+        flattenInto(mut out, items[i], depth)
+    return out
+
+lemma flatStep(items: List[value.Value], n: int, depth: int):
+    require 0 <= n and n < len(items)
+    ensure flat(items, n + 1, depth) == flat(items, n, depth) + flat([items[n]], 1, depth)
+    pass
+
+fn flattenInto(mut out: List[value.Value], item: value.Value, depth: int):
+    decreases depth
+    ensure out == old(out) + flat([item], 1, depth)
+    match item:
+        case value.Array(inner):
+            if depth > 0:
+                for j in range(len(inner)):
+                    invariant out == old(out) + flat(inner, j, depth - 1)
+                    flattenInto(mut out, inner[j], depth - 1)
+                return
+            out.push(item.clone())
+        case _: out.push(item.clone())
+
+impl join(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    items = try valuesOf(v)
+    found = try joinedFirst(items, by, len(items))
+    if isTrue(found):
+        return Ok(found)
+    return Ok(value.String(""))
+
+impl joinedFirst(
+    items: List[value.Value], by: value.Value, n: int
+) -> Result[value.Value, value.Value]:
+    if n <= 0 or n > len(items):
+        return Ok(value.Null)
+    mut out: string = ""
+    first = wordOf(items[0])
+    match first:
+        case value.String(text):
+            out.append(text.clone())
+            assert joinedFirst(items, by, 1) == Ok(value.String(out))
+        case _:
+            if n > 1:
+                proof:
+                    joinedFirstPropagates(items, by, n, 1)
+            return plus(value.String(""), first)
+    mut i = 1
+    while i < n:
+        invariant joinedFirst(items, by, i) == Ok(value.String(out))
+        invariant i <= n
+        decreases n - i
+        word = wordOf(items[i])
+        match word:
+            case value.String(text):
+                match by:
+                    case value.String(gap):
+                        grown = f"{out}{gap}{text}"
+                        proof:
+                            joinedFirstGrows(items, by, i, out, gap, text)
+                        out.append(gap.clone())
+                        out.append(text.clone())
+                        assert out == grown
+                    case value.Null:
+                        grown = f"{out}{text}"
+                        proof:
+                            joinedFirstGrowsWhenNull(items, by, i, out, text)
+                        out.append(text.clone())
+                        assert out == grown
+                    case _: return joinedStepFrom(items, by, n, i, out, word)
+            case _: return joinedStepFrom(items, by, n, i, out, word)
+        i += 1
+    return Ok(value.String(out))
+
+lemma joinedFirstPropagates(items: List[value.Value], by: value.Value, n: int, i: int):
+    require 1 <= i and i < n and n <= len(items)
+    require joinedFirst(items, by, i) is Err
+    ensure joinedFirst(items, by, n) == joinedFirst(items, by, i)
+    decreases n - i
+    pass
+
+lemma joinedFirstGrows(
+    items: List[value.Value], by: value.Value, i: int, out: string, gap: string, text: string
+):
+    require 1 <= i and i < len(items)
+    require joinedFirst(items, by, i) == Ok(value.String(out))
+    require by == value.String(gap) and wordOf(items[i]) == value.String(text)
+    ensure joinedFirst(items, by, i + 1) == Ok(value.String(f"{out}{gap}{text}"))
+    pass
+
+lemma joinedFirstGrowsWhenNull(
+    items: List[value.Value], by: value.Value, i: int, out: string, text: string
+):
+    require 1 <= i and i < len(items)
+    require joinedFirst(items, by, i) == Ok(value.String(out))
+    require by is value.Null and wordOf(items[i]) == value.String(text)
+    ensure joinedFirst(items, by, i + 1) == Ok(value.String(f"{out}{text}"))
+    pass
+
+fn joinedStepFrom(
+    items: List[value.Value], by: value.Value, n: int, i: int, out: string, word: value.Value
+) -> Result[value.Value, value.Value]:
+    require 1 <= i and i < n and n <= len(items)
+    require joinedFirst(items, by, i) == Ok(value.String(out))
+    require word == wordOf(items[i])
+    require (not by is value.String and not by is value.Null) or not word is value.String
+    ensure result == joinedFirst(items, by, n)
+    inner = plus(value.String(out.clone()), by)
+    match inner:
+        case Ok(grown):
+            proof:
+                joinedFirstStepOk(items, by, i, out)
+            assert plus(grown, word) == joinedFirst(items, by, i + 1)
+            proof:
+                joinedFirstFailsAt(items, by, i, out)
+            if i + 1 < n:
+                proof:
+                    joinedFirstPropagates(items, by, n, i + 1)
+            return plus(grown, word)
+        case Err(_):
+            proof:
+                joinedFirstStepErr(items, by, i, out)
+            assert plus(value.String(out.clone()), by) == joinedFirst(items, by, i + 1)
+            proof:
+                joinedFirstFailsAt(items, by, i, out)
+            if i + 1 < n:
+                proof:
+                    joinedFirstPropagates(items, by, n, i + 1)
+            return plus(value.String(out.clone()), by)
+
+lemma joinedFirstStepOk(items: List[value.Value], by: value.Value, i: int, out: string):
+    require 1 <= i and i < len(items)
+    require joinedFirst(items, by, i) == Ok(value.String(out))
+    require plus(value.String(out.clone()), by) is Ok
+    ensure joinedFirst(items, by, i + 1)
+        == plus(plus(value.String(out.clone()), by).value, wordOf(items[i]))
+    pass
+
+lemma joinedFirstFailsAt(items: List[value.Value], by: value.Value, i: int, out: string):
+    require 1 <= i and i < len(items)
+    require joinedFirst(items, by, i) == Ok(value.String(out))
+    require (not by is value.String and not by is value.Null)
+        or not wordOf(items[i]) is value.String
+    ensure joinedFirst(items, by, i + 1) is Err
+    inner = plus(value.String(out.clone()), by)
+    match inner:
+        case Ok(grown):
+            joinedFirstStepOk(items, by, i, out)
+            plusOfStringOk(value.String(out.clone()), by)
+            wordOfIsNeverNull(items[i])
+            plusOfStringAndOther(grown, wordOf(items[i]))
+            assert joinedFirst(items, by, i + 1) is Err
+        case Err(_):
+            joinedFirstStepErr(items, by, i, out)
+            plusOfStringErr(value.String(out.clone()), by)
+            plusOfStringAndOther(value.String(out.clone()), by)
+            assert joinedFirst(items, by, i + 1) is Err
+
+lemma plusOfStringOk(a: value.Value, b: value.Value):
+    require a is value.String and plus(a, b) is Ok
+    ensure b is value.String or b is value.Null
+    pass
+
+lemma wordOfIsNeverNull(v: value.Value):
+    ensure not wordOf(v) is value.Null
+    pass
+
+lemma plusOfStringErr(a: value.Value, b: value.Value):
+    require a is value.String and plus(a, b) is Err
+    ensure not b is value.String and not b is value.Null
+    pass
+
+lemma joinedFirstStepErr(items: List[value.Value], by: value.Value, i: int, out: string):
+    require 1 <= i and i < len(items)
+    require joinedFirst(items, by, i) == Ok(value.String(out))
+    require plus(value.String(out.clone()), by) is Err
+    ensure joinedFirst(items, by, i + 1) == plus(value.String(out.clone()), by)
+    pass
+
+impl wordOf(v: value.Value) -> value.Value:
+    match v:
+        case value.Null: return value.String("")
+        case value.Bool(_) | value.Number(_) | value.Literal(_): return value.String(json(v))
+        case _: return v.clone()
+
+impl split(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.String(text):
+            match by:
+                case value.String(gap):
+                    if text == "":
+                        return Ok(value.Array([]))
+                    if gap == "":
+                        return Ok(value.Array([value.String(c.text()) for c in text.chars()]))
+                    return Ok(value.Array([value.String(part.clone()) for part in text.split(gap)]))
+                case _: return failure("split input and separator must be strings")
+        case _: return failure("split input and separator must be strings")
+
+impl startsWith(v: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.String(text):
+            match part:
+                case value.String(start): return Ok(value.Bool(text.startsWith(start)))
+                case _: return failure("startswith() requires string inputs")
+        case _: return failure("startswith() requires string inputs")
+
+impl endsWith(v: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.String(text):
+            match part:
+                case value.String(end): return Ok(value.Bool(text.endsWith(end)))
+                case _: return failure("endswith() requires string inputs")
+        case _: return failure("endswith() requires string inputs")
+
+impl trimPrefix(v: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.String(text):
+            match part:
+                case value.String(start): return Ok(value.String(text.trimPrefix(start)))
+                case _: return failure("startswith() requires string inputs")
+        case _: return failure("startswith() requires string inputs")
+
+impl trimSuffix(v: value.Value, part: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.String(text):
+            match part:
+                case value.String(end): return Ok(value.String(text.trimSuffix(end)))
+                case _: return failure("endswith() requires string inputs")
+        case _: return failure("endswith() requires string inputs")
+
+impl sortBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.Array(items):
+            match by:
+                case value.Array(found):
+                    return Ok(value.Array([e.item.clone() for e in sortedEntries(items, found)]))
+                case _: return refused(v, by, "sorted, as they are not both arrays")
+        case _: return refused(v, by, "sorted, as they are not both arrays")
+
+impl groupBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.Array(items):
+            match by:
+                case value.Array(found):
+                    return Ok(
+                        value.Array(
+                            [
+                                value.Array([e.item.clone() for e in g])
+                                for g in groups(sortedEntries(items, found))
+                            ]
+                        )
+                    )
+                case _: return refused(v, by, "grouped, as they are not both arrays")
+        case _: return refused(v, by, "grouped, as they are not both arrays")
+
+impl uniqueBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.Array(items):
+            match by:
+                case value.Array(found):
+                    return Ok(
+                        value.Array(
+                            [g[0].item.clone() for g in groups(sortedEntries(items, found))]
+                        )
+                    )
+                case _: return refused(v, by, "grouped, as they are not both arrays")
+        case _: return refused(v, by, "grouped, as they are not both arrays")
 
 pub impl isTrue(v: value.Value) -> bool:
-    return false
+    match v:
+        case value.Null: return false
+        case value.Bool(isTrue): return isTrue
+        case _: return true
 
 pub impl toFloat(v: value.Value) -> Option[f64]:
-    return None
+    match v:
+        case value.Number(size): return Some(size)
+        case value.Literal(digits): return Some(value.toFloat(digits))
+        case _: return None
 
 pub impl failure(message: string) -> Result[value.Value, value.Value]:
-    return Ok(value.Null)
+    return Err(value.String(message.clone()))
 
 pub impl described(v: value.Value) -> string:
-    return ""
+    return typeName(v) + " (" + shortened(json(v)) + ")"
+
+impl shortened(text: string) -> string:
+    s: view bytes = text.bytes
+    if len(s) <= mostShown:
+        return text.clone()
+    return f"{textOf(s[:characterStart(s, mostShown - 4)])}...{textOf(s[len(s) - 1:])}"
 
 pub impl slice(
     v: value.Value, start: value.Value, end: value.Value
 ) -> Result[value.Value, value.Value]:
-    return Ok(value.Null)
+    match v:
+        case value.Null: return Ok(value.Null)
+        case value.Array(items):
+            if not (isBound(start) and isBound(end)):
+                return failure("Array/string slice indices must be integers")
+            from = startOf(start, len(items))
+            return Ok(value.Array(items[from:max(from, endOf(end, len(items)))].clone()))
+        case value.String(text):
+            if not (isBound(start) and isBound(end)):
+                return failure("Array/string slice indices must be integers")
+            cs = text.chars()
+            from = startOf(start, len(cs))
+            return Ok(value.String(joined(cs[from:max(from, endOf(end, len(cs)))])))
+        case _:
+            bounds = value.Object(
+                [value.Member("start", start.clone()), value.Member("end", end.clone())]
+            )
+            return failure("Cannot index " + typeName(v) + " with " + described(bounds))
+
+impl within(i: int, count: int) -> int:
+    if i >= 0:
+        return max(0, min(i, count))
+    if count <= 0:
+        return 0
+    if i <= -count:
+        return 0
+    return i + count
+
+impl joined(cs: List[char]) -> string:
+    mut out: string = ""
+    for i, c in cs:
+        invariant out == joined(cs[:i])
+        out.append(c.text())
+    return out
+
+lemma plusOfStringsAreOk(a: value.Value, b: value.Value):
+    require a is value.String and b is value.String
+    ensure plus(a, b) is Ok
+    pass
