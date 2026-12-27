@@ -76,7 +76,7 @@ fn appendQuotedAscii(mut out: bytes, s: bytes):
                 proof:
                     quotedFromLarge(s, i)
                 found = s.charAt(i)
-                out.append(escaped(found.value))
+                appendEscapedCode(mut out, found.value)
                 i += max(found.size, 1)
             from = i
     out.append(s[from:i])
@@ -139,6 +139,33 @@ lemma quotedFromLarge(s: bytes, at: int):
     require 0 <= at and at < len(s) and s[at] >= 0x80
     ensure quotedFrom(s, at, true)
         == escaped(s.charAt(at).value) + quotedFrom(s, at + max(s.charAt(at).size, 1), true)
+    pass
+
+fn appendEscapedCode(mut out: bytes, code: int):
+    ensure out == old(out) + escaped(code)
+    if code < 0x10000:
+        out.append("\\u")
+        appendHexadecimal(mut out, code, 4)
+        return
+    above = code - 0x10000
+    out.append("\\u")
+    appendHexadecimal(mut out, 0xd800 + above // 1024, 4)
+    out.append("\\u")
+    appendHexadecimal(mut out, 0xdc00 + above % 1024, 4)
+
+fn appendHexadecimal(mut out: bytes, n: int, places: int):
+    ensure out == old(out) + hexadecimal(n, places)
+    decreases places
+    if places <= 0:
+        return
+    appendHexadecimal(mut out, n // 16, places - 1)
+    proof:
+        digitIsHexadecimalDigit(n % 16)
+    out.push(digitOf(n % 16))
+
+lemma digitIsHexadecimalDigit(d: int):
+    require 0 <= d and d < 16
+    ensure digitOf(d) == "0123456789abcdef"[d]
     pass
 
 fn appendQuotedBytes(mut out: bytes, s: bytes):
@@ -249,18 +276,11 @@ impl quoted(text: string, isAscii: bool) -> bytes:
     return out
 
 impl escaped(code: int) -> bytes:
-    if code < 0x10000:
-        digits = hexadecimal(code, 4)
-        return f"\\u{digits}"
-    above = code - 0x10000
-    high = hexadecimal(0xd800 + above // 1024, 4)
-    low = hexadecimal(0xdc00 + above % 1024, 4)
-    return f"\\u{high}\\u{low}"
+    mut out: bytes = []
+    appendEscapedCode(mut out, code)
+    return out
 
 impl hexadecimal(n: int, places: int) -> bytes:
-    decreases places
-    if places <= 0:
-        return ""
-    before = hexadecimal(n // 16, places - 1)
-    digit: bytes = ["0123456789abcdef"[n % 16]]
-    return f"{before}{digit}"
+    mut out: bytes = []
+    appendHexadecimal(mut out, n, places)
+    return out
