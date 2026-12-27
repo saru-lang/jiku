@@ -1,23 +1,75 @@
-pub impl next(s: bytes, at: int) -> n: Next:
-    return End
-
-pub impl put(members: List[Member], name: string, value: Value) -> List[Member]:
-    return []
-
-pub impl member(members: List[Member], name: string) -> found: Option[Value]:
-    return None
-
-pub impl sorted(members: List[Member]) -> List[Member]:
-    return []
-
-pub impl number(digits: string) -> Value:
-    return Null
-
 pub impl toFloat(digits: string) -> f64:
-    return 0.0
+    size = f64.parse(digits)
+    if size is Ok:
+        return size.value
+    return -largest if digits.startsWith("-") else largest
 
-pub impl order(a: Value, b: Value) -> Order:
-    return Same
+pub impl put(move members: List[Member], move name: string, move value: Value) -> List[Member]:
+    mut result = members
+    mut i = 0
+    while i < len(result) and result[i].name != name:
+        invariant i <= len(result)
+        invariant result == members
+        invariant all(result[j].name != name for j in range(i))
+        decreases len(result) - i
+        i += 1
+    if i == len(result):
+        proof:
+            putAppends(members, name, value)
+        result.push(Member(name, value))
+        return result
+    proof:
+        putReplaces(members, name, value, i)
+    result[i] = Member(name, value)
+    return result
 
-pub impl write(v: Value, style: Style) -> bytes:
-    return ""
+lemma putReplaces(members: List[Member], name: string, value: Value, i: int):
+    require 0 <= i < len(members)
+    require members[i].name == name
+    require all(members[j].name != name for j in range(i))
+    ensure put(members, name, value) == set(members, i, Member(name, value))
+    decreases i
+    pass
+
+lemma putAppends(members: List[Member], name: string, value: Value):
+    require all(m.name != name for m in members)
+    ensure put(members, name, value) == members + [Member(name, value)]
+    decreases len(members)
+    pass
+
+pub impl member(move members: List[Member], name: string) -> Option[Value]:
+    mut result = members
+    mut i = 0
+    while i < len(result) and result[i].name != name:
+        invariant i <= len(result)
+        invariant result == members
+        invariant all(result[j].name != name for j in range(i))
+        decreases len(result) - i
+        i += 1
+    if i == len(result):
+        proof:
+            memberNone(members, name)
+        return None
+    proof:
+        memberAt(members, name, i)
+    value = result[i].value.replace(Null)
+    return Some(value)
+
+lemma memberAt(members: List[Member], name: string, i: int):
+    require 0 <= i < len(members)
+    require members[i].name == name
+    require all(members[j].name != name for j in range(i))
+    ensure member(members, name) == Some(members[i].value)
+    decreases i
+    pass
+
+lemma memberNone(members: List[Member], name: string):
+    require all(m.name != name for m in members)
+    ensure member(members, name) == None
+    decreases len(members)
+    pass
+
+pub impl sorted(move members: List[Member]) -> List[Member]:
+    mut result = members
+    result.sortBy(fn(m) = m.name)
+    return result
