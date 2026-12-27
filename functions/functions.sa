@@ -41,6 +41,54 @@ pub impl unary(function: filter.Unary, v: value.Value) -> Result[value.Value, va
         case filter.FromEntries: return fromEntries(v)
         case filter.Fail: return Err(v.clone())
 
+impl membersOfFirst(items: List[value.Value], n: int) -> Result[List[value.Member], value.Value]:
+    if n <= 0 or n > len(items):
+        return Ok([])
+    mut out: List[value.Member] = []
+    mut i = 0
+    while i < n:
+        invariant i <= n
+        invariant membersOfFirst(items, i) == Ok(out)
+        decreases n - i
+        match memberOf(items[i]):
+            case Ok(found):
+                proof:
+                    membersOfFirstStepOk(items, i, out, found)
+                out.push(found)
+                i += 1
+            case Err(why):
+                proof:
+                    membersOfFirstStepErr(items, i, out, why)
+                    if i + 1 < n:
+                        membersOfFirstPropagates(items, n, i + 1)
+                return Err(why)
+    return Ok(out)
+
+lemma membersOfFirstStepOk(
+    items: List[value.Value], i: int, out: List[value.Member], found: value.Member
+):
+    require 0 <= i and i < len(items)
+    require membersOfFirst(items, i) == Ok(out)
+    require memberOf(items[i]) == Ok(found)
+    ensure membersOfFirst(items, i + 1) == Ok(out + [found])
+    pass
+
+lemma membersOfFirstStepErr(
+    items: List[value.Value], i: int, out: List[value.Member], why: value.Value
+):
+    require 0 <= i and i < len(items)
+    require membersOfFirst(items, i) == Ok(out)
+    require memberOf(items[i]) == Err(why)
+    ensure membersOfFirst(items, i + 1) == Err(why)
+    pass
+
+lemma membersOfFirstPropagates(items: List[value.Value], n: int, i: int):
+    require 1 <= i and i < n and n <= len(items)
+    require membersOfFirst(items, i) is Err
+    ensure membersOfFirst(items, n) == membersOfFirst(items, i)
+    decreases n - i
+    pass
+
 impl negate(v: value.Value) -> Result[value.Value, value.Value]:
     match v:
         case value.Number(size): return Ok(value.Number(-size))
@@ -128,6 +176,104 @@ fn isNumberByte(c: int) -> bool:
 impl inOrder(items: List[value.Value]) -> List[value.Value]:
     return [e.item.clone() for e in sortedEntries(items, items)]
 
+impl sortedEntries(items: List[value.Value], by: List[value.Value]) -> List[Entry]:
+    return sortedByKey(
+        [Entry(by[i].clone(), items[i].clone()) for i in range(min(len(items), len(by)))]
+    )
+
+impl sortedByKey(move entries: List[Entry]) -> List[Entry]:
+    decreases len(entries)
+    half = len(entries) // 2
+    if half <= 0:
+        return entries
+    mut source = entries
+    mut left: List[Entry] = []
+    mut right: List[Entry] = []
+    mut i = 0
+    while i < half:
+        invariant left == entries[:i]
+        invariant i <= half
+        invariant len(source) == len(entries)
+        invariant all(source[k] == entries[k] for k in range(i, len(source)))
+        decreases half - i
+        proof:
+            assert source[i] == entries[i]
+            replaceTail(source, i, Entry(value.Null, value.Null))
+        taken = source[i].replace(Entry(value.Null, value.Null))
+        left.push(taken)
+        i += 1
+    mut j = half
+    while j < len(source):
+        invariant right == entries[half:j]
+        invariant half <= j
+        invariant j <= len(source)
+        invariant len(source) == len(entries)
+        invariant all(source[k] == entries[k] for k in range(j, len(source)))
+        decreases len(source) - j
+        proof:
+            assert source[j] == entries[j]
+            replaceTail(source, j, Entry(value.Null, value.Null))
+        taken = source[j].replace(Entry(value.Null, value.Null))
+        right.push(taken)
+        j += 1
+    return merged(sortedByKey(left), sortedByKey(right))
+
+lemma replaceTail(a: List[Entry], i: int, e: Entry):
+    require 0 <= i < len(a)
+    ensure set(a, i, e)[i + 1:] == a[i + 1:]
+    pass
+
+impl merged(move a: List[Entry], move b: List[Entry]) -> List[Entry]:
+    mut left = a
+    mut right = b
+    mut out: List[Entry] = []
+    mut i = 0
+    mut j = 0
+    while i < len(left) or j < len(right):
+        invariant out + merged(left[i:], right[j:]) == merged(a, b)
+        invariant i <= len(left) and j <= len(right)
+        decreases len(left) - i + len(right) - j
+        if i < len(left) and j < len(right):
+            if value.order(right[j].key, left[i].key) is value.Before:
+                proof:
+                    mergedTakesRight(left, right, i, j)
+                    replaceTail(right, j, Entry(value.Null, value.Null))
+                taken = right[j].replace(Entry(value.Null, value.Null))
+                out.push(taken)
+                j += 1
+            else:
+                proof:
+                    mergedTakesLeft(left, right, i, j)
+                    replaceTail(left, i, Entry(value.Null, value.Null))
+                taken = left[i].replace(Entry(value.Null, value.Null))
+                out.push(taken)
+                i += 1
+        elif i < len(left):
+            proof:
+                replaceTail(left, i, Entry(value.Null, value.Null))
+            taken = left[i].replace(Entry(value.Null, value.Null))
+            out.push(taken)
+            i += 1
+        else:
+            proof:
+                replaceTail(right, j, Entry(value.Null, value.Null))
+            taken = right[j].replace(Entry(value.Null, value.Null))
+            out.push(taken)
+            j += 1
+    return out
+
+lemma mergedTakesRight(a: List[Entry], b: List[Entry], i: int, j: int):
+    require 0 <= i and i < len(a) and 0 <= j and j < len(b)
+    require value.order(b[j].key, a[i].key) is value.Before
+    ensure merged(a[i:], b[j:]) == [b[j]] + merged(a[i:], b[j + 1:])
+    pass
+
+lemma mergedTakesLeft(a: List[Entry], b: List[Entry], i: int, j: int):
+    require 0 <= i and i < len(a) and 0 <= j and j < len(b)
+    require not value.order(b[j].key, a[i].key) is value.Before
+    ensure merged(a[i:], b[j:]) == [a[i]] + merged(a[i + 1:], b[j:])
+    pass
+
 impl unique(v: value.Value) -> Result[value.Value, value.Value]:
     match v:
         case value.Array(items):
@@ -201,24 +347,48 @@ impl leastBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value
         case value.Array(items):
             match by:
                 case value.Array(found):
-                    ordered = sortedEntries(items, found)
-                    if len(ordered) > 0:
-                        return Ok(ordered[0].item.clone())
-                    return Ok(value.Null)
+                    return Ok(itemAt(items, leastPlace(found, min(len(items), len(found)))))
                 case _: return refused(v, by, "iterated over")
         case _: return refused(v, by, "iterated over")
+
+impl leastPlace(keys: List[value.Value], n: int) -> int:
+    if n <= 1 or n > len(keys):
+        return 0
+    mut best = 0
+    mut i = 1
+    while i < n:
+        invariant 0 <= best < i
+        invariant i <= n
+        invariant leastPlace(keys, i) == best
+        decreases n - i
+        if value.order(keys[i], keys[best]) is value.Before:
+            best = i
+        i += 1
+    return best
 
 impl mostBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
     match v:
         case value.Array(items):
             match by:
                 case value.Array(found):
-                    ordered = sortedEntries(items, found)
-                    if len(ordered) > 0:
-                        return Ok(ordered[len(ordered) - 1].item.clone())
-                    return Ok(value.Null)
+                    return Ok(itemAt(items, mostPlace(found, min(len(items), len(found)))))
                 case _: return refused(v, by, "iterated over")
         case _: return refused(v, by, "iterated over")
+
+impl mostPlace(keys: List[value.Value], n: int) -> int:
+    if n <= 1 or n > len(keys):
+        return 0
+    mut best = 0
+    mut i = 1
+    while i < n:
+        invariant 0 <= best < i
+        invariant i <= n
+        invariant mostPlace(keys, i) == best
+        decreases n - i
+        if not value.order(keys[i], keys[best]) is value.Before:
+            best = i
+        i += 1
+    return best
 
 impl valuesOf(v: value.Value) -> Result[List[value.Value], value.Value]:
     match v:
@@ -395,7 +565,9 @@ impl plus(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
                         case value.Object(ms):
                             match b:
                                 case value.Object(ns):
-                                    return Ok(value.Object(withFirst(ms, ns, len(ns))))
+                                    mut together = ms.clone()
+                                    together.append(ns)
+                                    return Ok(value.Object(value.joined(together)))
                                 case _: return calculated(a, b, "added", fn(x, y) = x + y)
                         case _: return calculated(a, b, "added", fn(x, y) = x + y)
 
@@ -460,16 +632,17 @@ lemma implodedFirstWorks(items: List[value.Value], k: int):
 impl entry(key: value.Value, v: value.Value) -> value.Value:
     return value.Object([value.Member("key", key.clone()), value.Member("value", v.clone())])
 
-impl memberOf(v: value.Value) -> Result[value.Value, value.Value]:
+impl memberOf(v: value.Value) -> Result[value.Member, value.Value]:
     match v:
         case value.Object(members):
             name = firstTrue(members, ["key", "Key", "name", "Name"], 0)
             item = memberOr(members, "value", memberOr(members, "Value", value.Null))
             match name:
-                case value.String(text): return Ok(value.Object([value.Member(text.clone(), item)]))
-                case _: return failure("Cannot use " + described(name) + " as object key")
-        case value.Null: return failure("Cannot use null (null) as object key")
-        case _: return index(v, value.String("key"))
+                case value.String(text): return Ok(value.Member(text.clone(), item))
+                case _: return Err(value.String("Cannot use " + described(name) + " as object key"))
+        case value.Null: return Err(value.String("Cannot use null (null) as object key"))
+        case _:
+            return Err(value.String("Cannot index " + typeName(v) + " with string (\"key\")"))
 
 pub impl binary(
     function: filter.Binary, a: value.Value, b: value.Value
@@ -1033,36 +1206,6 @@ impl joined(cs: List[char]) -> string:
         invariant out == joined(cs[:i])
         out.append(c.text())
     return out
-
-impl entriesFirst(items: List[value.Value], by: List[value.Value], n: int) -> List[Entry]:
-    decreases n
-    if n <= 0 or n > len(items) or n > len(by):
-        return []
-    return inserted(entriesFirst(items, by, n - 1), Entry(by[n - 1].clone(), items[n - 1].clone()))
-
-impl inserted(entries: List[Entry], e: Entry) -> List[Entry]:
-    decreases len(entries)
-    n = len(entries)
-    if n == 0 or value.order(entries[n - 1].key, e.key) is not value.After:
-        mut out = entries.clone()
-        out.push(e.clone())
-        return out
-    mut out = inserted(entries[:n - 1], e)
-    out.push(entries[n - 1].clone())
-    return out
-
-impl withFirst(members: List[value.Member], more: List[value.Member], n: int) -> List[value.Member]:
-    decreases n
-    if n <= 0 or n > len(more):
-        return members.clone()
-    return value.put(withFirst(members, more, n - 1), more[n - 1].name, more[n - 1].value.clone())
-
-impl fromEntriesFirst(items: List[value.Value], n: int) -> Result[value.Value, value.Value]:
-    decreases n
-    if n <= 0 or n > len(items):
-        return Ok(value.Object([]))
-    before = try fromEntriesFirst(items, n - 1)
-    return plus(before, try memberOf(items[n - 1]))
 
 lemma plusOfStringsAreOk(a: value.Value, b: value.Value):
     require a is value.String and b is value.String

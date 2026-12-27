@@ -1,6 +1,9 @@
 proof entriesComeBack():
     pass
 
+proof equalKeysKeepTheirOrder():
+    pass
+
 proof longValuesAreCutShort():
     pass
 
