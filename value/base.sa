@@ -53,3 +53,68 @@ lemma exponentAtBefore(s: bytes, at: int):
     require at < 0
     ensure exponentAt(s, at) == len(s)
     pass
+
+lemma spacesEndStep(s: bytes, i: int):
+    require 0 <= i and i < len(s) and isSpace(s[i])
+    ensure spacesEnd(s, i) == spacesEnd(s, i + 1)
+    pass
+
+lemma spacesEndStop(s: bytes, i: int):
+    require 0 <= i and i <= len(s)
+    require i == len(s) or not isSpace(s[i])
+    ensure spacesEnd(s, i) == i
+    pass
+
+lemma stringEndStep(s: bytes, i: int):
+    require 0 <= i and i < len(s) and s[i] != '"' and s[i] != '\\'
+    ensure stringEnd(s, i) == stringEnd(s, i + 1)
+    pass
+
+lemma stringEndEscape(s: bytes, i: int):
+    require 0 <= i and i < len(s) and s[i] == '\\'
+    ensure stringEnd(s, i) == stringEnd(s, min(i + 2, len(s)))
+    pass
+
+lemma stringEndStop(s: bytes, i: int):
+    require 0 <= i and i <= len(s)
+    require i == len(s) or s[i] == '"'
+    ensure stringEnd(s, i) == (i if i == len(s) else i + 1)
+    pass
+
+lemma bracketsEndQuote(s: bytes, i: int, open: int):
+    require 0 <= i and i < len(s) and 0 < open and s[i] == '"'
+    ensure bracketsEnd(s, i, open) == bracketsEnd(s, stringEnd(s, i + 1), open)
+    pass
+
+lemma bracketsEndOpen(s: bytes, i: int, open: int):
+    require 0 <= i and i < len(s) and 0 < open and (s[i] == '[' or s[i] == '{')
+    ensure bracketsEnd(s, i, open) == bracketsEnd(s, i + 1, open + 1)
+    pass
+
+lemma bracketsEndClose(s: bytes, i: int, open: int):
+    require 0 <= i and i < len(s) and 0 < open and (s[i] == ']' or s[i] == '}')
+    ensure bracketsEnd(s, i, open) == bracketsEnd(s, i + 1, open - 1)
+    pass
+
+lemma bracketsEndOther(s: bytes, i: int, open: int):
+    require 0 <= i and i < len(s) and 0 < open
+    require s[i] != '"' and s[i] != '[' and s[i] != '{' and s[i] != ']' and s[i] != '}'
+    ensure bracketsEnd(s, i, open) == bracketsEnd(s, i + 1, open)
+    pass
+
+lemma bracketsEndStop(s: bytes, i: int, open: int):
+    require 0 <= i and i <= len(s) and (i == len(s) or open <= 0)
+    ensure bracketsEnd(s, i, open) == i
+    pass
+
+lemma wordEndStep(s: bytes, i: int):
+    require 0 <= i and i < len(s)
+    require not isSpace(s[i]) and not s[i] in "\"[]{},:"
+    ensure wordEnd(s, i) == wordEnd(s, i + 1)
+    pass
+
+lemma wordEndStop(s: bytes, i: int):
+    require 0 <= i and i <= len(s)
+    require i == len(s) or isSpace(s[i]) or s[i] in "\"[]{},:"
+    ensure wordEnd(s, i) == i
+    pass

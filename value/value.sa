@@ -278,3 +278,372 @@ impl floatText(x: f64) -> bytes:
         out.push('0')
     out.append(text)
     return out
+const punctuation: bytes = "\"[]{},:"
+
+pub impl next(s: bytes, at: int) -> n: Next:
+    start = spacesEnd(s, at)
+    if start >= len(s):
+        return End
+    end = valueEnd(s, start)
+    match json.parse(s[start:end]):
+        case Ok(found): return Found(fromJson(found), end)
+        case Err(why):
+            return Malformed(min(start + min(max(why.at, 0), len(s)), len(s)))
+
+impl spacesEnd(s: bytes, at: int) -> end: int:
+    mut i = at
+    while i < len(s) and isSpace(s[i]):
+        invariant at <= i and i <= len(s)
+        invariant spacesEnd(s, at) == spacesEnd(s, i)
+        decreases len(s) - i
+        proof:
+            spacesEndStep(s, i)
+        i += 1
+    proof:
+        spacesEndStop(s, i)
+    assert spacesEnd(s, at) == i
+    return i
+
+impl stringEnd(s: bytes, at: int) -> end: int:
+    mut i = at
+    while i < len(s) and s[i] != '"':
+        invariant at <= i and i <= len(s)
+        invariant stringEnd(s, at) == stringEnd(s, i)
+        decreases len(s) - i
+        if s[i] == '\\':
+            proof:
+                stringEndEscape(s, i)
+            i = min(i + 2, len(s))
+        else:
+            proof:
+                stringEndStep(s, i)
+            i += 1
+    proof:
+        stringEndStop(s, i)
+    assert stringEnd(s, at) == i if i == len(s) else stringEnd(s, at) == i + 1
+    return i if i == len(s) else i + 1
+
+impl bracketsEnd(s: bytes, at: int, open: int) -> end: int:
+    mut i = at
+    mut depth = open
+    while i < len(s) and depth > 0:
+        invariant at <= i and i <= len(s)
+        invariant bracketsEnd(s, at, open) == bracketsEnd(s, i, depth)
+        decreases len(s) - i
+        if s[i] == '"':
+            proof:
+                bracketsEndQuote(s, i, depth)
+            i = stringEnd(s, i + 1)
+        elif s[i] == '[' or s[i] == '{':
+            proof:
+                bracketsEndOpen(s, i, depth)
+            i += 1
+            depth += 1
+        elif s[i] == ']' or s[i] == '}':
+            proof:
+                bracketsEndClose(s, i, depth)
+            i += 1
+            depth -= 1
+        else:
+            proof:
+                bracketsEndOther(s, i, depth)
+            i += 1
+    proof:
+        bracketsEndStop(s, i, depth)
+    assert bracketsEnd(s, at, open) == i
+    return i
+
+impl wordEnd(s: bytes, at: int) -> end: int:
+    mut i = at
+    while i < len(s) and not isSpace(s[i]) and not s[i] in punctuation:
+        invariant at <= i and i <= len(s)
+        invariant wordEnd(s, at) == wordEnd(s, i)
+        decreases len(s) - i
+        proof:
+            wordEndStep(s, i)
+        i += 1
+    proof:
+        wordEndStop(s, i)
+    assert wordEnd(s, at) == i
+    return i
+
+impl fromJson(v: json.Value) -> Value:
+    decreases size(v)
+    match v:
+        case json.Null: return Null
+        case json.Bool(isTrue): return Bool(isTrue)
+        case json.Number(digits): return number(digits)
+        case json.String(text): return String(text.clone())
+        case json.Array(items): return Array([fromJson(x) for x in items])
+        case json.Object(members):
+            return Object(joined([Member(m.name.clone(), fromJson(m.value)) for m in members]))
+
+pub impl joined(move members: List[Member]) -> List[Member]:
+    mut out: List[Member] = []
+    mut places: Map[string, int] = Map.new()
+    mut i = 0
+    while i < len(members):
+        invariant i <= len(members)
+        invariant out == joined(members[:i])
+        decreases len(members) - i
+        name = members[i].name.clone()
+        if name in places:
+            out[places.get(name).value] = Member(name.clone(), members[i].value.clone())
+        else:
+            places.put(name.clone(), len(out))
+            out.push(Member(name.clone(), members[i].value.clone()))
+        i += 1
+    return out
+
+pub impl order(a: Value, b: Value) -> Order:
+    return orderOfSorted(withSortedNames(a), withSortedNames(b))
+
+pub impl write(v: Value, style: Style) -> bytes:
+    mut out: bytes = []
+    if style.isSorted:
+        appendWritten(mut out, withSortedNames(v), style, 0)
+    else:
+        appendWritten(mut out, v, style, 0)
+    return out
+
+impl orderOfSorted(a: Value, b: Value) -> Order:
+    decreases size(a) + size(b), 1, 0
+    if rank(a) != rank(b):
+        return Before if rank(a) < rank(b) else After
+    match a:
+        case String(s):
+            match b:
+                case String(t): return orderOfBytes(s, t)
+                case _: return orderOfNumbers(a, b)
+        case Array(xs):
+            match b:
+                case Array(ys): return orderOfItems(xs, ys, 0)
+                case _: return orderOfNumbers(a, b)
+        case Object(ms):
+            match b:
+                case Object(ns):
+                    names = orderOfNames(ms, ns, 0)
+                    return orderOfMembers(ms, ns, 0) if names is Same else names
+                case _: return orderOfNumbers(a, b)
+        case _: return orderOfNumbers(a, b)
+
+impl orderOfItems(xs: List[Value], ys: List[Value], i: int) -> Order:
+    decreases size(xs) + size(ys), 0, len(xs) - i
+    if i < 0 or i >= len(xs) or i >= len(ys):
+        return orderOfSizes(len(xs), len(ys))
+    first = orderOfSorted(xs[i], ys[i])
+    return orderOfItems(xs, ys, i + 1) if first is Same else first
+
+impl orderOfNames(ms: List[Member], ns: List[Member], i: int) -> Order:
+    decreases len(ms) - i
+    if i < 0 or i >= len(ms) or i >= len(ns):
+        return orderOfSizes(len(ms), len(ns))
+    first = orderOfBytes(ms[i].name, ns[i].name)
+    return orderOfNames(ms, ns, i + 1) if first is Same else first
+
+impl orderOfMembers(ms: List[Member], ns: List[Member], i: int) -> Order:
+    decreases size(ms) + size(ns), 0, len(ms) - i
+    if i < 0 or i >= len(ms) or i >= len(ns):
+        return Same
+    first = orderOfSorted(ms[i].value, ns[i].value)
+    return orderOfMembers(ms, ns, i + 1) if first is Same else first
+
+impl orderOfNumbers(a: Value, b: Value) -> Order:
+    match a:
+        case Number(x):
+            match b:
+                case Number(y):
+                    if x < y or f64.isNan(x) and not f64.isNan(y):
+                        return Before
+                    return After if y < x or f64.isNan(y) and not f64.isNan(x) else Same
+                case _: return orderOfDecimals(decimal(numberText(a)), decimal(numberText(b)))
+        case _:
+            return orderOfDecimals(decimal(numberText(a)), decimal(numberText(b)))
+
+impl numberText(v: Value) -> bytes:
+    match v:
+        case Number(size): return floatText(size)
+        case Literal(digits): return digits.clone()
+        case _: return ""
+
+impl withSortedNames(v: Value) -> Value:
+    decreases size(v)
+    match v:
+        case Array(items): return Array([withSortedNames(x) for x in items])
+        case Object(members):
+            return Object(sorted([Member(m.name.clone(), withSortedNames(m.value)) for m in members]))
+        case _: return v.clone()
+
+impl written(v: Value, style: Style, level: int) -> bytes:
+    mut out: bytes = []
+    appendWritten(mut out, v, style, level)
+    return out
+
+fn appendWritten(mut out: bytes, v: Value, style: Style, level: int):
+    ensure out == old(out) + written(v, style, level)
+    decreases size(v), 1, 0
+    match v:
+        case Null:
+            out.append("null")
+        case Bool(isTrue):
+            if isTrue:
+                out.append("true")
+            else:
+                out.append("false")
+        case Number(size):
+            text = floatText(size)
+            out.append(text)
+        case Literal(digits):
+            out.append(digits)
+        case String(text):
+            piece = quoted(text, style.isAscii)
+            out.append(piece)
+        case Array(items):
+            out.append("[")
+            appendItems(mut out, items, style, level + 1)
+            tail = line(style, level)
+            out.append(tail)
+            out.append("]")
+        case Object(members):
+            out.append("{")
+            appendMembers(mut out, members, style, level + 1)
+            tail = line(style, level)
+            out.append(tail)
+            out.append("}")
+
+fn appendItems(mut out: bytes, items: List[Value], style: Style, level: int):
+    ensure out == old(out) + itemsWritten(items, len(items), style, level)
+    decreases size(items), 0, len(items)
+    appendItemsFirst(mut out, items, len(items), style, level)
+
+fn appendItemsFirst(mut out: bytes, items: List[Value], n: int, style: Style, level: int):
+    ensure out == old(out) + itemsWritten(items, n, style, level)
+    decreases size(items), 0, n
+    if n <= 0 or n > len(items):
+        return
+    appendItemsFirst(mut out, items, n - 1, style, level)
+    if n > 1:
+        out.append(",")
+    tail = line(style, level)
+    out.append(tail)
+    appendWritten(mut out, items[n - 1], style, level)
+
+fn appendMembers(mut out: bytes, members: List[Member], style: Style, level: int):
+    ensure out == old(out) + membersWritten(members, len(members), style, level)
+    decreases size(members), 0, len(members)
+    appendMembersFirst(mut out, members, len(members), style, level)
+
+fn appendMembersFirst(mut out: bytes, members: List[Member], n: int, style: Style, level: int):
+    ensure out == old(out) + membersWritten(members, n, style, level)
+    decreases size(members), 0, n
+    if n <= 0 or n > len(members):
+        return
+    appendMembersFirst(mut out, members, n - 1, style, level)
+    if n > 1:
+        out.append(",")
+    tail = line(style, level)
+    out.append(tail)
+    name = quoted(members[n - 1].name, style.isAscii)
+    out.append(name)
+    if style.indent is None:
+        out.append(":")
+    else:
+        out.append(": ")
+    appendWritten(mut out, members[n - 1].value, style, level)
+
+impl quoted(text: string, isAscii: bool) -> bytes:
+    mut out: bytes = []
+    out.push('"')
+    appendQuotedFrom(mut out, text.bytes, 0, isAscii)
+    out.push('"')
+    return out
+
+fn appendQuotedFrom(mut out: bytes, s: bytes, at: int, isAscii: bool):
+    ensure out == old(out) + quotedFrom(s, at, isAscii)
+    decreases len(s) - at
+    if at < 0 or at >= len(s):
+        return
+    if s[at] < 0x80 or not isAscii:
+        mut piece: bytes = []
+        if s[at] == 0x7f:
+            piece.append("\\u007f")
+        else:
+            piece.append(escapedByte(s[at]))
+        out.append(piece)
+        appendQuotedFrom(mut out, s, at + 1, isAscii)
+        return
+    found = s.charAt(at)
+    piece = escaped(found.value)
+    out.append(piece)
+    appendQuotedFrom(mut out, s, at + max(found.size, 1), isAscii)
+
+fn escapedByte(c: int) -> bytes:
+    ensure result == json.inString(c)
+    if c == '"':
+        return "\\\""
+    if c == '\\':
+        return "\\\\"
+    if c == 10:
+        return "\\n"
+    if c == 13:
+        return "\\r"
+    if c == 9:
+        return "\\t"
+    mut out: bytes = []
+    if 0 <= c and c < ' ':
+        out.append("\\u00")
+        out.push(digitOf(c // 16))
+        out.push(digitOf(c % 16))
+        return out
+    out.push(c)
+    return out
+
+impl escaped(code: int) -> bytes:
+    mut out: bytes = []
+    out.append("\\u")
+    if code < 0x10000:
+        out.append(hexadecimal(code, 4))
+        return out
+    above = code - 0x10000
+    out.append(hexadecimal(0xd800 + above // 1024, 4))
+    out.append("\\u")
+    out.append(hexadecimal(0xdc00 + above % 1024, 4))
+    return out
+
+impl hexadecimal(n: int, places: int) -> bytes:
+    mut out: bytes = []
+    mut value = n
+    mut i = 0
+    while i < places:
+        invariant i <= places
+        decreases places - i
+        out.push(digitOf(value % 16))
+        value = value // 16
+        i += 1
+    out.reverse()
+    return out
+
+impl line(style: Style, level: int) -> bytes:
+    mut out: bytes = []
+    if style.indent is None:
+        return out
+    out.push('\n')
+    text = repeated(style.indent.value, level)
+    out.append(text)
+    return out
+
+impl repeated(text: bytes, n: int) -> bytes:
+    mut out: bytes = []
+    mut i = 0
+    while i < n:
+        invariant i <= n
+        decreases n - i
+        out.append(text)
+        i += 1
+    return out
+
+fn digitOf(d: int) -> int:
+    require 0 <= d and d < 16
+    if d < 10:
+        return '0' + d
+    return 'a' + d - 10
