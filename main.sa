@@ -114,9 +114,7 @@ fn inputTextOf(options: Options, files: List[bytes]) -> Input:
         match fs.read(file):
             case Ok(found): text.append(found)
             case Err(why):
-                _ = os.stderr().write(
-                    f"jiku: error: Could not open file {file}: {why.text()}\n"
-                )
+                _ = os.stderr().write(f"jiku: error: Could not open file {file}: {why.text()}\n")
                 failed = true
     return Input(text, failed)
 

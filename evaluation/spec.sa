@@ -58,6 +58,16 @@ fn run(f: filter.Filter, input: value.Value, variables: Variables) -> Outcome:
             rest = restFirst(f, found.values, len(found.values), input, variables)
             return followed(rest, Outcome([], found.failure))
 
+fn built(members: List[filter.Pair], n: int, input: value.Value, variables: Variables) -> Outcome:
+    decreases size(members), 1, n
+    if n <= 0 or n > len(members):
+        return one(value.Object([]))
+    return extended(
+        built(members, n - 1, input, variables),
+        run(members[n - 1].key, input, variables),
+        run(members[n - 1].value, input, variables)
+    )
+
 fn one(v: value.Value) -> Outcome:
     return Outcome([v], None)
 
@@ -95,16 +105,6 @@ fn followed(first: Outcome, second: Outcome) -> Outcome:
 
 fn collected(found: Outcome) -> Outcome:
     return Outcome([], found.failure) if found.failure is Some else one(value.Array(found.values))
-
-fn built(members: List[filter.Pair], n: int, input: value.Value, variables: Variables) -> Outcome:
-    decreases size(members), 1, n
-    if n <= 0 or n > len(members):
-        return one(value.Object([]))
-    return extended(
-        built(members, n - 1, input, variables),
-        run(members[n - 1].key, input, variables),
-        run(members[n - 1].value, input, variables)
-    )
 
 fn extended(objects: Outcome, keys: Outcome, values: Outcome) -> Outcome:
     return each(
