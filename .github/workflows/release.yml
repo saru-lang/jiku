@@ -1,0 +1,57 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/saru
+      - run: echo "jiku ${GITHUB_REF_NAME#v} (${GITHUB_SHA::7})" > version.txt
+      - name: Build for each system
+        run: |
+          mkdir dist
+          for system in linux-x86-64 linux-arm64 macos-arm64; do
+            saru build --target $system -o jiku .
+            tar -czf "dist/jiku-${GITHUB_REF_NAME#v}-$system.tar.gz" jiku LICENSE README.md
+          done
+          cd dist && sha256sum *.tar.gz > checksums.txt
+      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes dist/*
+
+  # What people download gives the same as jq on each system.
+  try:
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, system: linux-x86-64, jq: jq-linux-amd64 }
+          - { runner: ubuntu-24.04-arm, system: linux-arm64, jq: jq-linux-arm64 }
+          - { runner: macos-15, system: macos-arm64, jq: jq-macos-arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          gh release download "$GITHUB_REF_NAME" --pattern "*-${{ matrix.system }}.tar.gz" --output jiku.tar.gz
+          tar -xzf jiku.tar.gz jiku
+          ./jiku --version | grep -q "^jiku ${GITHUB_REF_NAME#v} ("
+          curl -fsSL -o jq https://github.com/jqlang/jq/releases/download/jq-1.8.2/${{ matrix.jq }}
+          chmod +x jq
+          python3 tests/compare.py --jq ./jq --jiku ./jiku
+
+  publish:
+    needs: try
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: gh release edit "$GITHUB_REF_NAME" --draft=false --latest

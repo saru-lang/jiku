@@ -19,7 +19,7 @@ fn showUsage() -> int:
     return 0 if os.stdout().write(embed("usage.txt")) is Ok else 2
 
 fn showVersion() -> int:
-    return 0 if os.stdout().write("jiku-0.1.0\n") is Ok else 2
+    return 0 if os.stdout().write(embed("version.txt")) is Ok else 2
 
 fn runCommand(options: Options, arguments: List[bytes]) -> int:
     match filterTextOf(options, arguments):
