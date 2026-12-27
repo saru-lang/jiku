@@ -1,0 +1,11 @@
+proof operatorsBind():
+    pass
+
+proof functionsAreNamed():
+    pass
+
+proof onlyTheStepIsTried():
+    pass
+
+proof textsAreJoined():
+    pass

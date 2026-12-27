@@ -1,0 +1,417 @@
+use std::encoding::json
+
+pub const oneLine = Style(None, false, false)
+const largest = 1.7976931348623157e308
+
+pub type Value = Null
+    | Bool(isTrue: bool)
+    | Number(size: f64)
+    | Literal(digits: string)
+    | String(text: string)
+    | Array(items: List[Value])
+    | Object(members: List[Member])
+
+pub type Member(name: string, value: Value)
+
+pub type Next = End | Found(value: Value, end: int) | Malformed(at: int)
+
+pub type Style(indent: Option[string], isSorted: bool, isAscii: bool)
+
+pub type Order = Before | Same | After
+
+type Decimal(isNegative: bool, digits: bytes, power: int)
+
+# Not promised yet: the time grows no faster than the part of the text that it goes over.
+fn next(s: bytes, at: int) -> n: Next:
+    require 0 <= at <= len(s)
+    ensure n is Found implies at < n.end <= len(s)
+    ensure n is Malformed implies at <= n.at <= len(s)
+    start = spacesEnd(s, at)
+    if start >= len(s):
+        return End
+    end = valueEnd(s, start)
+    match json.parse(s[start:end]):
+        case Ok(found): return Found(fromJson(found), end)
+        case Err(why): return Malformed(min(start + max(why.at, 0), len(s)))
+
+law valuesFollowEachOther():
+    ensure next("true [null]\"a\"", 0) == Found(Bool(true), 4)
+    ensure next("true [null]\"a\"", 4) == Found(Array([Null]), 11)
+    ensure next("true [null]\"a\"", 11) == Found(String("a"), 14)
+    ensure next(" ", 0) == End
+    ensure next("[true,]", 0) is Malformed
+
+fn spacesEnd(s: bytes, at: int) -> end: int:
+    decreases len(s) - at
+    require 0 <= at <= len(s)
+    ensure at <= end <= len(s)
+    if at < 0 or at >= len(s):
+        return at
+    return spacesEnd(s, at + 1) if isSpace(s[at]) else at
+
+fn isSpace(c: int) -> bool:
+    return c == ' ' or c == '\t' or c == '\n' or c == '\r'
+
+fn valueEnd(s: bytes, start: int) -> end: int:
+    require 0 <= start < len(s)
+    ensure start < end <= len(s)
+    if s[start] == '"':
+        return stringEnd(s, start + 1)
+    if s[start] == '[' or s[start] == '{':
+        return bracketsEnd(s, start + 1, 1)
+    return wordEnd(s, start + 1)
+
+fn stringEnd(s: bytes, at: int) -> end: int:
+    decreases len(s) - at
+    require 0 <= at <= len(s)
+    ensure at <= end <= len(s)
+    if at < 0 or at >= len(s):
+        return at
+    if s[at] == '"':
+        return at + 1
+    return stringEnd(s, min(at + 2, len(s))) if s[at] == '\\' else stringEnd(s, at + 1)
+
+fn bracketsEnd(s: bytes, at: int, open: int) -> end: int:
+    decreases len(s) - at
+    require 0 <= at <= len(s)
+    ensure at <= end <= len(s)
+    if at < 0 or at >= len(s) or open <= 0:
+        return at
+    if s[at] == '"':
+        return bracketsEnd(s, stringEnd(s, at + 1), open)
+    if s[at] == '[' or s[at] == '{':
+        return bracketsEnd(s, at + 1, open + 1)
+    return bracketsEnd(s, at + 1, open - 1 if s[at] == ']' or s[at] == '}' else open)
+
+fn wordEnd(s: bytes, at: int) -> end: int:
+    decreases len(s) - at
+    require 0 <= at <= len(s)
+    ensure at <= end <= len(s)
+    if at < 0 or at >= len(s) or isSpace(s[at]) or s[at] in "\"[]{},:":
+        return at
+    return wordEnd(s, at + 1)
+
+fn fromJson(v: json.Value) -> Value:
+    decreases size(v)
+    match v:
+        case json.Null: return Null
+        case json.Bool(isTrue): return Bool(isTrue)
+        case json.Number(digits): return number(digits)
+        case json.String(text): return String(text)
+        case json.Array(items): return Array([fromJson(x) for x in items])
+        case json.Object(members):
+            return Object(joined([Member(m.name, fromJson(m.value)) for m in members]))
+
+fn joined(members: List[Member]) -> List[Member]:
+    decreases len(members)
+    if len(members) == 0:
+        return []
+    last = members[len(members) - 1]
+    return put(joined(members[:len(members) - 1]), last.name, last.value)
+
+fn put(members: List[Member], name: string, value: Value) -> List[Member]:
+    decreases len(members)
+    if len(members) == 0:
+        return [Member(name, value)]
+    if members[0].name == name:
+        return [Member(name, value)] + members[1:]
+    return [members[0]] + put(members[1:], name, value)
+
+law lastMemberCounts():
+    ensure put([Member("a", Null), Member("b", Null)], "a", Bool(true))
+        == [Member("a", Bool(true)), Member("b", Null)]
+
+fn member(members: List[Member], name: string) -> found: Option[Value]:
+    decreases len(members)
+    ensure (found is Some) == any(m.name == name for m in members)
+    if len(members) == 0:
+        return None
+    return Some(members[0].value) if members[0].name == name else member(members[1:], name)
+
+fn sorted(members: List[Member]) -> List[Member]:
+    return members.sortBy(fn(m) = m.name)
+
+fn number(digits: string) -> Value:
+    canonical = canonicalText(decimal(digits))
+    size = f64.parse(digits)
+    if size is Ok and floatText(size.value) == canonical:
+        return Number(size.value)
+    return Literal(string.fromValid(canonical)) if string.isText(canonical) else Null
+
+fn canonicalText(d: Decimal) -> bytes:
+    exponent = d.power + len(d.digits) - 1
+    minus: bytes = "-" if d.isNegative else ""
+    if d.power <= 0 and exponent >= -6:
+        return minus + plainText(d.digits, len(d.digits) + d.power)
+    return minus
+        + pointAfterFirst(d.digits)
+        + ("E-" if exponent < 0 else "E+")
+        + abs(exponent).decimal()
+
+fn plainText(digits: bytes, point: int) -> bytes:
+    if point <= 0:
+        return "0." + zeros(-point) + digits
+    if point >= len(digits):
+        return digits + zeros(point - len(digits))
+    return digits[:point] + "." + digits[point:]
+
+fn zeros(n: int) -> bytes:
+    decreases n
+    return "" if n <= 0 else zeros(n - 1) + "0"
+
+fn pointAfterFirst(digits: bytes) -> bytes:
+    return digits if len(digits) <= 1 else digits[:1] + "." + digits[1:]
+
+fn abs(n: int) -> int:
+    return -n if n < 0 else n
+
+fn decimal(s: bytes) -> Decimal:
+    plain = s[1:] if s.startsWith("-") else s
+    mantissa = plain[:exponentAt(plain, 0)]
+    exponent = int.parse(plain[len(mantissa) + 1:].trimPrefix("+"))
+    point = mantissa.find(".")
+    places = 0 if point is None else len(mantissa) - point.value - 1
+    digits = mantissa if point is None else mantissa[:point.value] + mantissa[point.value + 1:]
+    return Decimal(s.startsWith("-"), significant(digits), exponentOr(exponent) - places)
+
+law numbersAreKept():
+    ensure canonicalText(decimal("1.50")) == "1.50"
+
+law zerosAheadAreLeftOut():
+    ensure canonicalText(decimal("-007")) == "-7"
+
+law largeNumbersHaveAnExponent():
+    ensure canonicalText(decimal("1e2")) == "1E+2"
+
+law smallNumbersHaveAnExponent():
+    ensure canonicalText(decimal("0.0000001")) == "1E-7"
+
+fn exponentAt(s: bytes, at: int) -> int:
+    decreases len(s) - at
+    if at < 0 or at >= len(s):
+        return len(s)
+    return at if s[at] == 'e' or s[at] == 'E' else exponentAt(s, at + 1)
+
+fn significant(digits: bytes) -> bytes:
+    decreases len(digits)
+    return significant(digits[1:]) if len(digits) > 1 and digits[0] == '0' else digits
+
+fn exponentOr(exponent: Result[int, int.Problem]) -> int:
+    return exponent.value if exponent is Ok else 0
+
+# Not promised yet, since f64.text does not say it: no fewer digits read back as x.
+fn floatText(x: f64) -> bytes:
+    if f64.isNan(x):
+        return "null"
+    if x > largest or x < -largest:
+        return "1.7976931348623157e+308" if x > 0.0 else "-1.7976931348623157e+308"
+    d = decimal(x.text())
+    digits = withoutZeros(d.digits)
+    point = len(d.digits) + d.power
+    minus: bytes = "-" if d.isNegative else ""
+    if digits == "0":
+        return minus + "0"
+    if -4 < point <= len(digits) + 15:
+        return minus + plainText(digits, point)
+    exponent = abs(point - 1).decimal()
+    return minus
+        + pointAfterFirst(digits)
+        + ("e-" if point < 1 else "e+")
+        + ("0" if len(exponent) < 2 else "")
+        + exponent
+
+fn withoutZeros(digits: bytes) -> bytes:
+    decreases len(digits)
+    n = len(digits)
+    return withoutZeros(digits[:n - 1]) if n > 1 and digits[n - 1] == '0' else digits
+
+fn toFloat(digits: string) -> f64:
+    size = f64.parse(digits)
+    if size is Ok:
+        return size.value
+    return -largest if digits.startsWith("-") else largest
+
+fn order(a: Value, b: Value) -> Order:
+    return orderOfSorted(withSortedNames(a), withSortedNames(b))
+
+fn orderOfSorted(a: Value, b: Value) -> Order:
+    decreases size(a) + size(b), 1, 0
+    if rank(a) != rank(b):
+        return Before if rank(a) < rank(b) else After
+    match (a, b):
+        case(String(s), String(t)): return orderOfBytes(s, t)
+        case(Array(xs), Array(ys)): return orderOfItems(xs, ys, 0)
+        case(Object(ms), Object(ns)):
+            names = orderOfNames(ms, ns, 0)
+            return orderOfMembers(ms, ns, 0) if names is Same else names
+        case _: return orderOfNumbers(a, b)
+
+fn rank(v: Value) -> int:
+    match v:
+        case Null: return 0
+        case Bool(isTrue): return 2 if isTrue else 1
+        case Number(_) | Literal(_): return 3
+        case String(_): return 4
+        case Array(_): return 5
+        case Object(_): return 6
+
+fn orderOfBytes(a: bytes, b: bytes) -> Order:
+    if a == b:
+        return Same
+    return Before if a.isBefore(b) else After
+
+fn orderOfItems(xs: List[Value], ys: List[Value], i: int) -> Order:
+    decreases size(xs) + size(ys), 0, len(xs) - i
+    if i < 0 or i >= len(xs) or i >= len(ys):
+        return orderOfSizes(len(xs), len(ys))
+    first = orderOfSorted(xs[i], ys[i])
+    return orderOfItems(xs, ys, i + 1) if first is Same else first
+
+fn orderOfSizes(a: int, b: int) -> Order:
+    if a == b:
+        return Same
+    return Before if a < b else After
+
+fn orderOfNames(ms: List[Member], ns: List[Member], i: int) -> Order:
+    decreases len(ms) - i
+    if i < 0 or i >= len(ms) or i >= len(ns):
+        return orderOfSizes(len(ms), len(ns))
+    first = orderOfBytes(ms[i].name, ns[i].name)
+    return orderOfNames(ms, ns, i + 1) if first is Same else first
+
+fn orderOfMembers(ms: List[Member], ns: List[Member], i: int) -> Order:
+    decreases size(ms) + size(ns), 0, len(ms) - i
+    if i < 0 or i >= len(ms) or i >= len(ns):
+        return Same
+    first = orderOfSorted(ms[i].value, ns[i].value)
+    return orderOfMembers(ms, ns, i + 1) if first is Same else first
+
+fn orderOfNumbers(a: Value, b: Value) -> Order:
+    match (a, b):
+        case(Number(x), Number(y)):
+            if x < y or f64.isNan(x) and not f64.isNan(y):
+                return Before
+            return After if y < x or f64.isNan(y) and not f64.isNan(x) else Same
+        case _: return orderOfDecimals(decimal(numberText(a)), decimal(numberText(b)))
+
+fn orderOfDecimals(a: Decimal, b: Decimal) -> Order:
+    if sign(a) != sign(b):
+        return orderOfSizes(sign(a), sign(b))
+    if sign(a) == 0:
+        return Same
+    return orderOfAmounts(a, b) if sign(a) > 0 else orderOfAmounts(b, a)
+
+law ordersOfValues():
+    ensure orderOfDecimals(decimal("1.0"), decimal("1")) is Same
+    ensure orderOfDecimals(decimal("-1e2"), decimal("-99")) is Before
+    ensure order(Array([Null, Null]), Array([Null])) is After
+
+fn sign(d: Decimal) -> int:
+    if all(c == '0' for c in d.digits):
+        return 0
+    return -1 if d.isNegative else 1
+
+fn orderOfAmounts(a: Decimal, b: Decimal) -> Order:
+    if len(a.digits) + a.power != len(b.digits) + b.power:
+        return orderOfSizes(len(a.digits) + a.power, len(b.digits) + b.power)
+    return orderOfBytes(withoutZeros(a.digits), withoutZeros(b.digits))
+
+fn numberText(v: Value) -> bytes:
+    match v:
+        case Number(size): return floatText(size)
+        case Literal(digits): return digits
+        case _: return ""
+
+fn withSortedNames(v: Value) -> Value:
+    decreases size(v)
+    match v:
+        case Array(items): return Array([withSortedNames(x) for x in items])
+        case Object(members):
+            return Object(sorted([Member(m.name, withSortedNames(m.value)) for m in members]))
+        case _: return v
+
+fn write(v: Value, style: Style = oneLine) -> bytes:
+    return written(withSortedNames(v) if style.isSorted else v, style, 0)
+
+law textsAreEscaped():
+    ensure write(String("a\n\x7f")) == "\"a\\n\\u007f\""
+    ensure write(String("é😀"), Style(None, false, true)) == "\"\\u00e9\\ud83d\\ude00\""
+
+law arraysAreIndented():
+    ensure write(Array([Null, Array([])]), Style(Some(" "), false, false)) == "[\n null,\n []\n]"
+
+fn written(v: Value, style: Style, level: int) -> bytes:
+    decreases size(v), 1, 0
+    match v:
+        case Null: return "null"
+        case Bool(isTrue): return "true" if isTrue else "false"
+        case Number(size): return floatText(size)
+        case Literal(digits): return digits
+        case String(text): return quoted(text, style.isAscii)
+        case Array(items):
+            if len(items) == 0:
+                return "[]"
+            return "["
+                + itemsWritten(items, len(items), style, level + 1)
+                + line(style, level)
+                + "]"
+        case Object(members):
+            if len(members) == 0:
+                return "{}"
+            inside = membersWritten(members, len(members), style, level + 1)
+            return "{" + inside + line(style, level) + "}"
+
+fn quoted(text: string, isAscii: bool) -> bytes:
+    return "\"" + quotedFrom(text.bytes, 0, isAscii) + "\""
+
+fn quotedFrom(s: bytes, at: int, isAscii: bool) -> bytes:
+    decreases len(s) - at
+    if at < 0 or at >= len(s):
+        return ""
+    if s[at] < 0x80 or not isAscii:
+        return (json.inString(s[at]) if s[at] != 0x7f else "\\u007f")
+            + quotedFrom(s, at + 1, isAscii)
+    found = s.charAt(at)
+    return escaped(found.value) + quotedFrom(s, at + max(found.size, 1), isAscii)
+
+fn escaped(code: int) -> bytes:
+    if code < 0x10000:
+        return "\\u" + hexadecimal(code, 4)
+    above = code - 0x10000
+    return "\\u"
+        + hexadecimal(0xd800 + above // 1024, 4)
+        + "\\u"
+        + hexadecimal(0xdc00 + above % 1024, 4)
+
+fn hexadecimal(n: int, places: int) -> bytes:
+    decreases places
+    if places <= 0:
+        return ""
+    return hexadecimal(n // 16, places - 1) + ["0123456789abcdef"[n % 16]]
+
+fn itemsWritten(items: List[Value], n: int, style: Style, level: int) -> bytes:
+    decreases size(items), 0, n
+    if n <= 0 or n > len(items):
+        return ""
+    return itemsWritten(items, n - 1, style, level)
+        + ("," if n > 1 else "")
+        + line(style, level)
+        + written(items[n - 1], style, level)
+
+fn line(style: Style, level: int) -> bytes:
+    return "" if style.indent is None else "\n" + repeated(style.indent.value, level)
+
+fn repeated(text: bytes, n: int) -> bytes:
+    decreases n
+    return "" if n <= 0 else repeated(text, n - 1) + text
+
+fn membersWritten(members: List[Member], n: int, style: Style, level: int) -> bytes:
+    decreases size(members), 0, n
+    if n <= 0 or n > len(members):
+        return ""
+    return membersWritten(members, n - 1, style, level)
+        + ("," if n > 1 else "")
+        + line(style, level)
+        + quoted(members[n - 1].name, style.isAscii)
+        + (":" if style.indent is None else ": ")
+        + written(members[n - 1].value, style, level)

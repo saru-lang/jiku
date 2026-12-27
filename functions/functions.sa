@@ -1,0 +1,27 @@
+use filter
+use value
+
+pub impl unary(function: filter.Unary, v: value.Value) -> Result[value.Value, value.Value]:
+    return Ok(value.Null)
+
+pub impl binary(
+    function: filter.Binary, a: value.Value, b: value.Value
+) -> Result[value.Value, value.Value]:
+    return Ok(value.Null)
+
+pub impl isTrue(v: value.Value) -> bool:
+    return false
+
+pub impl toFloat(v: value.Value) -> Option[f64]:
+    return None
+
+pub impl failure(message: string) -> Result[value.Value, value.Value]:
+    return Ok(value.Null)
+
+pub impl described(v: value.Value) -> string:
+    return ""
+
+pub impl slice(
+    v: value.Value, start: value.Value, end: value.Value
+) -> Result[value.Value, value.Value]:
+    return Ok(value.Null)

@@ -1,0 +1,198 @@
+use filter
+use functions
+use value
+
+const longestRange = 100_000_000
+
+pub type Outcome(values: List[value.Value], failure: Option[value.Value])
+
+law resultsAreCombined():
+    two = filter.Comma(filter.Constant(value.Null), filter.Identity)
+    yes = value.Bool(true)
+    ensure run(filter.Collect(two), yes, []) == one(value.Array([value.Null, yes]))
+    ensure run(filter.Comma(filter.Unary(filter.Fail, filter.Identity), two), yes, [])
+        == Outcome([], Some(yes))
+    ensure run(filter.Alternative(two, filter.Nothing), yes, []) == one(yes)
+
+fn run(f: filter.Filter, input: value.Value, variables: Variables) -> Outcome:
+    decreases size(f), 2, 0
+    match f:
+        case filter.Identity: return one(input)
+        case filter.Descendants: return Outcome(descendants(input), None)
+        case filter.Nothing: return Outcome([], None)
+        case filter.Constant(constant): return one(constant)
+        case filter.Variable(name): return one(variables.getOr(name, value.Null))
+        case filter.Comma(first, second):
+            return followed(run(first, input, variables), run(second, input, variables))
+        case filter.Collect(body): return collected(run(body, input, variables))
+        case filter.Build(members): return built(members, len(members), input, variables)
+        case filter.Iterate(from):
+            return each(run(from, input, variables), fn(v) = itemsOf(v))
+        case filter.Slice(from, start, end):
+            return slices(
+                run(from, input, variables),
+                run(start, input, variables),
+                run(end, input, variables)
+            )
+        case filter.Unary(function, from):
+            return each(run(from, input, variables), fn(v) = outcome(functions.unary(function, v)))
+        case filter.Binary(function, left, right):
+            return pairs(function, run(left, input, variables), run(right, input, variables))
+        case filter.Alternative(left, right):
+            found = [v for v in run(left, input, variables).values if functions.isTrue(v)]
+            return Outcome(found, None) if len(found) > 0 else run(right, input, variables)
+        case filter.Try(body, handler):
+            found = run(body, input, variables)
+            if found.failure is None:
+                return found
+            return followed(
+                Outcome(found.values, None), run(handler, found.failure.value, variables)
+            )
+        case filter.First(body):
+            found = run(body, input, variables)
+            return found if len(found.values) == 0 else one(found.values[0])
+        case filter.Range(from, to, step):
+            return ranges(
+                run(from, input, variables), run(to, input, variables), run(step, input, variables)
+            )
+        case filter.Pipe(first, _)
+                | filter.And(first, _)
+                | filter.Or(first, _)
+                | filter.If(first, _, _)
+                | filter.Bind(first, _, _):
+            found = run(first, input, variables)
+            rest = restFirst(f, found.values, len(found.values), input, variables)
+            return followed(rest, Outcome([], found.failure))
+
+fn descendants(v: value.Value) -> List[value.Value]:
+    decreases size(v), 1, 0
+    match v:
+        case value.Array(items): return [v] + descendantsOfItems(items, len(items))
+        case value.Object(members): return [v] + descendantsOfMembers(members, len(members))
+        case _: return [v]
+
+fn descendantsOfItems(items: List[value.Value], n: int) -> List[value.Value]:
+    decreases size(items), 0, n
+    if n <= 0 or n > len(items):
+        return []
+    return descendantsOfItems(items, n - 1) + descendants(items[n - 1])
+
+fn descendantsOfMembers(members: List[value.Member], n: int) -> List[value.Value]:
+    decreases size(members), 0, n
+    if n <= 0 or n > len(members):
+        return []
+    return descendantsOfMembers(members, n - 1) + descendants(members[n - 1].value)
+
+fn followed(first: Outcome, second: Outcome) -> Outcome:
+    if first.failure is Some:
+        return first
+    return Outcome(first.values + second.values, second.failure)
+
+fn collected(found: Outcome) -> Outcome:
+    return Outcome([], found.failure) if found.failure is Some else one(value.Array(found.values))
+
+fn built(members: List[filter.Pair], n: int, input: value.Value, variables: Variables) -> Outcome:
+    decreases size(members), 1, n
+    if n <= 0 or n > len(members):
+        return one(value.Object([]))
+    return extended(
+        built(members, n - 1, input, variables),
+        run(members[n - 1].key, input, variables),
+        run(members[n - 1].value, input, variables)
+    )
+
+fn extended(objects: Outcome, keys: Outcome, values: Outcome) -> Outcome:
+    return each(
+        objects, fn(o) = each(keys, fn(k) = each(values, fn(v) = outcome(withMember(o, k, v))))
+    )
+
+fn withMember(
+    object: value.Value, key: value.Value, v: value.Value
+) -> Result[value.Value, value.Value]:
+    match (object, key):
+        case(value.Object(members), value.String(name)):
+            return Ok(value.Object(value.put(members, name, v)))
+        case _:
+            return functions.failure("Cannot use " + functions.described(key) + " as object key")
+
+fn each(from: Outcome, f: fn(value.Value) -> Outcome) -> Outcome:
+    return followed(eachFirst(from.values, len(from.values), f), Outcome([], from.failure))
+
+fn eachFirst(values: List[value.Value], n: int, f: fn(value.Value) -> Outcome) -> Outcome:
+    decreases n
+    if n <= 0 or n > len(values):
+        return Outcome([], None)
+    return followed(eachFirst(values, n - 1, f), f(values[n - 1]))
+
+fn itemsOf(v: value.Value) -> Outcome:
+    match v:
+        case value.Array(items): return Outcome(items, None)
+        case value.Object(members): return Outcome([m.value for m in members], None)
+        case _: return outcome(functions.failure("Cannot iterate over " + functions.described(v)))
+
+fn slices(froms: Outcome, starts: Outcome, ends: Outcome) -> Outcome:
+    return each(
+        starts, fn(a) = each(ends, fn(b) = each(froms, fn(v) = outcome(functions.slice(v, a, b))))
+    )
+
+fn outcome(found: Result[value.Value, value.Value]) -> Outcome:
+    match found:
+        case Ok(v): return one(v)
+        case Err(why): return Outcome([], Some(why))
+
+fn pairs(function: filter.Binary, lefts: Outcome, rights: Outcome) -> Outcome:
+    return each(rights, fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b))))
+
+fn ranges(froms: Outcome, tos: Outcome, steps: Outcome) -> Outcome:
+    return each(froms, fn(a) = each(tos, fn(b) = each(steps, fn(c) = numbers(a, b, c))))
+
+fn numbers(from: value.Value, to: value.Value, step: value.Value) -> Outcome:
+    start = functions.toFloat(from)
+    end = functions.toFloat(to)
+    by = functions.toFloat(step)
+    if start is None or end is None or by is None:
+        return outcome(functions.failure("Range bounds must be numeric"))
+    return rangeFrom(start.value, end.value, by.value, longestRange)
+
+fn rangeFrom(at: f64, end: f64, by: f64, left: int) -> Outcome:
+    decreases left
+    if not (by > 0.0 and at < end or by < 0.0 and at > end):
+        return Outcome([], None)
+    if left <= 0:
+        return outcome(functions.failure("Range is too long"))
+    return followed(one(value.Number(at)), rangeFrom(at + by, end, by, left - 1))
+
+fn restFirst(
+    f: filter.Filter, values: List[value.Value], n: int, input: value.Value, variables: Variables
+) -> Outcome:
+    decreases size(f), 1, n
+    if n <= 0 or n > len(values):
+        return Outcome([], None)
+    return followed(
+        restFirst(f, values, n - 1, input, variables), rest(f, values[n - 1], input, variables)
+    )
+
+fn rest(f: filter.Filter, v: value.Value, input: value.Value, variables: Variables) -> Outcome:
+    decreases size(f), 0, 0
+    match f:
+        case filter.Pipe(_, second): return run(second, v, variables)
+        case filter.And(_, right):
+            if not functions.isTrue(v):
+                return one(value.Bool(false))
+            return truths(run(right, input, variables))
+        case filter.Or(_, right):
+            return one(value.Bool(true))
+                if functions.isTrue(v)
+                else truths(run(right, input, variables))
+        case filter.If(_, then, otherwise):
+            return run(then if functions.isTrue(v) else otherwise, input, variables)
+        case filter.Bind(_, name, body): return run(body, input, variables.put(name, v))
+        case _: return one(v)
+
+fn truths(found: Outcome) -> Outcome:
+    return Outcome([value.Bool(functions.isTrue(v)) for v in found.values], found.failure)
+
+fn one(v: value.Value) -> Outcome:
+    return Outcome([v], None)
+
+type Variables = Map[string, value.Value]

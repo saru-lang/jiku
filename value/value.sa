@@ -1,0 +1,23 @@
+pub impl next(s: bytes, at: int) -> n: Next:
+    return End
+
+pub impl put(members: List[Member], name: string, value: Value) -> List[Member]:
+    return []
+
+pub impl member(members: List[Member], name: string) -> found: Option[Value]:
+    return None
+
+pub impl sorted(members: List[Member]) -> List[Member]:
+    return []
+
+pub impl number(digits: string) -> Value:
+    return Null
+
+pub impl toFloat(digits: string) -> f64:
+    return 0.0
+
+pub impl order(a: Value, b: Value) -> Order:
+    return Same
+
+pub impl write(v: Value, style: Style) -> bytes:
+    return ""

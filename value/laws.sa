@@ -1,0 +1,26 @@
+proof valuesFollowEachOther():
+    pass
+
+proof lastMemberCounts():
+    pass
+
+proof numbersAreKept():
+    pass
+
+proof zerosAheadAreLeftOut():
+    pass
+
+proof largeNumbersHaveAnExponent():
+    pass
+
+proof smallNumbersHaveAnExponent():
+    pass
+
+proof ordersOfValues():
+    pass
+
+proof textsAreEscaped():
+    pass
+
+proof arraysAreIndented():
+    pass

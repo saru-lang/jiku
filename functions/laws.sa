@@ -1,0 +1,8 @@
+proof entriesComeBack():
+    pass
+
+proof longValuesAreCutShort():
+    pass
+
+proof partsAreTaken():
+    pass
