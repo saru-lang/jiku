@@ -243,73 +243,6 @@ impl valuesOf(v: value.Value) -> Result[List[value.Value], value.Value]:
         case value.Object(members): return Ok([m.value.clone() for m in members])
         case _: return Err(value.String("Cannot iterate over " + described(v)))
 
-lemma sumOfNulls(items: List[value.Value], k: int):
-    require all(items[j] is value.Null for j in range(k))
-    ensure sumOfFirst(items, k) == Ok(value.Null)
-    decreases k
-    pass
-
-fn firstPresent(items: List[value.Value], n: int) -> at: int:
-    require n <= len(items)
-    ensure at == n or 0 <= at < n and not items[at] is value.Null
-    ensure all(items[k] is value.Null for k in range(at))
-    mut i = 0
-    while i < n and items[i] is value.Null:
-        invariant all(items[k] is value.Null for k in range(i))
-        decreases n - i
-        i += 1
-    return i
-
-fn sumArraysFrom(
-    items: List[value.Value], n: int, start: int
-) -> Result[value.Value, value.Value]:
-    require start < n and n <= len(items) and all(items[k] is value.Null for k in range(start))
-    ensure result == sumOfFirst(items, n)
-    mut acc: List[value.Value] = []
-    match items[start]:
-        case value.Array(more): acc.append(more)
-        case _: pass
-    mut i = start + 1
-    while i < n:
-        invariant sumOfFirst(items, i) == Ok(value.Array(acc))
-        decreases n - i
-        match items[i]:
-            case value.Array(more): acc.append(more)
-            case value.Null: pass
-            case _: return plus(value.Array(acc.clone()), items[i])
-        i += 1
-    return Ok(value.Array(acc))
-
-fn sumTextsFrom(items: List[value.Value], n: int, start: int) -> Result[value.Value, value.Value]:
-    require start < n and n <= len(items) and all(items[k] is value.Null for k in range(start))
-    ensure result == sumOfFirst(items, n)
-    mut acc: string = ""
-    match items[start]:
-        case value.String(text): acc.append(text.clone())
-        case _: pass
-    mut i = start + 1
-    while i < n:
-        invariant sumOfFirst(items, i) == Ok(value.String(acc))
-        decreases n - i
-        match items[i]:
-            case value.String(text): acc.append(text.clone())
-            case value.Null: pass
-            case _: return plus(value.String(acc.clone()), items[i])
-        i += 1
-    return Ok(value.String(acc))
-
-fn sumRestFrom(items: List[value.Value], n: int, start: int) -> Result[value.Value, value.Value]:
-    require start < n and n <= len(items) and all(items[k] is value.Null for k in range(start))
-    ensure result == sumOfFirst(items, n)
-    mut total = items[start].clone()
-    mut i = start + 1
-    while i < n:
-        invariant sumOfFirst(items, i) == Ok(total)
-        decreases n - i
-        total = try plus(total, items[i])
-        i += 1
-    return Ok(total)
-
 impl sumOfFirst(items: List[value.Value], n: int) -> Result[value.Value, value.Value]:
     if n <= 0 or n > len(items):
         return Ok(value.Null)
@@ -322,6 +255,140 @@ impl sumOfFirst(items: List[value.Value], n: int) -> Result[value.Value, value.V
         case value.Array(_): return sumArraysFrom(items, n, start)
         case value.String(_): return sumTextsFrom(items, n, start)
         case _: return sumRestFrom(items, n, start)
+
+fn firstPresent(items: List[value.Value], n: int) -> at: int:
+    require 0 <= n and n <= len(items)
+    ensure at == n or 0 <= at < n and not items[at] is value.Null
+    ensure all(items[k] is value.Null for k in range(at))
+    mut i = 0
+    while i < n and items[i] is value.Null:
+        invariant all(items[k] is value.Null for k in range(i))
+        decreases n - i
+        i += 1
+    return i
+
+lemma sumOfNulls(items: List[value.Value], k: int):
+    require all(items[j] is value.Null for j in range(k))
+    ensure sumOfFirst(items, k) == Ok(value.Null)
+    decreases k
+    pass
+
+fn sumArraysFrom(items: List[value.Value], n: int, start: int) -> Result[value.Value, value.Value]:
+    require 0 <= start and start < n and n <= len(items)
+    require all(items[k] is value.Null for k in range(start))
+    require items[start] is value.Array
+    ensure result == sumOfFirst(items, n)
+    mut acc: List[value.Value] = []
+    match items[start]:
+        case value.Array(more):
+            acc.append(more)
+            assert sumOfFirst(items, start + 1) == Ok(value.Array(acc))
+        case _: pass
+    mut i = start + 1
+    while i < n:
+        invariant sumOfFirst(items, i) == Ok(value.Array(acc))
+        invariant i <= n
+        decreases n - i
+        match items[i]:
+            case value.Array(more): acc.append(more)
+            case value.Null: pass
+            case _:
+                proof:
+                    plusOfArrayAndOther(value.Array(acc.clone()), items[i])
+                if i + 1 < n:
+                    proof:
+                        sumOfFirstPropagates(items, n, i + 1)
+                return plus(value.Array(acc.clone()), items[i])
+        i += 1
+    return Ok(value.Array(acc))
+
+lemma plusOfArrayAndOther(a: value.Value, b: value.Value):
+    require a is value.Array and not b is value.Array and not b is value.Null
+    ensure plus(a, b) is Err
+    pass
+
+lemma sumOfFirstPropagates(items: List[value.Value], n: int, i: int):
+    require 1 <= i and i < n and n <= len(items)
+    require sumOfFirst(items, i) is Err
+    ensure sumOfFirst(items, n) == sumOfFirst(items, i)
+    decreases n - i
+    pass
+
+fn sumTextsFrom(items: List[value.Value], n: int, start: int) -> Result[value.Value, value.Value]:
+    require 0 <= start and start < n and n <= len(items)
+    require all(items[k] is value.Null for k in range(start))
+    require items[start] is value.String
+    ensure result == sumOfFirst(items, n)
+    mut acc: string = ""
+    match items[start]:
+        case value.String(text):
+            acc.append(text.clone())
+            proof:
+                sumOfNulls(items, start)
+            assert sumOfFirst(items, start + 1) == Ok(value.String(acc))
+        case _: pass
+    mut i = start + 1
+    while i < n:
+        invariant sumOfFirst(items, i) == Ok(value.String(acc))
+        invariant i <= n
+        decreases n - i
+        match items[i]:
+            case value.String(text): acc.append(text.clone())
+            case value.Null: pass
+            case _:
+                proof:
+                    plusOfStringAndOther(value.String(acc.clone()), items[i])
+                if i + 1 < n:
+                    proof:
+                        sumOfFirstPropagates(items, n, i + 1)
+                return plus(value.String(acc.clone()), items[i])
+        i += 1
+    return Ok(value.String(acc))
+
+lemma plusOfStringAndOther(a: value.Value, b: value.Value):
+    require a is value.String and not b is value.String and not b is value.Null
+    ensure plus(a, b) is Err
+    pass
+
+fn sumRestFrom(items: List[value.Value], n: int, start: int) -> Result[value.Value, value.Value]:
+    require 0 <= start and start < n and n <= len(items)
+    require all(items[k] is value.Null for k in range(start))
+    ensure result == sumOfFirst(items, n)
+    mut total = items[start].clone()
+    mut i = start + 1
+    while i < n:
+        invariant sumOfFirst(items, i) == Ok(total)
+        invariant i <= n
+        decreases n - i
+        step = plus(total, items[i])
+        match step:
+            case Ok(grown):
+                proof:
+                    sumOfFirstStepOk(items, i, total, grown)
+                total = grown.clone()
+            case Err(_):
+                proof:
+                    sumOfFirstStepErr(items, i, total)
+                if i + 1 < n:
+                    proof:
+                        sumOfFirstPropagates(items, n, i + 1)
+                return plus(total, items[i])
+        i += 1
+    return Ok(total)
+
+lemma sumOfFirstStepOk(items: List[value.Value], i: int, total: value.Value, grown: value.Value):
+    require 0 <= i and i < len(items)
+    require sumOfFirst(items, i) == Ok(total)
+    require plus(total, items[i]) == Ok(grown)
+    ensure sumOfFirst(items, i + 1) == Ok(grown)
+    pass
+
+lemma sumOfFirstStepErr(items: List[value.Value], i: int, total: value.Value):
+    require 0 <= i and i < len(items)
+    require sumOfFirst(items, i) == Ok(total)
+    require plus(total, items[i]) is Err
+    ensure sumOfFirst(items, i + 1) == plus(total, items[i])
+    pass
 
 impl plus(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
     match a:
@@ -360,15 +427,6 @@ impl absolute(v: value.Value) -> Result[value.Value, value.Value]:
         return negate(v)
     return Ok(v.clone())
 
-lemma implodedFirstFails(items: List[value.Value], n: int, i: int):
-    require 0 <= i and i < n and n <= len(items)
-    require toFloat(items[i]) is None
-    require all(toFloat(items[k]) is Some for k in range(i))
-    ensure implodedFirst(items, n)
-        == failure(described(items[i]) + " can't be imploded, unicode codepoint needs to be numeric")
-    decreases n - i
-    pass
-
 impl implodedFirst(items: List[value.Value], n: int) -> Result[value.Value, value.Value]:
     if n <= 0 or n > len(items):
         return Ok(value.String(""))
@@ -390,6 +448,37 @@ impl implodedFirst(items: List[value.Value], n: int) -> Result[value.Value, valu
         assert implodedFirst(items, i + 1) == Ok(value.String(f"{out}{text}"))
         out.append(text)
     return Ok(value.String(out))
+
+lemma implodedFirstFails(items: List[value.Value], n: int, i: int):
+    require 0 <= i and i < n and n <= len(items)
+    require toFloat(items[i]) is None
+    require all(toFloat(items[k]) is Some for k in range(i))
+    ensure implodedFirst(items, n)
+        == failure(
+            described(items[i]) + " can't be imploded, unicode codepoint needs to be numeric"
+        )
+    decreases n - i
+    if i + 1 < n:
+        implodedFirstFails(items, n - 1, i)
+        assert implodedFirst(items, n) == implodedFirst(items, n - 1)
+    else:
+        implodedFirstWorks(items, i)
+        assert implodedFirst(items, i + 1)
+            == failure(
+                described(items[i]) + " can't be imploded, unicode codepoint needs to be numeric"
+            )
+
+lemma implodedFirstWorks(items: List[value.Value], k: int):
+    require 0 <= k and k <= len(items)
+    require all(toFloat(items[j]) is Some for j in range(k))
+    ensure implodedFirst(items, k) is Ok
+    ensure implodedFirst(items, k).value is value.String
+    decreases k
+    if k > 0:
+        implodedFirstWorks(items, k - 1)
+        assert toFloat(items[k - 1]) is Some
+        assert implodedFirst(items, k - 1).value is value.String
+        assert implodedFirst(items, k) is Ok
 
 impl entry(key: value.Value, v: value.Value) -> value.Value:
     return value.Object([value.Member("key", key.clone()), value.Member("value", v.clone())])
@@ -637,6 +726,17 @@ impl isIn(b: value.Value, a: value.Value) -> bool:
                 case _: return value.order(a, b) is value.Same
         case _: return value.order(a, b) is value.Same
 
+impl flat(items: List[value.Value], n: int, depth: int) -> List[value.Value]:
+    if n <= 0 or n > len(items):
+        return []
+    mut out: List[value.Value] = []
+    for i in range(n):
+        invariant out == flat(items, i, depth)
+        proof:
+            flatStep(items, i, depth)
+        flattenInto(mut out, items[i], depth)
+    return out
+
 lemma flatStep(items: List[value.Value], n: int, depth: int):
     require 0 <= n and n < len(items)
     ensure flat(items, n + 1, depth) == flat(items, n, depth) + flat([items[n]], 1, depth)
@@ -655,65 +755,12 @@ fn flattenInto(mut out: List[value.Value], item: value.Value, depth: int):
             out.push(item.clone())
         case _: out.push(item.clone())
 
-impl flat(items: List[value.Value], n: int, depth: int) -> List[value.Value]:
-    if n <= 0 or n > len(items):
-        return []
-    mut out: List[value.Value] = []
-    for i in range(n):
-        invariant out == flat(items, i, depth)
-        proof:
-            flatStep(items, i, depth)
-        flattenInto(mut out, items[i], depth)
-    return out
-
 impl join(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
     items = try valuesOf(v)
     found = try joinedFirst(items, by, len(items))
     if isTrue(found):
         return Ok(found)
     return Ok(value.String(""))
-
-lemma plusOfStringAndOther(a: value.Value, b: value.Value):
-    require a is value.String and not b is value.String and not b is value.Null
-    ensure plus(a, b) is Err
-    pass
-
-lemma joinedFirstFailsAt(items: List[value.Value], by: value.Value, i: int, out: string):
-    require 1 <= i and i < len(items)
-    require joinedFirst(items, by, i) == Ok(value.String(out))
-    require not by is value.String or not wordOf(items[i]) is value.String
-    ensure joinedFirst(items, by, i + 1) is Err
-    pass
-
-lemma joinedFirstPropagates(items: List[value.Value], by: value.Value, n: int, i: int):
-    require 1 <= i and i < n and n <= len(items)
-    require joinedFirst(items, by, i) is Err
-    ensure joinedFirst(items, by, n) == joinedFirst(items, by, i)
-    decreases n - i
-    pass
-
-lemma joinedFirstGrows(items: List[value.Value], by: value.Value, i: int, out: string, gap: string, text: string):
-    require 1 <= i and i < len(items)
-    require joinedFirst(items, by, i) == Ok(value.String(out))
-    require by == value.String(gap) and wordOf(items[i]) == value.String(text)
-    ensure joinedFirst(items, by, i + 1) == Ok(value.String(f"{out}{gap}{text}"))
-    pass
-
-fn joinedStepFrom(
-    items: List[value.Value], by: value.Value, n: int, i: int, out: string, word: value.Value
-) -> Result[value.Value, value.Value]:
-    require 1 <= i and i < n and n <= len(items)
-    require joinedFirst(items, by, i) == Ok(value.String(out))
-    require not by is value.String or not word is value.String
-    ensure result == joinedFirst(items, by, n)
-    next = plus(try plus(value.String(out.clone()), by), word)
-    assert next == joinedFirst(items, by, i + 1)
-    proof:
-        joinedFirstFailsAt(items, by, i, out)
-    if i + 1 < n:
-        proof:
-            joinedFirstPropagates(items, by, n, i + 1)
-    return next
 
 impl joinedFirst(
     items: List[value.Value], by: value.Value, n: int
@@ -737,21 +784,131 @@ impl joinedFirst(
         invariant i <= n
         decreases n - i
         word = wordOf(items[i])
-        match by:
-            case value.String(gap):
-                match word:
-                    case value.String(text):
+        match word:
+            case value.String(text):
+                match by:
+                    case value.String(gap):
                         grown = f"{out}{gap}{text}"
                         proof:
                             joinedFirstGrows(items, by, i, out, gap, text)
                         out.append(gap.clone())
                         out.append(text.clone())
                         assert out == grown
-                        assert joinedFirst(items, by, i + 1) == Ok(value.String(grown))
+                    case value.Null:
+                        grown = f"{out}{text}"
+                        proof:
+                            joinedFirstGrowsWhenNull(items, by, i, out, text)
+                        out.append(text.clone())
+                        assert out == grown
                     case _: return joinedStepFrom(items, by, n, i, out, word)
             case _: return joinedStepFrom(items, by, n, i, out, word)
         i += 1
     return Ok(value.String(out))
+
+lemma joinedFirstPropagates(items: List[value.Value], by: value.Value, n: int, i: int):
+    require 1 <= i and i < n and n <= len(items)
+    require joinedFirst(items, by, i) is Err
+    ensure joinedFirst(items, by, n) == joinedFirst(items, by, i)
+    decreases n - i
+    pass
+
+lemma joinedFirstGrows(
+    items: List[value.Value], by: value.Value, i: int, out: string, gap: string, text: string
+):
+    require 1 <= i and i < len(items)
+    require joinedFirst(items, by, i) == Ok(value.String(out))
+    require by == value.String(gap) and wordOf(items[i]) == value.String(text)
+    ensure joinedFirst(items, by, i + 1) == Ok(value.String(f"{out}{gap}{text}"))
+    pass
+
+lemma joinedFirstGrowsWhenNull(
+    items: List[value.Value], by: value.Value, i: int, out: string, text: string
+):
+    require 1 <= i and i < len(items)
+    require joinedFirst(items, by, i) == Ok(value.String(out))
+    require by is value.Null and wordOf(items[i]) == value.String(text)
+    ensure joinedFirst(items, by, i + 1) == Ok(value.String(f"{out}{text}"))
+    pass
+
+fn joinedStepFrom(
+    items: List[value.Value], by: value.Value, n: int, i: int, out: string, word: value.Value
+) -> Result[value.Value, value.Value]:
+    require 1 <= i and i < n and n <= len(items)
+    require joinedFirst(items, by, i) == Ok(value.String(out))
+    require word == wordOf(items[i])
+    require (not by is value.String and not by is value.Null) or not word is value.String
+    ensure result == joinedFirst(items, by, n)
+    inner = plus(value.String(out.clone()), by)
+    match inner:
+        case Ok(grown):
+            proof:
+                joinedFirstStepOk(items, by, i, out)
+            assert plus(grown, word) == joinedFirst(items, by, i + 1)
+            proof:
+                joinedFirstFailsAt(items, by, i, out)
+            if i + 1 < n:
+                proof:
+                    joinedFirstPropagates(items, by, n, i + 1)
+            return plus(grown, word)
+        case Err(_):
+            proof:
+                joinedFirstStepErr(items, by, i, out)
+            assert plus(value.String(out.clone()), by) == joinedFirst(items, by, i + 1)
+            proof:
+                joinedFirstFailsAt(items, by, i, out)
+            if i + 1 < n:
+                proof:
+                    joinedFirstPropagates(items, by, n, i + 1)
+            return plus(value.String(out.clone()), by)
+
+lemma joinedFirstStepOk(items: List[value.Value], by: value.Value, i: int, out: string):
+    require 1 <= i and i < len(items)
+    require joinedFirst(items, by, i) == Ok(value.String(out))
+    require plus(value.String(out.clone()), by) is Ok
+    ensure joinedFirst(items, by, i + 1)
+        == plus(plus(value.String(out.clone()), by).value, wordOf(items[i]))
+    pass
+
+lemma joinedFirstFailsAt(items: List[value.Value], by: value.Value, i: int, out: string):
+    require 1 <= i and i < len(items)
+    require joinedFirst(items, by, i) == Ok(value.String(out))
+    require (not by is value.String and not by is value.Null)
+        or not wordOf(items[i]) is value.String
+    ensure joinedFirst(items, by, i + 1) is Err
+    inner = plus(value.String(out.clone()), by)
+    match inner:
+        case Ok(grown):
+            joinedFirstStepOk(items, by, i, out)
+            plusOfStringOk(value.String(out.clone()), by)
+            wordOfIsNeverNull(items[i])
+            plusOfStringAndOther(grown, wordOf(items[i]))
+            assert joinedFirst(items, by, i + 1) is Err
+        case Err(_):
+            joinedFirstStepErr(items, by, i, out)
+            plusOfStringErr(value.String(out.clone()), by)
+            plusOfStringAndOther(value.String(out.clone()), by)
+            assert joinedFirst(items, by, i + 1) is Err
+
+lemma plusOfStringOk(a: value.Value, b: value.Value):
+    require a is value.String and plus(a, b) is Ok
+    ensure b is value.String or b is value.Null
+    pass
+
+lemma wordOfIsNeverNull(v: value.Value):
+    ensure not wordOf(v) is value.Null
+    pass
+
+lemma plusOfStringErr(a: value.Value, b: value.Value):
+    require a is value.String and plus(a, b) is Err
+    ensure not b is value.String and not b is value.Null
+    pass
+
+lemma joinedFirstStepErr(items: List[value.Value], by: value.Value, i: int, out: string):
+    require 1 <= i and i < len(items)
+    require joinedFirst(items, by, i) == Ok(value.String(out))
+    require plus(value.String(out.clone()), by) is Err
+    ensure joinedFirst(items, by, i + 1) == plus(value.String(out.clone()), by)
+    pass
 
 impl wordOf(v: value.Value) -> value.Value:
     match v:
@@ -903,3 +1060,8 @@ impl joined(cs: List[char]) -> string:
         invariant out == joined(cs[:i])
         out.append(c.text())
     return out
+
+lemma plusOfStringsAreOk(a: value.Value, b: value.Value):
+    require a is value.String and b is value.String
+    ensure plus(a, b) is Ok
+    pass
