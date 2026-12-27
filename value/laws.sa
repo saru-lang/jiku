@@ -1,6 +1,9 @@
 proof valuesFollowEachOther():
     pass
 
+proof joinedInSteps(a: List[Member], b: List[Member]):
+    pass
+
 proof lastMemberCounts():
     pass
 

@@ -109,6 +109,9 @@ fn joined(members: List[Member]) -> List[Member]:
     last = members[len(members) - 1]
     return put(joined(members[:len(members) - 1]), last.name, last.value)
 
+law joinedInSteps(a: List[Member], b: List[Member]):
+    ensure joined(joined(a) + b) == joined(a + b)
+
 fn put(members: List[Member], name: string, value: Value) -> List[Member]:
     decreases len(members)
     if len(members) == 0:

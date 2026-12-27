@@ -1,6 +1,9 @@
 pub impl next(s: bytes, at: int) -> n: Next:
     return End
 
+pub impl joined(members: List[Member]) -> List[Member]:
+    return []
+
 pub impl put(members: List[Member], name: string, value: Value) -> List[Member]:
     return []
 

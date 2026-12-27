@@ -128,23 +128,6 @@ fn isNumberByte(c: int) -> bool:
 impl inOrder(items: List[value.Value]) -> List[value.Value]:
     return [e.item.clone() for e in sortedEntries(items, items)]
 
-impl entriesFirst(items: List[value.Value], by: List[value.Value], n: int) -> List[Entry]:
-    decreases n
-    if n <= 0 or n > len(items) or n > len(by):
-        return []
-    return inserted(entriesFirst(items, by, n - 1), Entry(by[n - 1].clone(), items[n - 1].clone()))
-
-impl inserted(entries: List[Entry], e: Entry) -> List[Entry]:
-    decreases len(entries)
-    n = len(entries)
-    if n == 0 or value.order(entries[n - 1].key, e.key) is not value.After:
-        mut out = entries.clone()
-        out.push(e.clone())
-        return out
-    mut out = inserted(entries[:n - 1], e)
-    out.push(entries[n - 1].clone())
-    return out
-
 impl unique(v: value.Value) -> Result[value.Value, value.Value]:
     match v:
         case value.Array(items):
@@ -416,12 +399,6 @@ impl plus(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
                                 case _: return calculated(a, b, "added", fn(x, y) = x + y)
                         case _: return calculated(a, b, "added", fn(x, y) = x + y)
 
-impl withFirst(members: List[value.Member], more: List[value.Member], n: int) -> List[value.Member]:
-    decreases n
-    if n <= 0 or n > len(more):
-        return members.clone()
-    return value.put(withFirst(members, more, n - 1), more[n - 1].name, more[n - 1].value.clone())
-
 impl absolute(v: value.Value) -> Result[value.Value, value.Value]:
     if value.order(v, value.Number(0.0)) is value.Before:
         return negate(v)
@@ -482,13 +459,6 @@ lemma implodedFirstWorks(items: List[value.Value], k: int):
 
 impl entry(key: value.Value, v: value.Value) -> value.Value:
     return value.Object([value.Member("key", key.clone()), value.Member("value", v.clone())])
-
-impl fromEntriesFirst(items: List[value.Value], n: int) -> Result[value.Value, value.Value]:
-    decreases n
-    if n <= 0 or n > len(items):
-        return Ok(value.Object([]))
-    before = try fromEntriesFirst(items, n - 1)
-    return plus(before, try memberOf(items[n - 1]))
 
 impl memberOf(v: value.Value) -> Result[value.Value, value.Value]:
     match v:
@@ -1063,6 +1033,36 @@ impl joined(cs: List[char]) -> string:
         invariant out == joined(cs[:i])
         out.append(c.text())
     return out
+
+impl entriesFirst(items: List[value.Value], by: List[value.Value], n: int) -> List[Entry]:
+    decreases n
+    if n <= 0 or n > len(items) or n > len(by):
+        return []
+    return inserted(entriesFirst(items, by, n - 1), Entry(by[n - 1].clone(), items[n - 1].clone()))
+
+impl inserted(entries: List[Entry], e: Entry) -> List[Entry]:
+    decreases len(entries)
+    n = len(entries)
+    if n == 0 or value.order(entries[n - 1].key, e.key) is not value.After:
+        mut out = entries.clone()
+        out.push(e.clone())
+        return out
+    mut out = inserted(entries[:n - 1], e)
+    out.push(entries[n - 1].clone())
+    return out
+
+impl withFirst(members: List[value.Member], more: List[value.Member], n: int) -> List[value.Member]:
+    decreases n
+    if n <= 0 or n > len(more):
+        return members.clone()
+    return value.put(withFirst(members, more, n - 1), more[n - 1].name, more[n - 1].value.clone())
+
+impl fromEntriesFirst(items: List[value.Value], n: int) -> Result[value.Value, value.Value]:
+    decreases n
+    if n <= 0 or n > len(items):
+        return Ok(value.Object([]))
+    before = try fromEntriesFirst(items, n - 1)
+    return plus(before, try memberOf(items[n - 1]))
 
 lemma plusOfStringsAreOk(a: value.Value, b: value.Value):
     require a is value.String and b is value.String
