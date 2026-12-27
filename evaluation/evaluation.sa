@@ -110,6 +110,16 @@ pub impl followed(move first: Outcome, move second: Outcome) -> Outcome:
                     whole.append(more)
                     return Outcome(whole, failure)
 
+pub impl collected(move found: Outcome) -> Outcome:
+    match move found:
+        case Outcome(_, Some(why)): return Outcome([], Some(why))
+        case Outcome(values, None): return Outcome([value.Array(values)], None)
+
+pub impl extended(objects: Outcome, keys: Outcome, values: Outcome) -> Outcome:
+    return each(
+        objects, fn(o) = each(keys, fn(k) = each(values, fn(v) = outcome(withMember(o, k, v))))
+    )
+
 pub impl withMember(
     object: value.Value, key: value.Value, v: value.Value
 ) -> Result[value.Value, value.Value]:
@@ -124,23 +134,6 @@ pub impl withMember(
                     )
         case _:
             return functions.failure("Cannot use " + functions.described(key) + " as object key")
-
-pub impl itemsOf(v: value.Value) -> Outcome:
-    copy = v.clone()
-    match move copy:
-        case value.Array(items): return Outcome(items, None)
-        case value.Object(members): return Outcome([m.value.clone() for m in members], None)
-        case _: return outcome(functions.failure("Cannot iterate over " + functions.described(v)))
-
-pub impl outcome(move found: Result[value.Value, value.Value]) -> Outcome:
-    match move found:
-        case Ok(v): return Outcome([v], None)
-        case Err(why): return Outcome([], Some(why))
-
-pub impl collected(move found: Outcome) -> Outcome:
-    match move found:
-        case Outcome(_, Some(why)): return Outcome([], Some(why))
-        case Outcome(values, None): return Outcome([value.Array(values)], None)
 
 pub impl each(from: Outcome, f: fn(value.Value) -> Outcome) -> Outcome:
     match from:
@@ -158,12 +151,32 @@ pub impl each(from: Outcome, f: fn(value.Value) -> Outcome) -> Outcome:
                 case Outcome(got, Some(why)): return Outcome(got, Some(why))
                 case Outcome(got, None): return Outcome(got, failure.clone())
 
-pub impl truths(move found: Outcome) -> Outcome:
-    match move found:
-        case Outcome(values, failure):
-            return Outcome([value.Bool(functions.isTrue(v)) for v in values], failure)
+pub impl itemsOf(v: value.Value) -> Outcome:
+    copy = v.clone()
+    match move copy:
+        case value.Array(items): return Outcome(items, None)
+        case value.Object(members): return Outcome([m.value.clone() for m in members], None)
+        case _: return outcome(functions.failure("Cannot iterate over " + functions.described(v)))
 
-pub impl rest(f: filter.Filter, v: value.Value, input: value.Value, variables: Variables) -> Outcome:
+pub impl slices(froms: Outcome, starts: Outcome, ends: Outcome) -> Outcome:
+    return each(
+        starts, fn(a) = each(ends, fn(b) = each(froms, fn(v) = outcome(functions.slice(v, a, b))))
+    )
+
+pub impl outcome(move found: Result[value.Value, value.Value]) -> Outcome:
+    match move found:
+        case Ok(v): return Outcome([v], None)
+        case Err(why): return Outcome([], Some(why))
+
+pub impl pairs(function: filter.Binary, lefts: Outcome, rights: Outcome) -> Outcome:
+    return each(rights, fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b))))
+
+pub impl ranges(froms: Outcome, tos: Outcome, steps: Outcome) -> Outcome:
+    return each(froms, fn(a) = each(tos, fn(b) = each(steps, fn(c) = numbers(a, b, c))))
+
+pub impl rest(
+    f: filter.Filter, v: value.Value, input: value.Value, variables: Variables
+) -> Outcome:
     decreases size(f), 0, 0
     match f:
         case filter.Pipe(_, second): return run(second, v, variables)
@@ -183,18 +196,7 @@ pub impl rest(f: filter.Filter, v: value.Value, input: value.Value, variables: V
             return run(body, input, variables.clone().put(name, v.clone()))
         case _: return one(v)
 
-pub impl extended(objects: Outcome, keys: Outcome, values: Outcome) -> Outcome:
-    return each(
-        objects, fn(o) = each(keys, fn(k) = each(values, fn(v) = outcome(withMember(o, k, v))))
-    )
-
-pub impl slices(froms: Outcome, starts: Outcome, ends: Outcome) -> Outcome:
-    return each(
-        starts, fn(a) = each(ends, fn(b) = each(froms, fn(v) = outcome(functions.slice(v, a, b))))
-    )
-
-pub impl pairs(function: filter.Binary, lefts: Outcome, rights: Outcome) -> Outcome:
-    return each(rights, fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b))))
-
-pub impl ranges(froms: Outcome, tos: Outcome, steps: Outcome) -> Outcome:
-    return each(froms, fn(a) = each(tos, fn(b) = each(steps, fn(c) = numbers(a, b, c))))
+pub impl truths(move found: Outcome) -> Outcome:
+    match move found:
+        case Outcome(values, failure):
+            return Outcome([value.Bool(functions.isTrue(v)) for v in values], failure)
