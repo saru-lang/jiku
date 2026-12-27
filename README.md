@@ -10,15 +10,15 @@ It is written in [Saru](https://github.com/saru-lang/saru), whose compiler prove
 
 That jq gives the same is no proof but [a comparison](tests/compare.py), of 245 commands on 57 inputs each and of jq's own tests.
 
-## Build
+## Install
 
-No version has been released yet. With Saru 0.4.2:
+On macOS with Apple silicon, and on Linux:
 
 ```sh
-git clone https://github.com/saru-lang/jiku.git
-cd jiku
-saru build -o jiku .
+brew install saru-lang/tap/jiku
 ```
+
+[The releases](https://github.com/saru-lang/jiku/releases) have the programs themselves, which need nothing else on the machine.
 
 ## Use
 
@@ -46,8 +46,23 @@ Assignments such as `=` and `|=`, `reduce`, `def`, regular expressions, and form
 
 - `NaN` in an input is refused, since it is no JSON.
 - The message for a text that is no JSON is another one.
-- All inputs are read before the first result is written, so it cannot follow a stream that goes on.
-- A range has at most 100,000,000 numbers, and values and filters nest at most 1000 levels deep.
+- The whole input is read before the first result is written, so jiku cannot follow a stream that goes on.
+- A range has at most 100,000,000 numbers. Inputs nest at most 1000 levels deep, and brackets in a filter about 500.
+
+## Speed
+
+Milliseconds and megabytes for 200,000 records in 32 MB, on an Apple silicon Mac, with jq 1.8.2 and jaq 3.2.0:
+
+| Filter | jiku | jq | jaq |
+| --- | --- | --- | --- |
+| `.` | 309 ms, 470 MB | 946 ms, 353 MB | 348 ms, 411 MB |
+| `.[].owner.login` | 348 ms, 542 MB | 472 ms, 338 MB | 270 ms, 411 MB |
+| `map(select(.active)) \| length` | 359 ms, 542 MB | 494 ms, 347 MB | 258 ms, 414 MB |
+| `map(.price) \| add` | 297 ms, 542 MB | 492 ms, 350 MB | 246 ms, 418 MB |
+| `group_by(.owner.login) \| map({login: .[0].owner.login, count: length})` | 1034 ms, 850 MB | 853 ms, 362 MB | 418 ms, 452 MB |
+| `sort_by(.name) \| .[0]` | 807 ms, 748 MB | 829 ms, 374 MB | 427 ms, 443 MB |
+
+Objects that serve as tables with thousands of members are [much slower than in jq](https://github.com/saru-lang/jiku/issues/4).
 
 ## Development
 

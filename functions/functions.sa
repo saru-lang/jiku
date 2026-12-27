@@ -56,6 +56,7 @@ impl sumOfFirst(items: List[value.Value], n: int) -> Result[value.Value, value.V
     match items[start]:
         case value.Array(_): return sumArraysFrom(items, n, start)
         case value.String(_): return sumTextsFrom(items, n, start)
+        case value.Object(_): return sumObjectsFrom(items, n, start)
         case _: return sumRestFrom(items, n, start)
 
 fn firstPresent(items: List[value.Value], n: int) -> at: int:
@@ -149,6 +150,82 @@ fn sumTextsFrom(items: List[value.Value], n: int, start: int) -> Result[value.Va
 
 lemma plusOfStringAndOther(a: value.Value, b: value.Value):
     require a is value.String and not b is value.String and not b is value.Null
+    ensure plus(a, b) is Err
+    pass
+
+fn sumObjectsFrom(items: List[value.Value], n: int, start: int) -> Result[value.Value, value.Value]:
+    require 0 <= start and start < n and n <= len(items)
+    require all(items[k] is value.Null for k in range(start))
+    require items[start] is value.Object
+    ensure result == sumOfFirst(items, n)
+    second = nextPresent(items, n, start + 1)
+    if second >= n:
+        proof:
+            sumOfNulls(items, start)
+            sumOfFirstNullsAfter(items, n, start + 1)
+        return Ok(items[start].clone())
+    match items[second]:
+        case value.Object(more):
+            mut collected: List[value.Member] = []
+            match items[start]:
+                case value.Object(members): collected = members.clone()
+                case _: pass
+            collected.append(more)
+            proof:
+                sumOfNulls(items, start)
+                sumOfFirstNullsAfter(items, second, start + 1)
+                assert sumOfFirst(items, start + 1) == Ok(items[start])
+                assert sumOfFirst(items, second) == Ok(items[start])
+                assert sumOfFirst(items, second + 1) == Ok(value.Object(value.joined(collected)))
+            mut i = second + 1
+            while i < n:
+                invariant second < i and i <= n
+                invariant sumOfFirst(items, i) == Ok(value.Object(value.joined(collected)))
+                decreases n - i
+                match items[i]:
+                    case value.Object(again):
+                        proof:
+                            value.joinedInSteps(collected, again)
+                        collected.append(again)
+                    case value.Null: pass
+                    case _:
+                        proof:
+                            plusOfObjectAndOther(value.Object(value.joined(collected)), items[i])
+                            if i + 1 < n:
+                                sumOfFirstPropagates(items, n, i + 1)
+                        return plus(value.Object(value.joined(collected.clone())), items[i].clone())
+                i += 1
+            return Ok(value.Object(value.joined(collected)))
+        case _:
+            proof:
+                sumOfNulls(items, start)
+                sumOfFirstNullsAfter(items, second, start + 1)
+                plusOfObjectAndOther(items[start], items[second])
+                if second + 1 < n:
+                    sumOfFirstPropagates(items, n, second + 1)
+            return plus(items[start].clone(), items[second].clone())
+
+fn nextPresent(items: List[value.Value], n: int, at: int) -> found: int:
+    require 0 <= at and at <= n and n <= len(items)
+    ensure found == n or at <= found < n and not items[found] is value.Null
+    ensure all(items[k] is value.Null for k in range(at, found))
+    mut i = at
+    while i < n and items[i] is value.Null:
+        invariant at <= i and i <= n
+        invariant all(items[k] is value.Null for k in range(at, i))
+        decreases n - i
+        i += 1
+    return i
+
+lemma sumOfFirstNullsAfter(items: List[value.Value], n: int, at: int):
+    require at <= n and n <= len(items)
+    require all(items[k] is value.Null for k in range(at, n))
+    ensure sumOfFirst(items, n) == sumOfFirst(items, at)
+    decreases n - at
+    pass
+
+lemma plusOfObjectAndOther(a: value.Value, b: value.Value):
+    require a is value.Object and not b is value.Object and not b is value.Null
     ensure plus(a, b) is Err
     pass
 

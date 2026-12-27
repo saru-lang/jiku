@@ -295,38 +295,210 @@ fn keepFlags(
 impl answerAll[W: io.Writer](
     program: filter.Filter, options: Options, text: bytes, mut out: W
 ) -> Result[Ending, errors.Problem]:
-    found = replyWithin(program, options, text)
+    if options.isInputNull:
+        proof:
+            assert reply(program, options, text) == answer(program, options, value.Null)
+        return writeOne(answer(program, options, value.Null), mut out)
+    if options.isInputText and options.isInputJoined:
+        proof:
+            assert reply(program, options, text) == answer(program, options, valueOfText(text))
+            assert valueOfShortText(text) == valueOfText(text)
+            assert answer(program, options, valueOfShortText(text))
+                == answer(program, options, valueOfText(text))
+        return writeOne(answer(program, options, valueOfShortText(text)), mut out)
+    if options.isInputText:
+        proof:
+            assert reply(program, options, text) == repliesToLines(program, options, text, 0)
+        return writeLines(program, options, text, 0, mut out)
+    if options.isInputJoined:
+        proof:
+            assert reply(program, options, text)
+                == replyToWhole(program, options, text, markEnd(text), [])
+        return writeSlurp(program, options, text, markEnd(text), mut out)
+    proof:
+        assert reply(program, options, text) == replies(program, options, text, markEnd(text))
+    return writeReplies(program, options, text, markEnd(text), mut out)
+
+fn writeOne[W: io.Writer](move found: Reply, mut out: W) -> Result[Ending, errors.Problem]:
+    ensure result is Ok implies result.value == found.ending
+    ensure result is Ok implies out.hasTaken(old(out), effects, found.output)
     try out.write(found.output)
     match move found:
         case Reply(_, ending): return Ok(ending)
-
-fn replyWithin(program: filter.Filter, options: Options, text: bytes) -> Reply:
-    require len(text) <= longestInput
-    ensure result == reply(program, options, text)
-    if options.isInputNull:
-        return answer(program, options, value.Null)
-    if options.isInputText and options.isInputJoined:
-        return answer(program, options, valueOfShortText(text))
-    if options.isInputText:
-        return repliesToLinesWithin(program, options, text, 0)
-    if options.isInputJoined:
-        return replyToWhole(program, options, text, markEnd(text), [])
-    return replies(program, options, text, markEnd(text))
 
 fn valueOfShortText(s: bytes) -> value.Value:
     require len(s) <= longestInput
     ensure result == valueOfText(s)
     return value.String(textOf(s.toUtf8()))
 
-fn repliesToLinesWithin(program: filter.Filter, options: Options, text: bytes, at: int) -> Reply:
-    require len(text) <= longestInput and 0 <= at
-    ensure result == repliesToLines(program, options, text, at)
-    decreases len(text) - at
-    if at < 0 or at >= len(text):
-        return Reply("", Ending("", None, Unused))
-    end = lineEnd(text, at)
-    first = answer(program, options, valueOfShortText(text[at:end]))
-    return followed(first, repliesToLinesWithin(program, options, text, end + 1))
+fn writeLines[W: io.Writer](
+    program: filter.Filter, options: Options, text: bytes, at: int, mut out: W
+) -> Result[Ending, errors.Problem]:
+    require len(text) <= longestInput and 0 <= at and at <= len(text)
+    ensure result is Ok implies result.value == repliesToLines(program, options, text, at).ending
+    ensure result is Ok
+        implies out.hasTaken(old(out), effects, repliesToLines(program, options, text, at).output)
+    proof:
+        mut sofar: Reply = Reply("", Ending("", None, Unused))
+        out.tookNone()
+    mut done = Ending("", None, Unused)
+    mut i = at
+    while i < len(text):
+        invariant at <= i and i <= len(text) + 1
+        invariant followed(sofar, repliesToLines(program, options, text, i))
+            == repliesToLines(program, options, text, at)
+        invariant sofar.ending == done
+        invariant out.hasTaken(old(out), effects, sofar.output)
+        decreases len(text) + 1 - i
+        end = lineEnd(text, i)
+        found = answer(program, options, valueOfShortText(text[i:end]))
+        proof:
+            before = out
+            did = effects
+            assert repliesToLines(program, options, text, i)
+                == followed(found, repliesToLines(program, options, text, end + 1))
+        try out.write(found.output)
+        proof:
+            out.tookMore(old(out), before, did, sofar.output, effects[len(did):], found.output)
+            sofar = followed(sofar, found)
+        match move found:
+            case Reply(_, ending):
+                done = endingAfterMove(done, ending)
+        i = end + 1
+    proof:
+        assert repliesToLines(program, options, text, i) == Reply("", Ending("", None, Unused))
+        replyNothingChanges(sofar)
+    return Ok(done)
+
+fn endingAfterMove(move first: Ending, move second: Ending) -> Ending:
+    ensure result == endingAfter(first, second)
+    match move first:
+        case Ending(messages, last, state):
+            match move second:
+                case Ending(otherMessages, otherLast, otherState):
+                    mut allMessages = messages
+                    allMessages.append(otherMessages)
+                    mut endLast = last
+                    if otherLast is not None:
+                        endLast = otherLast
+                    mut endState = state
+                    if otherState is not Unused:
+                        endState = otherState
+                    return Ending(allMessages, endLast, endState)
+
+fn endingAfter(first: Ending, second: Ending) -> Ending:
+    ensure result == followed(Reply("", first), Reply("", second)).ending
+    return Ending(
+        f"{first.messages}{second.messages}",
+        lastOf(first.last, second.last),
+        stateOf(first.state, second.state)
+    )
+
+fn lastOf(first: Option[value.Value], second: Option[value.Value]) -> Option[value.Value]:
+    match second:
+        case None: return first.clone()
+        case _: return second.clone()
+
+fn stateOf(first: State, second: State) -> State:
+    return first if second is Unused else second
+
+lemma replyNothingChanges(a: Reply):
+    ensure followed(Reply("", Ending("", None, Unused)), a) == a
+    ensure followed(a, Reply("", Ending("", None, Unused))) == a
+    pass
+
+fn writeSlurp[W: io.Writer](
+    program: filter.Filter, options: Options, text: bytes, at: int, mut out: W
+) -> Result[Ending, errors.Problem]:
+    require 0 <= at and at <= len(text)
+    ensure result is Ok implies result.value == replyToWhole(program, options, text, at, []).ending
+    ensure result is Ok
+        implies out.hasTaken(old(out), effects, replyToWhole(program, options, text, at, []).output)
+    mut items: List[value.Value] = []
+    mut i = at
+    proof:
+        out.tookNone()
+    while i < len(text):
+        invariant at <= i and i <= len(text)
+        invariant replyToWhole(program, options, text, at, [])
+            == replyToWhole(program, options, text, i, items)
+        invariant out.hasTaken(old(out), effects, "")
+        decreases len(text) - i
+        match value.next(text, i):
+            case value.End: break
+            case value.Malformed(place):
+                found = unreadable(place)
+                proof:
+                    assert replyToWhole(program, options, text, at, []) == found
+                    before = out
+                    did = effects
+                try out.write(found.output)
+                proof:
+                    out.tookMore(old(out), before, did, "", effects[len(did):], found.output)
+                match move found:
+                    case Reply(_, ending): return Ok(ending)
+            case value.Found(input, end):
+                items.push(input)
+                i = end
+    found = answer(program, options, value.Array(items))
+    proof:
+        assert replyToWhole(program, options, text, at, []) == found
+        before = out
+        did = effects
+    try out.write(found.output)
+    proof:
+        out.tookMore(old(out), before, did, "", effects[len(did):], found.output)
+    match move found:
+        case Reply(_, ending): return Ok(ending)
+
+fn writeReplies[W: io.Writer](
+    program: filter.Filter, options: Options, text: bytes, at: int, mut out: W
+) -> Result[Ending, errors.Problem]:
+    require 0 <= at and at <= len(text)
+    ensure result is Ok implies result.value == replies(program, options, text, at).ending
+    ensure result is Ok
+        implies out.hasTaken(old(out), effects, replies(program, options, text, at).output)
+    proof:
+        mut sofar: Reply = Reply("", Ending("", None, Unused))
+        out.tookNone()
+    mut done = Ending("", None, Unused)
+    mut i = at
+    while true:
+        invariant at <= i and i <= len(text)
+        invariant followed(sofar, replies(program, options, text, i))
+            == replies(program, options, text, at)
+        invariant sofar.ending == done
+        invariant out.hasTaken(old(out), effects, sofar.output)
+        decreases len(text) - i
+        match value.next(text, i):
+            case value.End:
+                proof:
+                    assert replies(program, options, text, i) == Reply("", Ending("", None, Unused))
+                    replyNothingChanges(sofar)
+                    assert sofar == replies(program, options, text, at)
+                return Ok(done)
+            case value.Malformed(place):
+                proof:
+                    assert replies(program, options, text, i) == unreadable(place)
+                    assert sofar.output == replies(program, options, text, at).output
+                return Ok(endingAfter(done, unreadable(place).ending))
+            case value.Found(input, end):
+                found = answer(program, options, input)
+                proof:
+                    before = out
+                    did = effects
+                    assert replies(program, options, text, i)
+                        == followed(found, replies(program, options, text, end))
+                try out.write(found.output)
+                proof:
+                    out.tookMore(
+                        old(out), before, did, sofar.output, effects[len(did):], found.output
+                    )
+                    sofar = followed(sofar, found)
+                match move found:
+                    case Reply(_, ending):
+                        done = endingAfterMove(done, ending)
+                i = end
 
 impl replies(program: filter.Filter, options: Options, text: bytes, at: int) -> Reply:
     decreases len(text) - at
@@ -394,7 +566,7 @@ impl followed(move first: Reply, move second: Reply) -> Reply:
 impl unreadable(at: int) -> Reply:
     return Reply("", Ending(f"jiku: parse error at byte {at}\n", None, Failed))
 
-impl answer(program: filter.Filter, options: Options, input: value.Value) -> Reply:
+impl answer(program: filter.Filter, options: Options, move input: value.Value) -> Reply:
     found = evaluation.run(program, input, known(options.variables))
     count = len(found.values)
     mut last: Option[value.Value] = None
@@ -441,7 +613,6 @@ impl failureText(why: value.Value) -> bytes:
         case value.String(text): return f"jiku: error: {text}\n"
         case _: return f"jiku: error (not a string): {value.write(why)}\n"
 
-lemma replyNothingChanges(a: Reply):
-    ensure followed(Reply("", Ending("", None, Unused)), a) == a
-    ensure followed(a, Reply("", Ending("", None, Unused))) == a
+lemma followedIsAssociative(a: Reply, b: Reply, c: Reply):
+    ensure followed(followed(a, b), c) == followed(a, followed(b, c))
     pass
