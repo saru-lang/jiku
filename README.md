@@ -12,7 +12,7 @@ That jq gives the same is no proof but [a comparison](tests/compare.py), of 245 
 
 ## Build
 
-No version has been released yet. With Saru 0.4.1:
+No version has been released yet. With Saru 0.4.2:
 
 ```sh
 git clone https://github.com/saru-lang/jiku.git
