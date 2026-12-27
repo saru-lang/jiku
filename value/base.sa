@@ -1,0 +1,55 @@
+use std::math::big
+
+lemma digitsAgree(a: big.Int):
+    require 0 <= a
+    ensure big.digits(a, 10) == a.decimal()
+    decreases a
+    if a >= 10:
+        assert a // 10 < a
+        digitsAgree(a // 10)
+        assert big.digits(a, 10) == big.digits(a // 10, 10) + [big.digit(a % 10)]
+        assert a.decimal() == (a // 10).decimal() + (a % 10).decimal()
+        assert big.digit(a % 10) == '0' + a % 10
+        assert (a % 10).decimal() == [big.digit(a % 10)]
+    pass
+
+lemma formatIsDecimalBig(a: big.Int):
+    ensure big.format(a, 10).bytes == a.decimal()
+    decreases a
+    if a >= 0:
+        assert big.format(a, 10).bytes == big.digits(a, 10)
+        digitsAgree(a)
+    else:
+        assert big.format(a, 10).bytes == "-" + big.digits(-a, 10)
+        assert a.decimal() == "-" + (-a).decimal()
+        digitsAgree(-a)
+
+lemma zerosStep(i: int):
+    require 0 <= i
+    ensure zeros(i + 1) == zeros(i) + "0"
+    pass
+
+lemma zerosNothing(n: int):
+    require n <= 0
+    ensure zeros(n) == ""
+    pass
+
+lemma exponentAtStep(s: bytes, i: int):
+    require 0 <= i and i < len(s) and s[i] != 'e' and s[i] != 'E'
+    ensure exponentAt(s, i) == exponentAt(s, i + 1)
+    pass
+
+lemma exponentAtStops(s: bytes, i: int):
+    require 0 <= i and i < len(s) and (s[i] == 'e' or s[i] == 'E')
+    ensure exponentAt(s, i) == i
+    pass
+
+lemma exponentAtEnds(s: bytes, i: int):
+    require len(s) <= i
+    ensure exponentAt(s, i) == len(s)
+    pass
+
+lemma exponentAtBefore(s: bytes, at: int):
+    require at < 0
+    ensure exponentAt(s, at) == len(s)
+    pass
