@@ -20,13 +20,14 @@ def run(program, arguments, text):
 
 
 def messages(errors):
+    """What went wrong, without the place, and without why a text is no JSON, which each says in its way."""
     found = []
     for line in errors.decode("utf-8", "replace").splitlines():
         line = re.sub(r"^(jq|jiku): ", "", line)
         line = re.sub(r"^error \(at [^)]*\)", "error", line)
         if line.startswith("parse error"):
             line = "parse error"
-        found.append(re.sub(r" \(while parsing .*", "", line))
+        found.append(re.sub(r"^error: .* \(while parsing .*", "error: not JSON", line))
     return found
 
 
@@ -55,7 +56,7 @@ def suite(path):
 
 def check(options, case):
     program, text, wanted = case
-    out, _, status = run(options.jiku, ["-c", program], text.encode())
+    out, _, status = run(options.jiku, ["-c", "--", program], text.encode())
     if status == COMPILE_ERROR:
         return "left out", program
     expected = "\n".join(wanted).encode()

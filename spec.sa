@@ -72,15 +72,23 @@ fn commandFrom(args: List[bytes], options: Options, before: List[bytes]) -> Resu
         if len(args) < 3:
             return Err(MissingName(args[0]))
         given = try variable(args[0], args[1], args[2])
-        known = value.put(options.variables, given.name, given.value)
+        known = withFirst(options.variables, given)
         return commandFrom(args[3:], options.with(variables = known), before)
     if args[0] == "--indent":
         if len(args) < 2:
             return Err(BadIndent)
         return commandFrom(args[2:], withIndent(options, Some(try spaces(args[1]))), before)
-    if args[0].startsWith("-") and args[0] != "-":
+    if isOption(args[0]):
         return commandFrom(args[1:], try withOption(options, args[0]), before)
     return commandFrom(args[1:], options, before + [args[0]])
+
+fn withFirst(variables: List[value.Member], given: value.Member) -> List[value.Member]:
+    return variables if any(m.name == given.name for m in variables) else variables + [given]
+
+fn isOption(arg: bytes) -> bool:
+    return len(arg) > 1
+        and arg[0] == '-'
+        and (arg[1] == '-' or 'a' <= arg[1] <= 'z' or 'A' <= arg[1] <= 'Z')
 
 fn variable(option: bytes, name: bytes, text: bytes) -> Result[value.Member, Misuse]:
     if not string.isText(name) or not string.isText(text):
@@ -167,8 +175,12 @@ fn reply(f: filter.Filter, options: Options, text: bytes) -> Reply:
     if options.isInputText:
         return repliesToLines(f, options, text, 0)
     if options.isInputJoined:
-        return replyToWhole(f, options, text, 0, [])
-    return replies(f, options, text, 0)
+        return replyToWhole(f, options, text, markEnd(text), [])
+    return replies(f, options, text, markEnd(text))
+
+fn markEnd(text: bytes) -> at: int:
+    ensure 0 <= at <= len(text)
+    return 3 if text.startsWith("\xef\xbb\xbf") else 0
 
 fn replies(f: filter.Filter, options: Options, text: bytes, at: int) -> Reply:
     decreases len(text) - at

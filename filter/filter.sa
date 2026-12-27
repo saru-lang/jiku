@@ -375,6 +375,8 @@ impl keyAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
         case Word:
             return Ok(Parsed(textConstant(textOf(source.text, token.start, token.end)), token.end))
         case Binding:
+            if isNext(source, token.end, ":"):
+                return variableAt(source, token)
             mut name: string = ""
             if token.start < len(source.text):
                 name = textOf(source.text, token.start + 1, token.end)

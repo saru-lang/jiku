@@ -34,13 +34,13 @@ impl commandFrom(
         if len(args) < 3:
             return Err(MissingName(args[0].clone()))
         given = try variable(args[0], args[1], args[2])
-        known = value.put(options.variables.clone(), given.name.clone(), given.value.clone())
+        known = withFirst(options.variables, given)
         return commandFrom(args[3:], keepVariables(options, known), items)
     if args[0] == "--indent":
         if len(args) < 2:
             return Err(BadIndent)
         return commandFrom(args[2:], withIndent(options, Some(try spaces(args[1]))), items)
-    if args[0].startsWith("-") and args[0] != "-":
+    if isOption(args[0]):
         return commandFrom(args[1:], try withOption(options, args[0]), items)
     items.push(args[0].clone())
     return commandFrom(args[1:], options, items)
@@ -69,6 +69,12 @@ fn keepVariables(options: Options, move variables: List[value.Member]) -> Option
         options.style.clone(),
         variables
     )
+
+impl withFirst(variables: List[value.Member], given: value.Member) -> List[value.Member]:
+    mut out = variables.clone()
+    if not any(m.name == given.name for m in variables):
+        out.push(given.clone())
+    return out
 
 impl variable(option: bytes, name: bytes, text: bytes) -> Result[value.Member, Misuse]:
     if not string.isText(name) or not string.isText(text):
@@ -304,8 +310,8 @@ fn replyWithin(f: filter.Filter, options: Options, text: bytes) -> Reply:
     if options.isInputText:
         return repliesToLinesWithin(f, options, text, 0)
     if options.isInputJoined:
-        return replyToWhole(f, options, text, 0, [])
-    return replies(f, options, text, 0)
+        return replyToWhole(f, options, text, markEnd(text), [])
+    return replies(f, options, text, markEnd(text))
 
 fn valueOfShortText(s: bytes) -> value.Value:
     require len(s) <= longestInput

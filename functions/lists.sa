@@ -94,7 +94,9 @@ fn keyFailure(v: value.Value, key: value.Value) -> Result[value.Value, value.Val
 
 impl contains(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
     if typeName(a) != typeName(b) or a is value.Bool and a != b:
-        return refused(a, b, "have their containment checked")
+        return failure(
+            described(a) + " and " + described(b) + " cannot have their containment checked"
+        )
     return Ok(value.Bool(isIn(b, a)))
 
 impl isIn(b: value.Value, a: value.Value) -> bool:

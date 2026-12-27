@@ -225,10 +225,4 @@ pub impl toFloat(digits: string) -> f64:
     size = f64.parse(digits)
     if size is Ok:
         return size.value
-    return -largest if digits.startsWith("-") else largest
-
-impl numberText(v: Value) -> bytes:
-    match v:
-        case Number(size): return floatText(size)
-        case Literal(digits): return digits.clone()
-        case _: return ""
+    return f64.ofBits(0xfff0000000000000 if digits.startsWith("-") else 0x7ff0000000000000)

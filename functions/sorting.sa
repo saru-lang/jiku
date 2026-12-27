@@ -189,8 +189,8 @@ impl groupBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value
                             ]
                         )
                     )
-                case _: return refused(v, by, "grouped, as they are not both arrays")
-        case _: return refused(v, by, "grouped, as they are not both arrays")
+                case _: return refused(v, by, "sorted, as they are not both arrays")
+        case _: return refused(v, by, "sorted, as they are not both arrays")
 
 impl uniqueBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
     match v:
@@ -202,5 +202,5 @@ impl uniqueBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Valu
                             [g[0].item.clone() for g in groups(sortedEntries(items, found))]
                         )
                     )
-                case _: return refused(v, by, "grouped, as they are not both arrays")
-        case _: return refused(v, by, "grouped, as they are not both arrays")
+                case _: return refused(v, by, "sorted, as they are not both arrays")
+        case _: return refused(v, by, "sorted, as they are not both arrays")

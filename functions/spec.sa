@@ -131,18 +131,23 @@ fn membersOfFirst(items: List[value.Value], n: int) -> Result[List[value.Member]
 
 fn negate(v: value.Value) -> Result[value.Value, value.Value]:
     match v:
-        case value.Number(size): return Ok(value.Number(-size))
+        case value.Number(size): return Ok(value.Number(0.0 - size))
         case value.Literal(digits):
-            return Ok(
-                value.Literal(digits.trimPrefix("-") if digits.startsWith("-") else "-" + digits)
-            )
+            if digits.startsWith("-"):
+                return Ok(value.Literal(digits.trimPrefix("-")))
+            return Ok(v) if isZero(v) else Ok(value.Literal("-" + digits))
         case _: return failure(described(v) + " cannot be negated")
+
+fn isZero(v: value.Value) -> bool:
+    size = toFloat(v)
+    return size is Some and size.value >= 0.0 and size.value <= 0.0
 
 fn length(v: value.Value) -> Result[value.Value, value.Value]:
     match v:
         case value.Null: return Ok(value.Number(0.0))
         case value.Bool(_): return failure(described(v) + " has no length")
-        case value.Number(_) | value.Literal(_): return absolute(v)
+        case value.Number(_) | value.Literal(_):
+            return negate(v) if json(v).startsWith("-") else Ok(v)
         case value.String(text): return Ok(numberOf(len(text.chars())))
         case value.Array(items): return Ok(numberOf(len(items)))
         case value.Object(members): return Ok(numberOf(len(members)))
@@ -468,10 +473,6 @@ fn divide(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
                 return refused(a, b, "divided because the divisor is zero")
             return calculated(a, b, "divided", fn(x, y) = x / y)
 
-fn isZero(v: value.Value) -> bool:
-    size = toFloat(v)
-    return size is Some and size.value >= 0.0 and size.value <= 0.0
-
 fn remainder(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
     x = toFloat(a)
     y = toFloat(b)
@@ -503,7 +504,9 @@ fn hasKey(v: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
 
 fn contains(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
     if typeName(a) != typeName(b) or a is value.Bool and a != b:
-        return refused(a, b, "have their containment checked")
+        return failure(
+            described(a) + " and " + described(b) + " cannot have their containment checked"
+        )
     return Ok(value.Bool(isIn(b, a)))
 
 fn isIn(b: value.Value, a: value.Value) -> bool:
@@ -593,13 +596,13 @@ fn groupBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
                     [value.Array([e.item for e in g]) for g in groups(sortedEntries(items, found))]
                 )
             )
-        case _: return refused(v, by, "grouped, as they are not both arrays")
+        case _: return refused(v, by, "sorted, as they are not both arrays")
 
 fn uniqueBy(v: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
     match (v, by):
         case(value.Array(items), value.Array(found)):
             return Ok(value.Array([g[0].item for g in groups(sortedEntries(items, found))]))
-        case _: return refused(v, by, "grouped, as they are not both arrays")
+        case _: return refused(v, by, "sorted, as they are not both arrays")
 
 fn isTrue(v: value.Value) -> bool:
     match v:
