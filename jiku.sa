@@ -1,6 +1,8 @@
+use evaluation
 use filter
 use std::errors
 use std::io
+use value
 
 proof optionsAreRead():
     pass
@@ -14,7 +16,425 @@ proof otherOptionsAreRefused():
 proof restIsNoOption():
     pass
 
+impl commandFrom(
+    args: List[bytes], options: Options, before: List[bytes]
+) -> Result[Command, Misuse]:
+    decreases len(args)
+    mut items = before.clone()
+    if len(args) == 0:
+        return Ok(Run(options.clone(), items))
+    if args[0] == "--":
+        items.append(args[1:])
+        return Ok(Run(options.clone(), items))
+    if args[0] == "--help" or args[0] == "-h":
+        return Ok(Help)
+    if args[0] == "--version" or args[0] == "-V":
+        return Ok(Version)
+    if args[0] == "--arg" or args[0] == "--argjson":
+        if len(args) < 3:
+            return Err(MissingName(args[0].clone()))
+        given = try variable(args[0], args[1], args[2])
+        known = value.put(options.variables, given.name, given.value)
+        return commandFrom(args[3:], keepVariables(options, known), items)
+    if args[0] == "--indent":
+        if len(args) < 2:
+            return Err(BadIndent)
+        return commandFrom(args[2:], withIndent(options, Some(try spaces(args[1]))), items)
+    if args[0].startsWith("-") and args[0] != "-":
+        return commandFrom(args[1:], try withOption(options, args[0]), items)
+    items.push(args[0].clone())
+    return commandFrom(args[1:], options, items)
+
+fn keepVariables(options: Options, move variables: List[value.Member]) -> Options:
+    ensure result
+        == Options(
+            options.isInputNull,
+            options.isInputText,
+            options.isInputJoined,
+            options.isFilterInFile,
+            options.isRaw,
+            options.isJoined,
+            options.hasExitStatus,
+            options.style,
+            variables
+        )
+    return Options(
+        options.isInputNull,
+        options.isInputText,
+        options.isInputJoined,
+        options.isFilterInFile,
+        options.isRaw,
+        options.isJoined,
+        options.hasExitStatus,
+        options.style.clone(),
+        variables
+    )
+
+impl variable(option: bytes, name: bytes, text: bytes) -> Result[value.Member, Misuse]:
+    if not string.isText(name) or not string.isText(text):
+        return Err(NoText(option.clone()))
+    if option == "--arg":
+        return Ok(
+            value.Member(
+                string.fromValid(name.clone()), value.String(string.fromValid(text.clone()))
+            )
+        )
+    match value.next(text, 0):
+        case value.Found(v, end):
+            if value.next(text, end) is value.End:
+                return Ok(value.Member(string.fromValid(name.clone()), v))
+            return Err(NoJson(option.clone()))
+        case _: return Err(NoJson(option.clone()))
+
+impl textOf(s: bytes) -> string:
+    if string.isText(s):
+        return string.fromValid(s.clone())
+    return ""
+
+impl withIndent(options: Options, indent: Option[string]) -> Options:
+    return keepStyle(
+        options, value.Style(indent.clone(), options.style.isSorted, options.style.isAscii)
+    )
+
+fn keepStyle(options: Options, move style: value.Style) -> Options:
+    ensure result
+        == Options(
+            options.isInputNull,
+            options.isInputText,
+            options.isInputJoined,
+            options.isFilterInFile,
+            options.isRaw,
+            options.isJoined,
+            options.hasExitStatus,
+            style,
+            options.variables
+        )
+    return Options(
+        options.isInputNull,
+        options.isInputText,
+        options.isInputJoined,
+        options.isFilterInFile,
+        options.isRaw,
+        options.isJoined,
+        options.hasExitStatus,
+        style,
+        options.variables.clone()
+    )
+
+impl withOption(options: Options, option: bytes) -> Result[Options, Misuse]:
+    match option:
+        case "--null-input": return withLetter(options, option, 'n')
+        case "--raw-input": return withLetter(options, option, 'R')
+        case "--slurp": return withLetter(options, option, 's')
+        case "--compact-output": return withLetter(options, option, 'c')
+        case "--raw-output": return withLetter(options, option, 'r')
+        case "--join-output": return withLetter(options, option, 'j')
+        case "--ascii-output": return withLetter(options, option, 'a')
+        case "--sort-keys": return withLetter(options, option, 'S')
+        case "--monochrome-output": return withLetter(options, option, 'M')
+        case "--exit-status": return withLetter(options, option, 'e')
+        case "--from-file": return withLetter(options, option, 'f')
+        case "--tab": return Ok(withIndent(options, Some("\t")))
+        case _: return withLetters(options, option, len(option))
+
+impl withLetters(options: Options, option: bytes, n: int) -> Result[Options, Misuse]:
+    decreases n
+    if n <= 1 or n > len(option):
+        return Ok(options.clone())
+    return withLetter(try withLetters(options, option, n - 1), option, option[n - 1])
+
+impl withLetter(options: Options, option: bytes, letter: int) -> Result[Options, Misuse]:
+    match letter:
+        case 'n':
+            return Ok(
+                keepFlags(
+                    options,
+                    true,
+                    options.isInputText,
+                    options.isInputJoined,
+                    options.isFilterInFile,
+                    options.isRaw,
+                    options.isJoined,
+                    options.hasExitStatus
+                )
+            )
+        case 'R':
+            return Ok(
+                keepFlags(
+                    options,
+                    options.isInputNull,
+                    true,
+                    options.isInputJoined,
+                    options.isFilterInFile,
+                    options.isRaw,
+                    options.isJoined,
+                    options.hasExitStatus
+                )
+            )
+        case 's':
+            return Ok(
+                keepFlags(
+                    options,
+                    options.isInputNull,
+                    options.isInputText,
+                    true,
+                    options.isFilterInFile,
+                    options.isRaw,
+                    options.isJoined,
+                    options.hasExitStatus
+                )
+            )
+        case 'c': return Ok(withIndent(options, None))
+        case 'r':
+            return Ok(
+                keepFlags(
+                    options,
+                    options.isInputNull,
+                    options.isInputText,
+                    options.isInputJoined,
+                    options.isFilterInFile,
+                    true,
+                    options.isJoined,
+                    options.hasExitStatus
+                )
+            )
+        case 'j':
+            return Ok(
+                keepFlags(
+                    options,
+                    options.isInputNull,
+                    options.isInputText,
+                    options.isInputJoined,
+                    options.isFilterInFile,
+                    true,
+                    true,
+                    options.hasExitStatus
+                )
+            )
+        case 'a':
+            return Ok(
+                keepStyle(
+                    options, value.Style(options.style.indent.clone(), options.style.isSorted, true)
+                )
+            )
+        case 'S':
+            return Ok(
+                keepStyle(
+                    options, value.Style(options.style.indent.clone(), true, options.style.isAscii)
+                )
+            )
+        case 'M': return Ok(options.clone())
+        case 'e':
+            return Ok(
+                keepFlags(
+                    options,
+                    options.isInputNull,
+                    options.isInputText,
+                    options.isInputJoined,
+                    options.isFilterInFile,
+                    options.isRaw,
+                    options.isJoined,
+                    true
+                )
+            )
+        case 'f':
+            return Ok(
+                keepFlags(
+                    options,
+                    options.isInputNull,
+                    options.isInputText,
+                    options.isInputJoined,
+                    true,
+                    options.isRaw,
+                    options.isJoined,
+                    options.hasExitStatus
+                )
+            )
+        case _: return Err(UnknownOption(option.clone()))
+
+fn keepFlags(
+    options: Options,
+    isInputNull: bool,
+    isInputText: bool,
+    isInputJoined: bool,
+    isFilterInFile: bool,
+    isRaw: bool,
+    isJoined: bool,
+    hasExitStatus: bool
+) -> Options:
+    ensure result
+        == Options(
+            isInputNull,
+            isInputText,
+            isInputJoined,
+            isFilterInFile,
+            isRaw,
+            isJoined,
+            hasExitStatus,
+            options.style,
+            options.variables
+        )
+    return Options(
+        isInputNull,
+        isInputText,
+        isInputJoined,
+        isFilterInFile,
+        isRaw,
+        isJoined,
+        hasExitStatus,
+        options.style.clone(),
+        options.variables.clone()
+    )
+
 impl answerAll[W: io.Writer](
     f: filter.Filter, options: Options, text: bytes, mut out: W
 ) -> Result[Ending, errors.Problem]:
-    return Ok(Ending("", None, Unused))
+    found = replyWithin(f, options, text)
+    try out.write(found.output)
+    match move found:
+        case Reply(_, ending): return Ok(ending)
+
+fn replyWithin(f: filter.Filter, options: Options, text: bytes) -> Reply:
+    require len(text) <= longestInput
+    ensure result == reply(f, options, text)
+    if options.isInputNull:
+        return answer(f, options, value.Null)
+    if options.isInputText and options.isInputJoined:
+        return answer(f, options, valueOfShortText(text))
+    if options.isInputText:
+        return repliesToLinesWithin(f, options, text, 0)
+    if options.isInputJoined:
+        return replyToWhole(f, options, text, 0, [])
+    return replies(f, options, text, 0)
+
+fn valueOfShortText(s: bytes) -> value.Value:
+    require len(s) <= longestInput
+    ensure result == valueOfText(s)
+    return value.String(textOf(s.toUtf8()))
+
+fn repliesToLinesWithin(f: filter.Filter, options: Options, text: bytes, at: int) -> Reply:
+    require len(text) <= longestInput and 0 <= at
+    ensure result == repliesToLines(f, options, text, at)
+    decreases len(text) - at
+    if at < 0 or at >= len(text):
+        return Reply("", Ending("", None, Unused))
+    end = lineEnd(text, at)
+    first = answer(f, options, valueOfShortText(text[at:end]))
+    return followed(first, repliesToLinesWithin(f, options, text, end + 1))
+
+impl replies(f: filter.Filter, options: Options, text: bytes, at: int) -> Reply:
+    decreases len(text) - at
+    mut done = Reply("", Ending("", None, Unused))
+    mut i = at
+    while true:
+        invariant at <= i <= len(text)
+        invariant followed(done, replies(f, options, text, i)) == replies(f, options, text, at)
+        decreases len(text) - i
+        match value.next(text, i):
+            case value.End: break
+            case value.Malformed(place): return followed(done, unreadable(place))
+            case value.Found(input, end):
+                done = followed(done, answer(f, options, input))
+                i = end
+    return done
+
+impl replyToWhole(
+    f: filter.Filter, options: Options, text: bytes, at: int, move before: List[value.Value]
+) -> Reply:
+    mut items = before
+    mut i = at
+    while i < len(text):
+        invariant at <= i <= len(text)
+        invariant replyToWhole(f, options, text, at, before)
+            == replyToWhole(f, options, text, i, items)
+        decreases len(text) - i
+        match value.next(text, i):
+            case value.End: break
+            case value.Malformed(place): return unreadable(place)
+            case value.Found(input, end):
+                items.push(input)
+                i = end
+    return answer(f, options, value.Array(items))
+
+impl lineEnd(s: bytes, at: int) -> int:
+    if at < 0 or at >= len(s):
+        return at
+    mut i = at
+    while i < len(s) and s[i] != '\n':
+        invariant at <= i <= len(s)
+        invariant lineEnd(s, i) == lineEnd(s, at)
+        decreases len(s) - i
+        i += 1
+    return i
+
+impl followed(move first: Reply, move second: Reply) -> Reply:
+    match move first:
+        case Reply(output, Ending(messages, last, state)):
+            match move second:
+                case Reply(more, Ending(otherMessages, otherLast, otherState)):
+                    mut whole = output
+                    whole.append(more)
+                    mut allMessages = messages
+                    allMessages.append(otherMessages)
+                    mut endLast = last
+                    if otherLast is not None:
+                        endLast = otherLast
+                    mut endState = state
+                    if otherState is not Unused:
+                        endState = otherState
+                    return Reply(whole, Ending(allMessages, endLast, endState))
+
+impl unreadable(at: int) -> Reply:
+    return Reply("", Ending(f"jiku: parse error at byte {at}\n", None, Failed))
+
+impl answer(f: filter.Filter, options: Options, input: value.Value) -> Reply:
+    found = evaluation.run(f, input, known(options.variables))
+    count = len(found.values)
+    mut last: Option[value.Value] = None
+    if count > 0:
+        last = Some(found.values[count - 1].clone())
+    output = written(found.values, count, options)
+    if found.failure is None:
+        return Reply(output, Ending("", last, Finished))
+    return Reply(output, Ending(failureText(found.failure.value), last, Failed))
+
+impl known(variables: List[value.Member]) -> evaluation.Variables:
+    mut result: evaluation.Variables = Map.new()
+    for i, variable in variables:
+        invariant result == known(variables[:i])
+        result.put(variable.name.clone(), variable.value.clone())
+    return result
+
+impl written(values: List[value.Value], n: int, options: Options) -> bytes:
+    if n <= 0 or n > len(values):
+        return ""
+    mut out: bytes = ""
+    mut i = 0
+    while i < n:
+        invariant 0 <= i <= n
+        invariant out == written(values, i, options)
+        decreases n - i
+        out.append(shown(values[i], options))
+        i += 1
+    return out
+
+impl shown(v: value.Value, options: Options) -> bytes:
+    mut end: bytes = "\n"
+    if options.isJoined:
+        end = ""
+    match v:
+        case value.String(text):
+            if options.isRaw and not options.style.isAscii:
+                return f"{text.bytes}{end}"
+            return f"{value.write(v, options.style)}{end}"
+        case _: return f"{value.write(v, options.style)}{end}"
+
+impl failureText(why: value.Value) -> bytes:
+    match why:
+        case value.String(text): return f"jiku: error: {text}\n"
+        case _: return f"jiku: error (not a string): {value.write(why)}\n"
+
+lemma replyNothingChanges(a: Reply):
+    ensure followed(Reply("", Ending("", None, Unused)), a) == a
+    ensure followed(a, Reply("", Ending("", None, Unused))) == a
+    pass
