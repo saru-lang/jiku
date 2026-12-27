@@ -127,7 +127,7 @@ pub impl withMember(
         case value.Object(members):
             match key:
                 case value.String(name):
-                    return Ok(value.Object(value.put(members, name, v)))
+                    return Ok(value.Object(value.put(members.clone(), name.clone(), v.clone())))
                 case _:
                     return functions.failure(
                         "Cannot use " + functions.described(key) + " as object key"

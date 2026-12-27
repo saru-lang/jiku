@@ -44,7 +44,9 @@ fn showVersion() -> int:
 fn runCommand(options: Options, arguments: List[bytes]) -> int:
     match filterTextOf(options, arguments):
         case Err(code): return code
-        case Ok(filterText): return execute(options, filterText, inputTextOf(options, arguments))
+        case Ok(filterText):
+            files = arguments[min(1, len(arguments)):]
+            return execute(options, filterText, inputTextOf(options, files))
 
 fn filterTextOf(options: Options, arguments: List[bytes]) -> Result[bytes, int]:
     if len(arguments) == 0:
@@ -59,7 +61,7 @@ fn filterTextOf(options: Options, arguments: List[bytes]) -> Result[bytes, int]:
             )
             return Err(2)
 
-fn execute(options: Options, filterText: bytes, input: Input) -> int:
+fn execute(options: Options, filterText: bytes, move input: Input) -> int:
     names = [m.name.clone() for m in options.variables]
     match filter.parse(filterText, names):
         case Err(why):
@@ -67,15 +69,17 @@ fn execute(options: Options, filterText: bytes, input: Input) -> int:
             return 3
         case Ok(f): return writeResults(options, f, input)
 
-fn writeResults(options: Options, f: filter.Filter, input: Input) -> int:
-    mut text = input.text.clone()
+fn writeResults(options: Options, f: filter.Filter, move input: Input) -> int:
+    hasError = input.hasError
+    mut given = input
+    mut text: bytes = given.text.replace("")
     if len(text) > longestInput:
-        _ = os.stderr().write("jiku: error: the input is longer than any text may be\n")
+        _ = os.stderr().write("jiku: error: the input is too long\n")
         return 2
     if not text.isUtf8():
         text = text.toUtf8()
     if len(text) > longestInput:
-        _ = os.stderr().write("jiku: error: the input is longer than any text may be\n")
+        _ = os.stderr().write("jiku: error: the input is too long\n")
         return 2
     mut out = buffered.Writer.new(os.stdout())
     match answerAll(f, options, text, mut out):
@@ -85,7 +89,7 @@ fn writeResults(options: Options, f: filter.Filter, input: Input) -> int:
                 case Err(why): return wroteNothing(why)
                 case Ok:
                     _ = os.stderr().write(ending.messages)
-                    if input.hasError:
+                    if hasError:
                         return 2
                     return exitStatus(ending, options)
 
@@ -94,10 +98,10 @@ fn wroteNothing(why: errors.Problem) -> int:
         _ = os.stderr().write(f"jiku: error: {why.text()}\n")
     return 2
 
-fn inputTextOf(options: Options, arguments: List[bytes]) -> Input:
+fn inputTextOf(options: Options, files: List[bytes]) -> Input:
     if options.isInputNull:
         return Input("", false)
-    if len(arguments) == 0:
+    if len(files) == 0:
         mut source = os.stdin()
         match io.readAll(mut source, longestInput + 1):
             case Ok(text): return Input(text, false)
@@ -106,12 +110,12 @@ fn inputTextOf(options: Options, arguments: List[bytes]) -> Input:
                 return Input("", true)
     mut text: bytes = ""
     mut failed = false
-    for argument in arguments:
-        match fs.read(argument):
+    for file in files:
+        match fs.read(file):
             case Ok(found): text.append(found)
             case Err(why):
                 _ = os.stderr().write(
-                    f"jiku: error: Could not open file {argument}: {why.text()}\n"
+                    f"jiku: error: Could not open file {file}: {why.text()}\n"
                 )
                 failed = true
     return Input(text, failed)

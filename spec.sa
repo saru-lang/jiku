@@ -159,6 +159,7 @@ fn answerAll[W: io.Writer](
     ensure result is Ok implies out.hasTaken(old(out), effects, reply(f, options, text).output)
 
 fn reply(f: filter.Filter, options: Options, text: bytes) -> Reply:
+    require len(text) <= longestInput
     if options.isInputNull:
         return answer(f, options, value.Null)
     if options.isInputText and options.isInputJoined:
@@ -190,6 +191,7 @@ fn replyToWhole(
 
 fn repliesToLines(f: filter.Filter, options: Options, text: bytes, at: int) -> Reply:
     decreases len(text) - at
+    require len(text) <= longestInput
     if at < 0 or at >= len(text):
         return Reply("", Ending("", None, Unused))
     end = lineEnd(text, at)
@@ -202,6 +204,7 @@ fn lineEnd(s: bytes, at: int) -> end: int:
     return at if at < 0 or at >= len(s) or s[at] == '\n' else lineEnd(s, at + 1)
 
 fn valueOfText(s: bytes) -> value.Value:
+    require len(s) <= longestInput
     return value.String(textOf(s.toUtf8()))
 
 fn followed(first: Reply, second: Reply) -> Reply:

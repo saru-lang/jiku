@@ -34,7 +34,7 @@ impl commandFrom(
         if len(args) < 3:
             return Err(MissingName(args[0].clone()))
         given = try variable(args[0], args[1], args[2])
-        known = value.put(options.variables, given.name, given.value)
+        known = value.put(options.variables.clone(), given.name.clone(), given.value.clone())
         return commandFrom(args[3:], keepVariables(options, known), items)
     if args[0] == "--indent":
         if len(args) < 2:
