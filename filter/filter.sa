@@ -615,9 +615,17 @@ impl signSize(s: bytes, at: int, n: int) -> int:
     decreases n
     if n <= 0 or n > len(longSigns):
         return 1
-    if piece(s, at, len(s)).startsWith(longSigns[n - 1].bytes):
+    if tailStartsWith(s, at, longSigns[n - 1].bytes):
         return max(len(longSigns[n - 1].bytes), 1)
     return signSize(s, at, n - 1)
+
+fn tailStartsWith(s: bytes, at: int, sign: bytes) -> bool:
+    ensure result == s[at:].startsWith(sign)
+    if at < 0:
+        return s.startsWith(sign)
+    if at > len(s):
+        return s[len(s):].startsWith(sign)
+    return s[at:].startsWith(sign)
 
 lemma textOfBeyond(s: bytes, start: int, end: int):
     require len(s) <= start
