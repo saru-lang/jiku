@@ -30,7 +30,7 @@ for filter in '.' '.[].owner.login' 'map(select(.active)) | length' 'map(.price)
         "jq -c '$filter' $directory/records.json" \
         "jaq -c '$filter' $directory/records.json"
     jq -r --arg filter "$filter" '
-        [$filter] + [.results[].summary
+        [($filter | gsub("\\|"; "\\|"))] + [.results[].summary
             | "\(.time_wall_clock.median * 1000 | round) ms, \(.memory_peak_resident.max / 1e6 | round) MB"]
         | "| `\(.[0])` | \(.[1]) | \(.[2]) | \(.[3]) |"' "$directory/result.json"
 done
