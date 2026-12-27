@@ -1,6 +1,8 @@
+use evaluation
 use filter
 use std::errors
 use std::io
+use value
 
 proof optionsAreRead():
     pass
@@ -17,4 +19,144 @@ proof restIsNoOption():
 impl answerAll[W: io.Writer](
     f: filter.Filter, options: Options, text: bytes, mut out: W
 ) -> Result[Ending, errors.Problem]:
-    return Ok(Ending("", None, Unused))
+    found = replyWithin(f, options, text)
+    try out.write(found.output)
+    match move found:
+        case Reply(_, ending): return Ok(ending)
+
+impl textOf(s: bytes) -> string:
+    if string.isText(s):
+        return string.fromValid(s.clone())
+    return ""
+
+impl followed(move first: Reply, move second: Reply) -> Reply:
+    match move first:
+        case Reply(output, Ending(messages, last, state)):
+            match move second:
+                case Reply(more, Ending(otherMessages, otherLast, otherState)):
+                    mut whole = output
+                    whole.append(more)
+                    mut allMessages = messages
+                    allMessages.append(otherMessages)
+                    mut endLast = last
+                    if otherLast is not None:
+                        endLast = otherLast
+                    mut endState = state
+                    if otherState is not Unused:
+                        endState = otherState
+                    return Reply(whole, Ending(allMessages, endLast, endState))
+
+impl unreadable(at: int) -> Reply:
+    return Reply("", Ending(f"jiku: parse error at byte {at}\n", None, Failed))
+
+impl answer(f: filter.Filter, options: Options, input: value.Value) -> Reply:
+    found = evaluation.run(f, input, known(options.variables))
+    count = len(found.values)
+    mut last: Option[value.Value] = None
+    if count > 0:
+        last = Some(found.values[count - 1].clone())
+    output = written(found.values, count, options)
+    if found.failure is None:
+        return Reply(output, Ending("", last, Finished))
+    return Reply(output, Ending(failureText(found.failure.value), last, Failed))
+
+impl known(variables: List[value.Member]) -> evaluation.Variables:
+    mut result: evaluation.Variables = Map.new()
+    for i, variable in variables:
+        invariant result == known(variables[:i])
+        result.put(variable.name.clone(), variable.value.clone())
+    return result
+
+impl written(values: List[value.Value], n: int, options: Options) -> bytes:
+    if n <= 0 or n > len(values):
+        return ""
+    mut out: bytes = ""
+    mut i = 0
+    while i < n:
+        invariant 0 <= i <= n
+        invariant out == written(values, i, options)
+        decreases n - i
+        out.append(shown(values[i], options))
+        i += 1
+    return out
+
+impl failureText(why: value.Value) -> bytes:
+    match why:
+        case value.String(text): return f"jiku: error: {text}\n"
+        case _: return f"jiku: error (not a string): {value.write(why)}\n"
+
+impl shown(v: value.Value, options: Options) -> bytes:
+    mut end: bytes = "\n"
+    if options.isJoined:
+        end = ""
+    match v:
+        case value.String(text):
+            if options.isRaw and not options.style.isAscii:
+                return f"{text.bytes}{end}"
+            return f"{value.write(v, options.style)}{end}"
+        case _: return f"{value.write(v, options.style)}{end}"
+
+impl lineEnd(s: bytes, at: int) -> int:
+    if at < 0 or at >= len(s):
+        return at
+    mut i = at
+    while i < len(s) and s[i] != '\n':
+        invariant at <= i <= len(s)
+        invariant lineEnd(s, i) == lineEnd(s, at)
+        decreases len(s) - i
+        i += 1
+    return i
+
+impl replies(f: filter.Filter, options: Options, text: bytes, at: int) -> Reply:
+    decreases len(text) - at
+    match value.next(text, at):
+        case value.End: return Reply("", Ending("", None, Unused))
+        case value.Malformed(place): return unreadable(place)
+        case value.Found(input, end):
+            return followed(answer(f, options, input), replies(f, options, text, end))
+
+impl replyToWhole(
+    f: filter.Filter, options: Options, text: bytes, at: int, move before: List[value.Value]
+) -> Reply:
+    mut items = before
+    mut i = at
+    while i < len(text):
+        invariant at <= i <= len(text)
+        invariant replyToWhole(f, options, text, at, before)
+            == replyToWhole(f, options, text, i, items)
+        decreases len(text) - i
+        match value.next(text, i):
+            case value.End: break
+            case value.Malformed(place): return unreadable(place)
+            case value.Found(input, end):
+                items.push(input)
+                i = end
+    return answer(f, options, value.Array(items))
+
+fn valueOfShortText(s: bytes) -> value.Value:
+    require len(s) <= longestInput
+    ensure result == valueOfText(s)
+    return value.String(textOf(s.toUtf8()))
+
+fn repliesToLinesWithin(f: filter.Filter, options: Options, text: bytes, at: int) -> Reply:
+    require len(text) <= longestInput and 0 <= at
+    ensure result == repliesToLines(f, options, text, at)
+    decreases len(text) - at
+    if at < 0 or at >= len(text):
+        return Reply("", Ending("", None, Unused))
+    end = lineEnd(text, at)
+    first = answer(f, options, valueOfShortText(text[at:end]))
+    return followed(first, repliesToLinesWithin(f, options, text, end + 1))
+
+fn replyWithin(f: filter.Filter, options: Options, text: bytes) -> Reply:
+    require len(text) <= longestInput
+    ensure result == reply(f, options, text)
+    if options.isInputNull:
+        return answer(f, options, value.Null)
+    if options.isInputText and options.isInputJoined:
+        return answer(f, options, valueOfShortText(text))
+    if options.isInputText:
+        return repliesToLinesWithin(f, options, text, 0)
+    if options.isInputJoined:
+        return replyToWhole(f, options, text, 0, [])
+    return replies(f, options, text, 0)
