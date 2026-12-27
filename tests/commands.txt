@@ -1,0 +1,48 @@
+-c .
+-r .
+-j .
+-a .
+-S .
+-Sc .
+--tab .
+--indent 1 .
+--indent 0 .
+--indent 7 .
+--indent 8 .
+-c --tab .
+--tab -c .
+-s -c .
+--slurp length
+-n 1
+-n .
+-R .
+-Rs .
+-Rn .
+-Rr .
+-e .
+-e empty
+-e 1,null
+-e 1,false,2
+-ne false
+-rj .[]?
+--arg x 1 $x
+--arg x 1 --arg x 2 $x
+--argjson x {"a":[1.50]} -c $x
+--argjson x { .
+--argjson x 1
+--foo .
+-rz .
+-- .
+--raw-output --compact-output --sort-keys .
+-M .
+. -c
+.a(
+.[
+nofunction
+map(1;2)
+$x
+{a
+"abc
+if 1 then 2
+1 == 1 == 1
+reduce

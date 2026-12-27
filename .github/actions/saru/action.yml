@@ -1,0 +1,28 @@
+name: Saru
+description: Installs the released saru, and keeps its proofs from one run to the next.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VERSION: 0.4.1
+        LINUX_X64: 6d995f0a22cc96b909e6d04c361ef579dd66d3026b9722c54de774cb0b32b487
+        LINUX_ARM64: 3c7e39a596e5d2dc8570c9309ed58382e075060caf24b13018e21bc097d4d9e9
+        MACOS_ARM64: bb3f39f1fb1941fb00c15ab090ec3222ccc4d34285a7f5db218cfa91f1601efb
+      run: |
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) system=linux-x86-64 sum=$LINUX_X64 ;;
+          Linux-ARM64) system=linux-arm64 sum=$LINUX_ARM64 ;;
+          macOS-ARM64) system=macos-arm64 sum=$MACOS_ARM64 ;;
+        esac
+        archive="$RUNNER_TEMP/saru.tar.gz"
+        curl -fsSL -o "$archive" "https://github.com/saru-lang/saru/releases/download/v$VERSION/saru-$VERSION-$system.tar.gz"
+        echo "$sum  $archive" | shasum -a 256 -c
+        mkdir "$RUNNER_TEMP/saru"
+        tar -xzf "$archive" -C "$RUNNER_TEMP/saru"
+        echo "$RUNNER_TEMP/saru" >> "$GITHUB_PATH"
+    - uses: actions/cache@v6
+      with:
+        path: ~/.cache/saru
+        key: saru-0.4.1-${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/*.sa') }}
+        restore-keys: saru-0.4.1-${{ runner.os }}-${{ github.job }}-

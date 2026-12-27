@@ -1,0 +1,4 @@
+#!/bin/sh
+set -e
+saru fmt --check .
+saru check --strict .
