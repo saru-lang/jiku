@@ -6,13 +6,7 @@ const longestRange = 100_000_000
 
 pub type Outcome(values: List[value.Value], failure: Option[value.Value])
 
-law resultsAreCombined():
-    two = filter.Comma(filter.Constant(value.Null), filter.Identity)
-    yes = value.Bool(true)
-    ensure run(filter.Collect(two), yes, []) == one(value.Array([value.Null, yes]))
-    ensure run(filter.Comma(filter.Unary(filter.Fail, filter.Identity), two), yes, [])
-        == Outcome([], Some(yes))
-    ensure run(filter.Alternative(two, filter.Nothing), yes, []) == one(yes)
+pub type Variables = Map[string, value.Value]
 
 fn run(f: filter.Filter, input: value.Value, variables: Variables) -> Outcome:
     decreases size(f), 2, 0
@@ -63,6 +57,17 @@ fn run(f: filter.Filter, input: value.Value, variables: Variables) -> Outcome:
             found = run(first, input, variables)
             rest = restFirst(f, found.values, len(found.values), input, variables)
             return followed(rest, Outcome([], found.failure))
+
+fn one(v: value.Value) -> Outcome:
+    return Outcome([v], None)
+
+law resultsAreCombined():
+    two = filter.Comma(filter.Constant(value.Null), filter.Identity)
+    yes = value.Bool(true)
+    ensure run(filter.Collect(two), yes, []) == one(value.Array([value.Null, yes]))
+    ensure run(filter.Comma(filter.Unary(filter.Fail, filter.Identity), two), yes, [])
+        == Outcome([], Some(yes))
+    ensure run(filter.Alternative(two, filter.Nothing), yes, []) == one(yes)
 
 fn descendants(v: value.Value) -> List[value.Value]:
     decreases size(v), 1, 0
@@ -191,8 +196,3 @@ fn rest(f: filter.Filter, v: value.Value, input: value.Value, variables: Variabl
 
 fn truths(found: Outcome) -> Outcome:
     return Outcome([value.Bool(functions.isTrue(v)) for v in found.values], found.failure)
-
-fn one(v: value.Value) -> Outcome:
-    return Outcome([v], None)
-
-type Variables = Map[string, value.Value]

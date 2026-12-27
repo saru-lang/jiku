@@ -1,0 +1,20 @@
+use filter
+use std::errors
+use std::io
+
+proof optionsAreRead():
+    pass
+
+proof lastLayoutCounts():
+    pass
+
+proof otherOptionsAreRefused():
+    pass
+
+proof restIsNoOption():
+    pass
+
+impl answerAll[W: io.Writer](
+    f: filter.Filter, options: Options, text: bytes, mut out: W
+) -> Result[Ending, errors.Problem]:
+    return Ok(Ending("", None, Unused))

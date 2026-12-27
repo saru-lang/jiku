@@ -1,0 +1,280 @@
+use evaluation
+use filter
+use std::errors
+use std::io
+use std::text::scanner
+use value
+
+const usualOptions = Options(
+    false, false, false, false, false, false, false, value.Style(Some("  "), false, false), []
+)
+const longestInput = 0x1000000000000
+
+type Command = Run(options: Options, arguments: List[bytes]) | Help | Version
+
+type Options(
+    isInputNull: bool,
+    isInputText: bool,
+    isInputJoined: bool,
+    isFilterInFile: bool,
+    isRaw: bool,
+    isJoined: bool,
+    hasExitStatus: bool,
+    style: value.Style,
+    variables: List[value.Member]
+)
+
+type Misuse = UnknownOption(option: bytes)
+    | MissingName(option: bytes)
+    | NoText(option: bytes)
+    | NoJson(option: bytes)
+    | BadIndent
+
+type Reply(output: bytes, ending: Ending)
+
+type Ending(messages: bytes, last: Option[value.Value], state: State)
+
+type State = Unused | Finished | Failed
+
+fn readCommand(args: List[bytes]) -> Result[Command, Misuse]:
+    return commandFrom(args, usualOptions, [])
+
+law optionsAreRead():
+    ensure readCommand([".a", "-rc", "f"])
+        == Ok(
+            Run(
+                usualOptions.with(isRaw = true, style = value.Style(None, false, false)),
+                [".a", "f"]
+            )
+        )
+
+law lastLayoutCounts():
+    ensure readCommand(["-c", "--indent", "1"])
+        == Ok(Run(usualOptions.with(style = value.Style(Some(" "), false, false)), []))
+
+law otherOptionsAreRefused():
+    ensure readCommand(["-rx"]) == Err(UnknownOption("-rx"))
+
+law restIsNoOption():
+    ensure readCommand(["--", "-r"]) == Ok(Run(usualOptions, ["-r"]))
+
+fn commandFrom(args: List[bytes], options: Options, before: List[bytes]) -> Result[Command, Misuse]:
+    decreases len(args)
+    if len(args) == 0:
+        return Ok(Run(options, before))
+    if args[0] == "--":
+        return Ok(Run(options, before + args[1:]))
+    if args[0] == "--help" or args[0] == "-h":
+        return Ok(Help)
+    if args[0] == "--version" or args[0] == "-V":
+        return Ok(Version)
+    if args[0] == "--arg" or args[0] == "--argjson":
+        if len(args) < 3:
+            return Err(MissingName(args[0]))
+        given = try variable(args[0], args[1], args[2])
+        known = value.put(options.variables, given.name, given.value)
+        return commandFrom(args[3:], options.with(variables = known), before)
+    if args[0] == "--indent":
+        if len(args) < 2:
+            return Err(BadIndent)
+        return commandFrom(args[2:], withIndent(options, Some(try spaces(args[1]))), before)
+    if args[0].startsWith("-") and args[0] != "-":
+        return commandFrom(args[1:], try withOption(options, args[0]), before)
+    return commandFrom(args[1:], options, before + [args[0]])
+
+fn variable(option: bytes, name: bytes, text: bytes) -> Result[value.Member, Misuse]:
+    if not string.isText(name) or not string.isText(text):
+        return Err(NoText(option))
+    if option == "--arg":
+        return Ok(value.Member(string.fromValid(name), value.String(string.fromValid(text))))
+    match value.next(text, 0):
+        case value.Found(v, end):
+            if value.next(text, end) is value.End:
+                return Ok(value.Member(string.fromValid(name), v))
+            return Err(NoJson(option))
+        case _: return Err(NoJson(option))
+
+fn spaces(count: bytes) -> Result[string, Misuse]:
+    if len(count) != 1 or not '0' <= count[0] <= '7':
+        return Err(BadIndent)
+    return Ok(textOf("       "[:count[0] - '0']))
+
+fn textOf(s: bytes) -> string:
+    return string.fromValid(s) if string.isText(s) else ""
+
+fn withIndent(options: Options, indent: Option[string]) -> Options:
+    return options.with(style = options.style.with(indent = indent))
+
+fn withOption(options: Options, option: bytes) -> Result[Options, Misuse]:
+    match option:
+        case "--null-input": return withLetter(options, option, 'n')
+        case "--raw-input": return withLetter(options, option, 'R')
+        case "--slurp": return withLetter(options, option, 's')
+        case "--compact-output": return withLetter(options, option, 'c')
+        case "--raw-output": return withLetter(options, option, 'r')
+        case "--join-output": return withLetter(options, option, 'j')
+        case "--ascii-output": return withLetter(options, option, 'a')
+        case "--sort-keys": return withLetter(options, option, 'S')
+        case "--monochrome-output": return withLetter(options, option, 'M')
+        case "--exit-status": return withLetter(options, option, 'e')
+        case "--from-file": return withLetter(options, option, 'f')
+        case "--tab": return Ok(withIndent(options, Some("\t")))
+        case _: return withLetters(options, option, len(option))
+
+fn withLetters(options: Options, option: bytes, n: int) -> Result[Options, Misuse]:
+    decreases n
+    if n <= 1 or n > len(option):
+        return Ok(options)
+    return withLetter(try withLetters(options, option, n - 1), option, option[n - 1])
+
+fn withLetter(options: Options, option: bytes, letter: int) -> Result[Options, Misuse]:
+    match letter:
+        case 'n': return Ok(options.with(isInputNull = true))
+        case 'R': return Ok(options.with(isInputText = true))
+        case 's': return Ok(options.with(isInputJoined = true))
+        case 'c': return Ok(withIndent(options, None))
+        case 'r': return Ok(options.with(isRaw = true))
+        case 'j': return Ok(options.with(isRaw = true, isJoined = true))
+        case 'a': return Ok(options.with(style = options.style.with(isAscii = true)))
+        case 'S': return Ok(options.with(style = options.style.with(isSorted = true)))
+        case 'M': return Ok(options)
+        case 'e': return Ok(options.with(hasExitStatus = true))
+        case 'f': return Ok(options.with(isFilterInFile = true))
+        case _: return Err(UnknownOption(option))
+
+fn message(why: Misuse) -> string:
+    match why:
+        case UnknownOption(option): return "Unknown option " + textOf(option)
+        case MissingName(option):
+            return textOf(option) + " takes two parameters (e.g. " + textOf(option) + " name value)"
+        case NoText(option): return "the parameters of " + textOf(option) + " are not UTF-8"
+        case NoJson(option): return "invalid JSON text passed to " + textOf(option)
+        case BadIndent: return "--indent takes a number between 0 and 7"
+
+fn answerAll[W: io.Writer](
+    f: filter.Filter, options: Options, text: bytes, mut out: W
+) -> Result[Ending, errors.Problem]:
+    require len(text) <= longestInput
+    ensure result is Ok implies result.value == reply(f, options, text).ending
+    ensure result is Ok implies out.hasTaken(old(out), effects, reply(f, options, text).output)
+
+fn reply(f: filter.Filter, options: Options, text: bytes) -> Reply:
+    if options.isInputNull:
+        return answer(f, options, value.Null)
+    if options.isInputText and options.isInputJoined:
+        return answer(f, options, valueOfText(text))
+    if options.isInputText:
+        return repliesToLines(f, options, text, 0)
+    if options.isInputJoined:
+        return replyToWhole(f, options, text, 0, [])
+    return replies(f, options, text, 0)
+
+fn replies(f: filter.Filter, options: Options, text: bytes, at: int) -> Reply:
+    decreases len(text) - at
+    require 0 <= at <= len(text)
+    match value.next(text, at):
+        case value.End: return Reply("", Ending("", None, Unused))
+        case value.Malformed(place): return unreadable(place)
+        case value.Found(input, end):
+            return followed(answer(f, options, input), replies(f, options, text, end))
+
+fn replyToWhole(
+    f: filter.Filter, options: Options, text: bytes, at: int, before: List[value.Value]
+) -> Reply:
+    decreases len(text) - at
+    require 0 <= at <= len(text)
+    match value.next(text, at):
+        case value.End: return answer(f, options, value.Array(before))
+        case value.Malformed(place): return unreadable(place)
+        case value.Found(input, end): return replyToWhole(f, options, text, end, before + [input])
+
+fn repliesToLines(f: filter.Filter, options: Options, text: bytes, at: int) -> Reply:
+    decreases len(text) - at
+    if at < 0 or at >= len(text):
+        return Reply("", Ending("", None, Unused))
+    end = lineEnd(text, at)
+    first = answer(f, options, valueOfText(text[at:end]))
+    return followed(first, repliesToLines(f, options, text, end + 1))
+
+fn lineEnd(s: bytes, at: int) -> end: int:
+    decreases len(s) - at
+    ensure at <= end and (at <= len(s) implies end <= len(s))
+    return at if at < 0 or at >= len(s) or s[at] == '\n' else lineEnd(s, at + 1)
+
+fn valueOfText(s: bytes) -> value.Value:
+    return value.String(textOf(s.toUtf8()))
+
+fn followed(first: Reply, second: Reply) -> Reply:
+    return Reply(
+        first.output + second.output,
+        Ending(
+            first.ending.messages + second.ending.messages,
+            first.ending.last if second.ending.last is None else second.ending.last,
+            first.ending.state if second.ending.state is Unused else second.ending.state
+        )
+    )
+
+fn unreadable(at: int) -> Reply:
+    return Reply("", Ending("jiku: parse error at byte " + at.decimal() + "\n", None, Failed))
+
+fn answer(f: filter.Filter, options: Options, input: value.Value) -> Reply:
+    found = evaluation.run(f, input, known(options.variables))
+    count = len(found.values)
+    last = Some(found.values[count - 1]) if count > 0 else None
+    output = written(found.values, count, options)
+    if found.failure is None:
+        return Reply(output, Ending("", last, Finished))
+    return Reply(output, Ending(failureText(found.failure.value), last, Failed))
+
+fn known(variables: List[value.Member]) -> evaluation.Variables:
+    decreases len(variables)
+    n = len(variables)
+    if n == 0:
+        return []
+    return known(variables[:n - 1]).put(variables[n - 1].name, variables[n - 1].value)
+
+fn written(values: List[value.Value], n: int, options: Options) -> bytes:
+    decreases n
+    if n <= 0 or n > len(values):
+        return ""
+    return written(values, n - 1, options) + shown(values[n - 1], options)
+
+fn shown(v: value.Value, options: Options) -> bytes:
+    end: bytes = "" if options.isJoined else "\n"
+    match v:
+        case value.String(text):
+            return text.bytes + end
+                if options.isRaw and not options.style.isAscii
+                else value.write(v, options.style) + end
+        case _: return value.write(v, options.style) + end
+
+fn failureText(why: value.Value) -> bytes:
+    match why:
+        case value.String(text): return "jiku: error: " + text.bytes + "\n"
+        case _: return "jiku: error (not a string): " + value.write(why) + "\n"
+
+fn exitStatus(ending: Ending, options: Options) -> int:
+    if ending.state is Failed:
+        return 5
+    if not options.hasExitStatus:
+        return 0
+    if ending.last is None:
+        return 4
+    match ending.last.value:
+        case value.Null | value.Bool(false): return 1
+        case _: return 0
+
+fn problemText(why: filter.Problem, text: bytes) -> string:
+    match why:
+        case filter.Unexpected(at): return "syntax error" + placeText(text, at)
+        case filter.Undefined(at, name, count):
+            return name + "/" + textOf(count.decimal()) + " is not defined" + placeText(text, at)
+        case filter.Unbound(at, name): return "$" + name + " is not defined" + placeText(text, at)
+        case filter.TooDeep(at): return "too many levels" + placeText(text, at)
+
+fn placeText(text: bytes, at: int) -> string:
+    p = scanner.position(text, max(0, min(at, len(text))))
+    return " at <top-level>, line "
+        + textOf(p.line.decimal())
+        + ", column "
+        + textOf(p.column.decimal())
