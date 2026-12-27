@@ -85,6 +85,12 @@ impl textFrom(s: Source, at: int, move before: Filter, depth: int) -> Result[Par
         case Parsed(rest, _):
             return textFrom(s, after, Binary(Plus, left, Unary(ToString, rest)), depth - 1)
 
+fn piece(s: bytes, start: int, end: int) -> bytes:
+    ensure result == s[start:end]
+    from = min(max(start, 0), len(s))
+    to = min(max(end, from), len(s))
+    return s[from:to].clone()
+
 impl plainEnd(s: bytes, at: int) -> int:
     if at < 0 or at >= len(s):
         return at
@@ -147,6 +153,12 @@ impl joined(move before: Filter, plain: string) -> Filter:
 impl textConstant(text: string) -> Filter:
     return Constant(value.String(text.clone()))
 
+proof onlyTheStepIsTried():
+    pass
+
+proof textsAreJoined():
+    pass
+
 impl variableAt(s: Source, token: Token) -> Result[Parsed, Problem]:
     mut name: string = ""
     if token.start < len(s.text):
@@ -154,23 +166,6 @@ impl variableAt(s: Source, token: Token) -> Result[Parsed, Problem]:
     if not name in s.variables:
         return Err(Unbound(token.start, name))
     return Ok(Parsed(Variable(name), token.end))
-
-lemma textOfBeyond(s: bytes, start: int, end: int):
-    require len(s) <= start
-    ensure textOf(s, start, end) == ""
-    pass
-
-fn piece(s: bytes, start: int, end: int) -> bytes:
-    ensure result == s[start:end]
-    from = min(max(start, 0), len(s))
-    to = min(max(end, from), len(s))
-    return s[from:to].clone()
-
-proof onlyTheStepIsTried():
-    pass
-
-proof textsAreJoined():
-    pass
 
 impl wordAt(s: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 4
@@ -221,7 +216,9 @@ impl conditionAt(s: Source, at: int, depth: int) -> Result[Parsed, Problem]:
     end = try expect(s, then.end, "end")
     return Ok(conditional(condition, then, Parsed(Identity, end), end))
 
-fn conditional(move condition: Parsed, move then: Parsed, move otherwise: Parsed, end: int) -> Parsed:
+fn conditional(
+    move condition: Parsed, move then: Parsed, move otherwise: Parsed, end: int
+) -> Parsed:
     ensure result.filter == If(condition.filter, then.filter, otherwise.filter)
     ensure result.end == end
     match move otherwise:
@@ -473,18 +470,14 @@ impl bracketAt(s: Source, move from: Filter, at: int, depth: int) -> Result[Pars
             match move first:
                 case Parsed(whole, _): return Ok(slice(s, from, whole, rest, end))
 
-impl slice(
-    s: Source, move from: Filter, move first: Filter, move last: Filter, end: int
-) -> Parsed:
+impl slice(s: Source, move from: Filter, move first: Filter, move last: Filter, end: int) -> Parsed:
     if not isNext(s, end, "?"):
         return Parsed(Slice(from, first, last), end)
     step = Try(Slice(Identity, Variable("*first"), Variable("*last")), Nothing)
     whole = Bind(first, "*first", Bind(last, "*last", Pipe(from, step)))
     return Parsed(whole, tokenAt(s.text, end).end)
 
-impl afterOperand(
-    s: Source, move left: Parsed, level: int, depth: int
-) -> Result[Parsed, Problem]:
+impl afterOperand(s: Source, move left: Parsed, level: int, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 0
     stop = left.end
     token = tokenAt(s.text, stop)
@@ -625,3 +618,8 @@ impl signSize(s: bytes, at: int, n: int) -> int:
     if piece(s, at, len(s)).startsWith(longSigns[n - 1].bytes):
         return max(len(longSigns[n - 1].bytes), 1)
     return signSize(s, at, n - 1)
+
+lemma textOfBeyond(s: bytes, start: int, end: int):
+    require len(s) <= start
+    ensure textOf(s, start, end) == ""
+    pass
