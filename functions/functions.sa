@@ -278,29 +278,29 @@ fn sumArraysFrom(items: List[value.Value], n: int, start: int) -> Result[value.V
     require all(items[k] is value.Null for k in range(start))
     require items[start] is value.Array
     ensure result == sumOfFirst(items, n)
-    mut acc: List[value.Value] = []
+    mut collected: List[value.Value] = []
     match items[start]:
         case value.Array(more):
-            acc.append(more)
-            assert sumOfFirst(items, start + 1) == Ok(value.Array(acc))
+            collected.append(more)
+            assert sumOfFirst(items, start + 1) == Ok(value.Array(collected))
         case _: pass
     mut i = start + 1
     while i < n:
-        invariant sumOfFirst(items, i) == Ok(value.Array(acc))
+        invariant sumOfFirst(items, i) == Ok(value.Array(collected))
         invariant i <= n
         decreases n - i
         match items[i]:
-            case value.Array(more): acc.append(more)
+            case value.Array(more): collected.append(more)
             case value.Null: pass
             case _:
                 proof:
-                    plusOfArrayAndOther(value.Array(acc.clone()), items[i])
+                    plusOfArrayAndOther(value.Array(collected.clone()), items[i])
                 if i + 1 < n:
                     proof:
                         sumOfFirstPropagates(items, n, i + 1)
-                return plus(value.Array(acc.clone()), items[i])
+                return plus(value.Array(collected.clone()), items[i])
         i += 1
-    return Ok(value.Array(acc))
+    return Ok(value.Array(collected))
 
 lemma plusOfArrayAndOther(a: value.Value, b: value.Value):
     require a is value.Array and not b is value.Array and not b is value.Null
@@ -319,31 +319,31 @@ fn sumTextsFrom(items: List[value.Value], n: int, start: int) -> Result[value.Va
     require all(items[k] is value.Null for k in range(start))
     require items[start] is value.String
     ensure result == sumOfFirst(items, n)
-    mut acc: string = ""
+    mut collected: string = ""
     match items[start]:
         case value.String(text):
-            acc.append(text.clone())
+            collected.append(text.clone())
             proof:
                 sumOfNulls(items, start)
-            assert sumOfFirst(items, start + 1) == Ok(value.String(acc))
+            assert sumOfFirst(items, start + 1) == Ok(value.String(collected))
         case _: pass
     mut i = start + 1
     while i < n:
-        invariant sumOfFirst(items, i) == Ok(value.String(acc))
+        invariant sumOfFirst(items, i) == Ok(value.String(collected))
         invariant i <= n
         decreases n - i
         match items[i]:
-            case value.String(text): acc.append(text.clone())
+            case value.String(text): collected.append(text.clone())
             case value.Null: pass
             case _:
                 proof:
-                    plusOfStringAndOther(value.String(acc.clone()), items[i])
+                    plusOfStringAndOther(value.String(collected.clone()), items[i])
                 if i + 1 < n:
                     proof:
                         sumOfFirstPropagates(items, n, i + 1)
-                return plus(value.String(acc.clone()), items[i])
+                return plus(value.String(collected.clone()), items[i])
         i += 1
-    return Ok(value.String(acc))
+    return Ok(value.String(collected))
 
 lemma plusOfStringAndOther(a: value.Value, b: value.Value):
     require a is value.String and not b is value.String and not b is value.Null
@@ -583,19 +583,22 @@ impl repeated(text: string, count: f64) -> Result[value.Value, value.Value]:
     return Ok(value.String(copies(text, n)))
 
 impl copies(text: string, n: int) -> string:
-    decreases n
-    if n <= 0:
+    if len(text.bytes) == 0:
+        assert text == ""
+        proof:
+            copiesOfEmpty(n)
+        assert copies(text, n) == ""
         return ""
-    mut out = copies(text, n - 1)
-    out.append(text.clone())
-    return out
-
-impl copies(text: string, n: int) -> string:
     mut out: string = ""
     for i in range(n):
         invariant out == copies(text, i)
         out.append(text.clone())
     return out
+
+lemma copiesOfEmpty(n: int):
+    ensure copies("", n) == ""
+    decreases n
+    pass
 
 impl divide(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
     match a:
