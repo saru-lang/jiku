@@ -139,7 +139,7 @@ fn sorted(members: List[Member]) -> List[Member]:
     return members.sortBy(fn(m) = m.name)
 
 fn number(digits: string) -> Value:
-    if isShortWhole(digits) or hasFarExponent(digits):
+    if isShort(digits) or hasFarExponent(digits):
         return Number(toFloat(digits))
     canonical = canonicalText(decimal(digits))
     size = f64.parse(digits)
@@ -147,8 +147,15 @@ fn number(digits: string) -> Value:
         return Number(size.value)
     return Literal(string.fromValid(canonical)) if string.isText(canonical) else Null
 
-fn isShortWhole(s: bytes) -> bool:
-    return 0 < len(s) <= 15 and all('0' <= c <= '9' for c in s) and (s[0] != '0' or len(s) == 1)
+fn isShort(s: bytes) -> bool:
+    plain = s[1:] if s.startsWith("-") else s
+    if len(plain) == 0 or len(plain) > 15 or not all('0' <= c <= '9' or c == '.' for c in plain):
+        return false
+    if plain[0] == '.':
+        return false
+    if plain[0] == '0':
+        return s == "0" or len(plain) > 2 and plain[2] != '0' and plain[len(plain) - 1] != '0'
+    return not '.' in plain or plain[len(plain) - 1] != '0'
 
 fn hasFarExponent(s: bytes) -> bool:
     exponent = exponentOf(s[exponentAt(s, 0) + 1:])

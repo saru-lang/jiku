@@ -1,5 +1,5 @@
 pub impl number(digits: string) -> Value:
-    if isShortWhole(digits) or hasFarExponent(digits):
+    if isShort(digits) or hasFarExponent(digits):
         return Number(toFloat(digits))
     canonical = canonicalText(decimal(digits))
     size = f64.parse(digits)
