@@ -298,11 +298,6 @@ fn rank(given: Value) -> int:
         case Array(_): return 5
         case Object(_): return 6
 
-fn orderOfBytes(a: bytes, b: bytes) -> Order:
-    if a == b:
-        return Same
-    return Before if a.isBefore(b) else After
-
 fn orderOfItems(xs: List[Value], ys: List[Value], i: int) -> Order:
     decreases size(xs) + size(ys), 0, len(xs) - i
     if i < 0 or i >= len(xs) or i >= len(ys):
@@ -328,6 +323,15 @@ fn orderOfMembers(ms: List[Member], ns: List[Member], i: int) -> Order:
         return Same
     first = orderOfSorted(ms[i].value, ns[i].value)
     return orderOfMembers(ms, ns, i + 1) if first is Same else first
+
+fn orderOfBytes(a: bytes, b: bytes) -> Order:
+    return orderOfBytesFrom(a, b, 0)
+
+fn orderOfBytesFrom(a: bytes, b: bytes, i: int) -> Order:
+    decreases len(a) - i
+    if i < 0 or i >= len(a) or i >= len(b):
+        return orderOfSizes(len(a), len(b))
+    return orderOfBytesFrom(a, b, i + 1) if a[i] == b[i] else orderOfSizes(a[i], b[i])
 
 fn orderOfNumbers(a: Value, b: Value) -> Order:
     match (a, b):
