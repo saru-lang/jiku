@@ -174,6 +174,43 @@ pub impl pairs(function: filter.Binary, lefts: Outcome, rights: Outcome) -> Outc
 pub impl ranges(froms: Outcome, tos: Outcome, steps: Outcome) -> Outcome:
     return each(froms, fn(a) = each(tos, fn(b) = each(steps, fn(c) = numbers(a, b, c))))
 
+pub impl rangeFrom(at: f64, end: f64, by: f64, left: int) -> Outcome:
+    decreases left
+    if not (by > 0.0 and at < end or by < 0.0 and at > end):
+        return Outcome([], None)
+    if left <= 0:
+        return outcome(functions.failure("Range is too long"))
+    mut out: List[value.Value] = []
+    mut x = at
+    mut n = left
+    while n > 0 and (by > 0.0 and x < end or by < 0.0 and x > end):
+        invariant 0 <= n <= left
+        invariant followed(Outcome(out, None), rangeFrom(x, end, by, n))
+            == rangeFrom(at, end, by, left)
+        decreases n
+        out.push(value.Number(x))
+        x = x + by
+        n -= 1
+    if not (by > 0.0 and x < end or by < 0.0 and x > end):
+        return Outcome(out, None)
+    return followed(Outcome(out, None), outcome(functions.failure("Range is too long")))
+
+pub impl restFirst(
+    f: filter.Filter, values: List[value.Value], n: int, input: value.Value, variables: Variables
+) -> Outcome:
+    decreases size(f), 1, n
+    if n <= 0 or n > len(values):
+        return Outcome([], None)
+    mut acc = Outcome([], None)
+    mut i = 0
+    while i < n:
+        invariant 0 <= i <= n
+        invariant acc == restFirst(f, values, i, input, variables)
+        decreases n - i
+        acc = followed(acc, rest(f, values[i], input, variables))
+        i += 1
+    return acc
+
 pub impl rest(
     f: filter.Filter, v: value.Value, input: value.Value, variables: Variables
 ) -> Outcome:
@@ -200,3 +237,11 @@ pub impl truths(move found: Outcome) -> Outcome:
     match move found:
         case Outcome(values, failure):
             return Outcome([value.Bool(functions.isTrue(v)) for v in values], failure)
+
+lemma outcomeFollowedIsAssociative(a: Outcome, b: Outcome, c: Outcome):
+    ensure followed(followed(a, b), c) == followed(a, followed(b, c))
+    pass
+
+lemma outcomeFollowedIsNeutral(a: Outcome):
+    ensure followed(Outcome([], None), a) == a
+    pass
