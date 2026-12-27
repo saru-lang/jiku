@@ -3,28 +3,49 @@ pub impl order(a: Value, b: Value) -> Order:
     proof:
         rankOfSorted(a)
         rankOfSorted(b)
-    if rank(a) != rank(b):
-        return Before if rank(a) < rank(b) else After
     match a:
-        case Null | Bool(_): return Same
+        case Null:
+            match b:
+                case Null: return Same
+                case _: return orderOfKinds(a, b)
+        case Bool(isTrue):
+            match b:
+                case Bool(isOther): return Same if isTrue == isOther else orderOfKinds(a, b)
+                case _: return orderOfKinds(a, b)
         case String(first):
             match b:
                 case String(second): return orderOfBytes(first, second)
-                case _: return orderOfNumbers(a, b)
+                case _: return orderOfKinds(a, b)
         case Array(xs):
             match b:
-                case Array(ys): return orderOfItemsAsTheyAre(xs, ys, 0)
-                case _: return orderOfNumbers(a, b)
+                case Array(ys):
+                    if len(xs) == 1 and len(ys) == 1:
+                        proof:
+                            assert withSortedNames(Array(xs)) == Array([withSortedNames(xs[0])])
+                            assert withSortedNames(Array(ys)) == Array([withSortedNames(ys[0])])
+                            assert orderOfItems(
+                                [withSortedNames(xs[0])], [withSortedNames(ys[0])], 0
+                            )
+                                == orderOfSorted(withSortedNames(xs[0]), withSortedNames(ys[0]))
+                        return order(xs[0], ys[0])
+                    return orderOfItemsAsTheyAre(xs, ys, 0)
+                case _: return orderOfKinds(a, b)
         case Object(_):
             match b:
                 case Object(_): return orderOfObjects(a, b)
-                case _: return orderOfNumbers(a, b)
-        case _: return orderOfNumbers(a, b)
+                case _: return orderOfKinds(a, b)
+        case Number(_) | Literal(_):
+            match b:
+                case Number(_) | Literal(_): return orderOfNumbers(a, b)
+                case _: return orderOfKinds(a, b)
 
 lemma rankOfSorted(given: Value):
     ensure rank(withSortedNames(given)) == rank(given)
     decreases size(given)
     pass
+
+fn orderOfKinds(a: Value, b: Value) -> Order:
+    return Before if rank(a) < rank(b) else After
 
 fn orderOfItemsAsTheyAre(xs: List[Value], ys: List[Value], i: int) -> Order:
     require 0 <= i and i <= len(xs) and i <= len(ys)
@@ -43,7 +64,9 @@ fn orderOfItemsAsTheyAre(xs: List[Value], ys: List[Value], i: int) -> Order:
         if first is not Same:
             return first
         j += 1
-    return orderOfSizes(len(xs), len(ys))
+    if len(xs) == len(ys):
+        return Same
+    return Before if len(xs) < len(ys) else After
 
 fn orderOfObjects(a: Value, b: Value) -> Order:
     ensure result == orderOfSorted(withSortedNames(a), withSortedNames(b))
@@ -70,6 +93,17 @@ impl orderOfSorted(a: Value, b: Value) -> Order:
                     return orderOfMembers(ms, ns, 0) if names is Same else names
                 case _: return orderOfNumbers(a, b)
         case _: return orderOfNumbers(a, b)
+
+impl orderOfBytes(a: bytes, b: bytes) -> Order:
+    mut i = 0
+    while i < len(a) and i < len(b) and a[i] == b[i]:
+        invariant 0 <= i and i <= len(a) and i <= len(b)
+        invariant orderOfBytesFrom(a, b, 0) == orderOfBytesFrom(a, b, i)
+        decreases len(a) - i
+        i += 1
+    if i < len(a) and i < len(b):
+        return orderOfSizes(a[i], b[i])
+    return orderOfSizes(len(a), len(b))
 
 impl orderOfNumbers(a: Value, b: Value) -> Order:
     match a:
