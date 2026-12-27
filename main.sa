@@ -99,7 +99,7 @@ fn inputTextOf(options: Options, arguments: List[bytes]) -> Input:
         return Input("", false)
     if len(arguments) == 0:
         mut source = os.stdin()
-        match io.readAll(mut source, longestInput):
+        match io.readAll(mut source, longestInput + 1):
             case Ok(text): return Input(text, false)
             case Err(why):
                 _ = os.stderr().write(f"jiku: error: Could not read the input: {why.text()}\n")
