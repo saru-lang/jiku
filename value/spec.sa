@@ -1,10 +1,10 @@
 use std::encoding::json
 
 pub const oneLine = Style(None, false, false)
-const furthest = 0x100000000000000
+const furthest = 0x200000000000000
 const largest = 1.7976931348623157e308
 const largestExponent = 999_999_999
-const mostExact = 1_000_000_000_000_000
+const mostExact = 1e15
 
 pub type Value = Null
     | Bool(isTrue: bool)
@@ -192,12 +192,9 @@ fn pointAfterFirst(digits: bytes) -> bytes:
 
 fn decimal(s: bytes) -> Decimal:
     plain = s[1:] if s.startsWith("-") else s
-    mantissa = plain[:exponentAt(plain, 0)]
-    exponent = exponentOf(plain[len(mantissa) + 1:])
-    point = mantissa.find(".")
-    places = 0 if point is None else len(mantissa) - point.value - 1
-    digits = mantissa if point is None else mantissa[:point.value] + mantissa[point.value + 1:]
-    return Decimal(s.startsWith("-"), significant(digits), exponent - places)
+    end = exponentAt(plain, 0)
+    power = exponentOf(plain[end + 1:]) - placesOf(plain[:end])
+    return Decimal(s.startsWith("-"), significant(withoutPoint(plain[:end])), power)
 
 law numbersAreKept():
     ensure canonicalText(decimal("1.50")) == "1.50"
@@ -211,8 +208,18 @@ law largeNumbersHaveAnExponent():
 law smallNumbersHaveAnExponent():
     ensure canonicalText(decimal("0.0000001")) == "1E-7"
 
-fn exponentAt(s: bytes, at: int) -> int:
+fn placesOf(s: bytes) -> places: int:
+    ensure 0 <= places <= len(s)
+    point = s.find(".")
+    return 0 if point is None else len(s) - point.value - 1
+
+fn withoutPoint(s: bytes) -> bytes:
+    point = s.find(".")
+    return s if point is None else s[:point.value] + s[point.value + 1:]
+
+fn exponentAt(s: bytes, at: int) -> place: int:
     decreases len(s) - at
+    ensure 0 <= place <= len(s)
     if at < 0 or at >= len(s):
         return len(s)
     return at if s[at] == 'e' or s[at] == 'E' else exponentAt(s, at + 1)
@@ -227,23 +234,26 @@ fn floatText(x: f64) -> bytes:
         return "null"
     if x > largest or x < -largest:
         return "1.7976931348623157e+308" if x > 0.0 else "-1.7976931348623157e+308"
-    n = f64.trunc(x)
-    if -mostExact < n < mostExact and f64(n) == x:
-        return n.decimal()
-    d = decimal(x.text())
-    digits = withoutZeros(d.digits)
-    point = len(d.digits) + d.power
-    minus: bytes = "-" if d.isNegative else ""
+    if x > -mostExact and x < mostExact and f64(f64.trunc(x)) == x:
+        return f64.trunc(x).decimal()
+    return shortestText(decimal(x.text()))
+
+fn shortestText(d: Decimal) -> bytes:
+    text = amountText(withoutZeros(d.digits), len(d.digits) + d.power)
+    return "-" + text if d.isNegative else text
+
+fn amountText(digits: bytes, point: int) -> bytes:
+    require -2 * furthest <= point <= 2 * furthest
     if digits == "0":
-        return minus + "0"
+        return "0"
     if -4 < point <= len(digits) + 15:
-        return minus + plainText(digits, point)
-    exponent = abs(point - 1).decimal()
-    return minus
-        + pointAfterFirst(digits)
-        + ("e-" if point < 1 else "e+")
-        + ("0" if len(exponent) < 2 else "")
-        + exponent
+        return plainText(digits, point)
+    return pointAfterFirst(digits) + exponentText(point - 1)
+
+fn exponentText(exponent: int) -> bytes:
+    require -4 * furthest <= exponent <= 4 * furthest
+    size = abs(exponent).decimal()
+    return ("e-" if exponent < 0 else "e+") + ("0" if len(size) < 2 else "") + size
 
 fn withoutZeros(digits: bytes) -> bytes:
     decreases len(digits)

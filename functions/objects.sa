@@ -75,6 +75,8 @@ impl mergedFirst(
         case value.Object(ms):
             match last.value:
                 case value.Object(ns):
-                    return value.put(before, last.name, value.Object(mergedFirst(ms, ns, len(ns))))
-                case _: return value.put(before, last.name, last.value.clone())
-        case _: return value.put(before, last.name, last.value.clone())
+                    return value.put(
+                        before, last.name.clone(), value.Object(mergedFirst(ms, ns, len(ns)))
+                    )
+                case _: return value.put(before, last.name.clone(), last.value.clone())
+        case _: return value.put(before, last.name.clone(), last.value.clone())

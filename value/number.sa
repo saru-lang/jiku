@@ -1,65 +1,40 @@
-use std::math::big
-
 pub impl number(digits: string) -> Value:
+    if isShortWhole(digits) or hasFarExponent(digits):
+        return Number(toFloat(digits))
     canonical = canonicalText(decimal(digits))
     size = f64.parse(digits)
     if size is Ok:
-        written = floatText(size.value)
-        if written == canonical:
+        if floatText(size.value) == canonical:
             return Number(size.value)
     if string.isText(canonical):
         return Literal(string.fromValid(canonical))
     return Null
 
+impl hasFarExponent(s: bytes) -> bool:
+    rest = s[min(exponentAt(s, 0) + 1, len(s)):]
+    proof:
+        assert rest == s[exponentAt(s, 0) + 1:]
+    exponent = exponentOf(rest)
+    return exponent > largestExponent or exponent < -largestExponent
+
 impl canonicalText(d: Decimal) -> bytes:
-    exponent = big.Int.from(d.power) + big.Int.from(len(d.digits)) - big.Int.from(1)
+    exponent = d.power + len(d.digits) - 1
     mut out: bytes = []
     if d.isNegative:
         out.push('-')
-    least = big.Int.from(-6)
-    if d.power <= 0 and not exponent < least:
-        text = plainText(d.digits, len(d.digits) + d.power)
-        out.append(text)
+    if d.power <= 0 and exponent >= -6:
+        out.append(plainText(d.digits, len(d.digits) + d.power))
         return out
     out.append(pointAfterFirst(d.digits))
-    zero = big.Int.from(0)
-    if exponent < zero:
+    proof:
+        assert -4 * furthest <= exponent and exponent <= 4 * furthest
+    if exponent < 0:
         out.append("E-")
-        proof:
-            formatIsDecimalBig(-exponent)
-        text = big.format(-exponent, 10).toBytes()
-        out.append(text)
+        out.append(abs(exponent).decimal())
         return out
     out.append("E+")
-    proof:
-        formatIsDecimalBig(exponent)
-    text = big.format(exponent, 10).toBytes()
-    out.append(text)
+    out.append(exponent.decimal())
     return out
-
-lemma formatIsDecimalBig(a: big.Int):
-    ensure big.format(a, 10).bytes == a.decimal()
-    decreases a
-    if a >= 0:
-        assert big.format(a, 10).bytes == big.digits(a, 10)
-        digitsAgree(a)
-    else:
-        assert big.format(a, 10).bytes == "-" + big.digits(-a, 10)
-        assert a.decimal() == "-" + (-a).decimal()
-        digitsAgree(-a)
-
-lemma digitsAgree(a: big.Int):
-    require 0 <= a
-    ensure big.digits(a, 10) == a.decimal()
-    decreases a
-    if a >= 10:
-        assert a // 10 < a
-        digitsAgree(a // 10)
-        assert big.digits(a, 10) == big.digits(a // 10, 10) + [big.digit(a % 10)]
-        assert a.decimal() == (a // 10).decimal() + (a % 10).decimal()
-        assert big.digit(a % 10) == '0' + a % 10
-        assert (a % 10).decimal() == [big.digit(a % 10)]
-    pass
 
 impl plainText(digits: bytes, point: int) -> bytes:
     mut out: bytes = []
@@ -130,28 +105,21 @@ impl pointAfterFirst(digits: bytes) -> bytes:
 
 impl decimal(s: bytes) -> Decimal:
     plain = s[1:] if s.startsWith("-") else s
-    proof:
-        exponentAtFits(plain, 0)
-    mantissa = plain[:exponentAt(plain, 0)]
-    after = plain[min(len(mantissa) + 1, len(plain)):]
-    exponent = exponentOf(after)
-    point = mantissa.find(".")
+    end = exponentAt(plain, 0)
+    after = plain[min(end + 1, len(plain)):]
+    assert after == plain[end + 1:]
+    power = exponentOf(after) - placesOf(plain[:end])
+    return Decimal(s.startsWith("-"), significant(withoutPoint(plain[:end])), power)
+
+impl withoutPoint(s: bytes) -> bytes:
+    point = s.find(".")
     if point is None:
-        return Decimal(s.startsWith("-"), significant(mantissa), exponent)
-    places = len(mantissa) - point.value - 1
-    mut digits: bytes = []
-    digits.append(mantissa[:point.value])
-    digits.append(mantissa[point.value + 1:])
-    return Decimal(s.startsWith("-"), significant(digits), exponent - places)
+        return s.clone()
+    mut out: bytes = s[:point.value].clone()
+    out.append(s[point.value + 1:])
+    return out
 
-lemma exponentAtFits(s: bytes, at: int):
-    ensure 0 <= exponentAt(s, at) and exponentAt(s, at) <= len(s)
-    decreases len(s) - at
-    if 0 <= at and at < len(s) and s[at] != 'e' and s[at] != 'E':
-        exponentAtFits(s, at + 1)
-    pass
-
-impl exponentAt(s: bytes, at: int) -> int:
+impl exponentAt(s: bytes, at: int) -> place: int:
     if at < 0:
         proof:
             exponentAtBefore(s, at)
@@ -214,38 +182,34 @@ impl floatText(x: f64) -> bytes:
         if x > 0.0:
             return "1.7976931348623157e+308"
         return "-1.7976931348623157e+308"
-    d = decimal(x.text())
-    digits = withoutZeros(d.digits)
-    point = big.Int.from(len(d.digits)) + big.Int.from(d.power)
-    mut out: bytes = []
+    if x > -mostExact and x < mostExact and f64(f64.trunc(x)) == x:
+        return f64.trunc(x).decimal()
+    return shortestText(decimal(x.text()))
+
+impl shortestText(d: Decimal) -> bytes:
+    mut out: bytes = ""
     if d.isNegative:
         out.push('-')
+    out.append(amountText(withoutZeros(d.digits), len(d.digits) + d.power))
+    return out
+
+impl amountText(digits: bytes, point: int) -> bytes:
     if digits == "0":
+        return "0"
+    if -4 < point <= len(digits) + 15:
+        return plainText(digits, point)
+    mut out: bytes = pointAfterFirst(digits)
+    out.append(exponentText(point - 1))
+    return out
+
+impl exponentText(exponent: int) -> bytes:
+    mut out: bytes = "e+"
+    if exponent < 0:
+        out = "e-"
+    size = abs(exponent).decimal()
+    if len(size) < 2:
         out.push('0')
-        return out
-    above = big.Int.from(-4)
-    limit = big.Int.from(len(digits) + 15)
-    if above < point and point <= limit:
-        assert -9223372036854775808 <= point and point < 9223372036854775808
-        text = plainText(digits, point.toInt().value)
-        out.append(text)
-        return out
-    out.append(pointAfterFirst(digits))
-    one = big.Int.from(1)
-    mut text: bytes = []
-    if point < one:
-        out.append("e-")
-        proof:
-            formatIsDecimalBig(one - point)
-        text = big.format(one - point, 10).toBytes()
-    else:
-        out.append("e+")
-        proof:
-            formatIsDecimalBig(point - one)
-        text = big.format(point - one, 10).toBytes()
-    if len(text) < 2:
-        out.push('0')
-    out.append(text)
+    out.append(size)
     return out
 
 impl withoutZeros(digits: bytes) -> bytes:

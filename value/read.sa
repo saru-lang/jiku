@@ -77,6 +77,7 @@ impl bracketsEnd(s: bytes, at: int, open: int) -> end: int:
     mut depth = open
     while i < len(s) and depth > 0:
         invariant at <= i and i <= len(s)
+        invariant depth <= i
         invariant bracketsEnd(s, at, open) == bracketsEnd(s, i, depth)
         decreases len(s) - i
         if s[i] == '"':
@@ -103,30 +104,33 @@ impl bracketsEnd(s: bytes, at: int, open: int) -> end: int:
     return i
 
 lemma bracketsEndQuote(s: bytes, i: int, open: int):
-    require 0 <= i and i < len(s) and 0 < open and s[i] == '"'
+    require 0 <= i and i < len(s) and 0 < open and open <= i and s[i] == '"'
     ensure bracketsEnd(s, i, open) == bracketsEnd(s, stringEnd(s, i + 1), open)
-    pass
+    assert bracketsEnd(s, i, open) == bracketsEnd(s, stringEnd(s, i + 1), open)
 
 lemma bracketsEndOpen(s: bytes, i: int, open: int):
-    require 0 <= i and i < len(s) and 0 < open and (s[i] == '[' or s[i] == '{')
+    require 0 <= i and i < len(s) and 0 < open and open <= i
+    require s[i] == '[' or s[i] == '{'
     ensure bracketsEnd(s, i, open) == bracketsEnd(s, i + 1, open + 1)
-    pass
+    assert bracketsEnd(s, i, open) == bracketsEnd(s, i + 1, open + 1)
 
 lemma bracketsEndClose(s: bytes, i: int, open: int):
-    require 0 <= i and i < len(s) and 0 < open and (s[i] == ']' or s[i] == '}')
+    require 0 <= i and i < len(s) and 0 < open and open <= i
+    require s[i] == ']' or s[i] == '}'
     ensure bracketsEnd(s, i, open) == bracketsEnd(s, i + 1, open - 1)
-    pass
+    assert bracketsEnd(s, i, open) == bracketsEnd(s, i + 1, open - 1)
 
 lemma bracketsEndOther(s: bytes, i: int, open: int):
-    require 0 <= i and i < len(s) and 0 < open
+    require 0 <= i and i < len(s) and 0 < open and open <= i
     require s[i] != '"' and s[i] != '[' and s[i] != '{' and s[i] != ']' and s[i] != '}'
     ensure bracketsEnd(s, i, open) == bracketsEnd(s, i + 1, open)
-    pass
+    assert bracketsEnd(s, i, open) == bracketsEnd(s, i + 1, open)
 
 lemma bracketsEndStop(s: bytes, i: int, open: int):
-    require 0 <= i and i <= len(s) and (i == len(s) or open <= 0)
+    require 0 <= i and i <= len(s) and open <= i
+    require i == len(s) or open <= 0
     ensure bracketsEnd(s, i, open) == i
-    pass
+    assert bracketsEnd(s, i, open) == i
 
 impl wordEnd(s: bytes, at: int) -> end: int:
     mut i = at
@@ -154,13 +158,45 @@ lemma wordEndStop(s: bytes, i: int):
     ensure wordEnd(s, i) == i
     pass
 
-impl fromJson(v: json.Value) -> Value:
+impl fromJson(move v: json.Value) -> Value:
     decreases size(v)
-    match v:
+    match move v:
         case json.Null: return Null
         case json.Bool(isTrue): return Bool(isTrue)
         case json.Number(digits): return number(digits)
-        case json.String(text): return String(text.clone())
-        case json.Array(items): return Array([fromJson(x) for x in items])
+        case json.String(text): return String(text)
+        case json.Array(items):
+            proof:
+                original = items
+            mut rest = items
+            mut out: List[Value] = []
+            mut i = 0
+            while i < len(rest):
+                invariant 0 <= i and i <= len(rest)
+                invariant len(rest) == len(original)
+                invariant all(rest[j] == original[j] for j in range(i, len(rest)))
+                invariant out == [fromJson(original[k]) for k in range(i)]
+                decreases len(rest) - i
+                moved = rest[i].replace(json.Null)
+                out.push(fromJson(moved))
+                i += 1
+            return Array(out)
         case json.Object(members):
-            return Object(joined([Member(m.name.clone(), fromJson(m.value)) for m in members]))
+            proof:
+                original = members
+            mut rest = members
+            mut out: List[Member] = []
+            mut i = 0
+            while i < len(rest):
+                invariant 0 <= i and i <= len(rest)
+                invariant len(rest) == len(original)
+                invariant all(rest[j] == original[j] for j in range(i, len(rest)))
+                invariant out
+                    == [Member(original[k].name, fromJson(original[k].value)) for k in range(i)]
+                decreases len(rest) - i
+                moved = rest[i].replace(json.Member("", json.Null))
+                match move moved:
+                    case json.Member(name, value):
+                        out.push(Member(name, fromJson(value)))
+                i += 1
+            return Object(joined(out))

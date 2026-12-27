@@ -7,7 +7,9 @@ impl keys(v: value.Value, areSorted: bool) -> Result[value.Value, value.Value]:
         case value.Object(members):
             if areSorted:
                 return Ok(
-                    value.Array([value.String(m.name.clone()) for m in value.sorted(members)])
+                    value.Array(
+                        [value.String(m.name.clone()) for m in value.sorted(members.clone())]
+                    )
                 )
             return Ok(value.Array([value.String(m.name.clone()) for m in members]))
         case _: return failure(described(v) + " has no keys")
