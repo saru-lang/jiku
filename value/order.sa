@@ -22,27 +22,6 @@ impl orderOfSorted(a: Value, b: Value) -> Order:
                 case _: return orderOfNumbers(a, b)
         case _: return orderOfNumbers(a, b)
 
-impl orderOfItems(xs: List[Value], ys: List[Value], i: int) -> Order:
-    decreases size(xs) + size(ys), 0, len(xs) - i
-    if i < 0 or i >= len(xs) or i >= len(ys):
-        return orderOfSizes(len(xs), len(ys))
-    first = orderOfSorted(xs[i], ys[i])
-    return orderOfItems(xs, ys, i + 1) if first is Same else first
-
-impl orderOfNames(ms: List[Member], ns: List[Member], i: int) -> Order:
-    decreases len(ms) - i
-    if i < 0 or i >= len(ms) or i >= len(ns):
-        return orderOfSizes(len(ms), len(ns))
-    first = orderOfBytes(ms[i].name, ns[i].name)
-    return orderOfNames(ms, ns, i + 1) if first is Same else first
-
-impl orderOfMembers(ms: List[Member], ns: List[Member], i: int) -> Order:
-    decreases size(ms) + size(ns), 0, len(ms) - i
-    if i < 0 or i >= len(ms) or i >= len(ns):
-        return Same
-    first = orderOfSorted(ms[i].value, ns[i].value)
-    return orderOfMembers(ms, ns, i + 1) if first is Same else first
-
 impl orderOfNumbers(a: Value, b: Value) -> Order:
     match a:
         case Number(x):
