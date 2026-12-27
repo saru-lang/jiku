@@ -16,7 +16,7 @@ pub impl order(a: Value, b: Value) -> Order:
                 case _: return orderOfNumbers(a, b)
         case Object(_):
             match b:
-                case Object(_): return orderOfObjectsAsTheyAre(a, b)
+                case Object(_): return orderOfObjects(a, b)
                 case _: return orderOfNumbers(a, b)
         case _: return orderOfNumbers(a, b)
 
@@ -44,7 +44,7 @@ fn orderOfItemsAsTheyAre(xs: List[Value], ys: List[Value], i: int) -> Order:
         j += 1
     return orderOfSizes(len(xs), len(ys))
 
-fn orderOfObjectsAsTheyAre(a: Value, b: Value) -> Order:
+fn orderOfObjects(a: Value, b: Value) -> Order:
     ensure result == orderOfSorted(withSortedNames(a), withSortedNames(b))
     return orderOfSorted(withSortedNames(a), withSortedNames(b))
 
