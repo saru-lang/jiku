@@ -4,6 +4,7 @@ pub const oneLine = Style(None, false, false)
 const furthest = 0x100000000000000
 const largest = 1.7976931348623157e308
 const largestExponent = 999_999_999
+const mostExact = 1_000_000_000_000_000
 
 pub type Value = Null
     | Bool(isTrue: bool)
@@ -112,7 +113,7 @@ fn joined(members: List[Member]) -> List[Member]:
     last = members[len(members) - 1]
     return put(joined(members[:len(members) - 1]), last.name, last.value)
 
-law joinedInSteps(a: List[Member], b: List[Member]):
+pub law joinedInSteps(a: List[Member], b: List[Member]):
     ensure joined(joined(a) + b) == joined(a + b)
 
 fn put(members: List[Member], name: string, value: Value) -> List[Member]:
@@ -138,13 +139,16 @@ fn sorted(members: List[Member]) -> List[Member]:
     return members.sortBy(fn(m) = m.name)
 
 fn number(digits: string) -> Value:
-    if hasFarExponent(digits):
+    if isShortWhole(digits) or hasFarExponent(digits):
         return Number(toFloat(digits))
     canonical = canonicalText(decimal(digits))
     size = f64.parse(digits)
     if size is Ok and floatText(size.value) == canonical:
         return Number(size.value)
     return Literal(string.fromValid(canonical)) if string.isText(canonical) else Null
+
+fn isShortWhole(s: bytes) -> bool:
+    return 0 < len(s) <= 15 and all('0' <= c <= '9' for c in s) and (s[0] != '0' or len(s) == 1)
 
 fn hasFarExponent(s: bytes) -> bool:
     exponent = exponentOf(s[exponentAt(s, 0) + 1:])
@@ -223,6 +227,9 @@ fn floatText(x: f64) -> bytes:
         return "null"
     if x > largest or x < -largest:
         return "1.7976931348623157e+308" if x > 0.0 else "-1.7976931348623157e+308"
+    n = f64.trunc(x)
+    if -mostExact < n < mostExact and f64(n) == x:
+        return n.decimal()
     d = decimal(x.text())
     digits = withoutZeros(d.digits)
     point = len(d.digits) + d.power
