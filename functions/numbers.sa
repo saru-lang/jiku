@@ -1,0 +1,157 @@
+use value
+
+impl negate(v: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.Number(size): return Ok(value.Number(-size))
+        case value.Literal(digits):
+            if digits.startsWith("-"):
+                return Ok(value.Literal(digits.trimPrefix("-").clone()))
+            return Ok(value.Literal(f"-{digits}"))
+        case _: return failure(described(v) + " cannot be negated")
+
+impl length(v: value.Value) -> Result[value.Value, value.Value]:
+    match v:
+        case value.Null: return Ok(value.Number(0.0))
+        case value.Bool(_): return failure(described(v) + " has no length")
+        case value.Number(_) | value.Literal(_): return absolute(v)
+        case value.String(text): return Ok(numberOf(text.countChars()))
+        case value.Array(items): return Ok(numberOf(len(items)))
+        case value.Object(members): return Ok(numberOf(len(members)))
+
+impl absolute(v: value.Value) -> Result[value.Value, value.Value]:
+    if value.order(v, value.Number(0.0)) is value.Before:
+        return negate(v)
+    return Ok(v.clone())
+
+impl times(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
+    match a:
+        case value.Object(ms):
+            match b:
+                case value.Object(ns):
+                    return Ok(value.Object(mergedFirst(ms, ns, len(ns))))
+                case value.String(text):
+                    count = toFloat(a)
+                    if count is None:
+                        return refused(a, b, "multiplied")
+                    return repeated(text, count.value)
+                case _: return calculated(a, b, "multiplied", fn(x, y) = x * y)
+        case value.String(text):
+            count = toFloat(b)
+            if count is None:
+                return refused(a, b, "multiplied")
+            return repeated(text, count.value)
+        case _:
+            match b:
+                case value.String(text):
+                    count = toFloat(a)
+                    if count is None:
+                        return refused(a, b, "multiplied")
+                    return repeated(text, count.value)
+                case _: return calculated(a, b, "multiplied", fn(x, y) = x * y)
+
+impl repeated(text: string, count: f64) -> Result[value.Value, value.Value]:
+    if not count >= 0.0:
+        return Ok(value.Null)
+    n = whole(count)
+    if n > 0 and len(text.bytes) > longestText // n:
+        return failure("Repeat string result too long")
+    return Ok(value.String(copies(text, n)))
+
+impl copies(text: string, n: int) -> string:
+    if len(text.bytes) == 0:
+        assert text == ""
+        proof:
+            copiesOfEmpty(n)
+        assert copies(text, n) == ""
+        return ""
+    mut out: string = ""
+    for i in range(n):
+        invariant out == copies(text, i)
+        out.append(text)
+    return out
+
+lemma copiesOfEmpty(n: int):
+    ensure copies("", n) == ""
+    decreases n
+    pass
+
+impl divide(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
+    match a:
+        case value.String(_):
+            match b:
+                case value.String(_): return split(a, b)
+                case _:
+                    if toFloat(a) is Some and isZero(b):
+                        return refused(a, b, "divided because the divisor is zero")
+                    return calculated(a, b, "divided", fn(x, y) = x / y)
+        case _:
+            if toFloat(a) is Some and isZero(b):
+                return refused(a, b, "divided because the divisor is zero")
+            return calculated(a, b, "divided", fn(x, y) = x / y)
+
+impl remainder(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
+    x = toFloat(a)
+    y = toFloat(b)
+    if x is None or y is None:
+        return refused(a, b, "divided (remainder)")
+    if f64.isNan(x.value) or f64.isNan(y.value):
+        return Ok(value.Null)
+    n = whole(x.value)
+    ny = whole(y.value)
+    if ny == 0:
+        return refused(a, b, "divided (remainder) because the divisor is zero")
+    if ny <= -largestInt - 1:
+        if n <= -largestInt - 1:
+            proof:
+                negModByTwoPowerLeast(n)
+            return Ok(numberOf(0))
+        if n < 0:
+            proof:
+                negModByTwoPower(n)
+            return Ok(numberOf(n))
+        proof:
+            modByTwoPower(n)
+        return Ok(numberOf(n))
+    by = -ny if ny < 0 else ny
+    proof:
+        assert by == distance(ny)
+    r = n % by
+    if n >= 0:
+        return Ok(numberOf(r))
+    if r == 0:
+        proof:
+            negRemainderZero(n, by)
+        return Ok(numberOf(r))
+    proof:
+        negRemainder(n, by)
+    return Ok(numberOf(r - by))
+
+lemma negModByTwoPowerLeast(n: int):
+    require n == -largestInt - 1
+    ensure -((-n) % (largestInt + 1)) == 0
+    pass
+
+lemma negModByTwoPower(n: int):
+    require -largestInt - 1 < n and n < 0
+    ensure -((-n) % (largestInt + 1)) == n
+    pass
+
+lemma modByTwoPower(n: int):
+    require 0 <= n <= largestInt
+    ensure n % (largestInt + 1) == n
+    pass
+
+lemma negRemainderZero(n: int, by: int):
+    require 0 < by and n < 0 and n % by == 0
+    ensure -((-n) % by) == 0
+    assert (-n) % by == -n - by * ((-n) // by)
+    assert (-n) // by == -(n // by)
+    pass
+
+lemma negRemainder(n: int, by: int):
+    require 0 < by and n < 0 and n % by != 0
+    ensure -((-n) % by) == (n % by) - by
+    assert (-n) % by == -n - by * ((-n) // by)
+    assert (-n) // by == -(n // by) - 1
+    assert n % by == n - by * (n // by)
+    pass
