@@ -2,13 +2,18 @@ proof valuesFollowEachOther():
     pass
 
 proof joinedInSteps(a: List[Member], b: List[Member]):
+    joinedSteps(a, b)
+
+lemma joinedSteps(a: List[Member], b: List[Member]):
+    ensure joined(joined(a) + b) == joined(a + b)
+    decreases len(b)
     pass
 
 proof lastMemberCounts():
     pass
 
 proof numbersAreKept():
-    pass
+    assert decimal("1.50") == Decimal(false, "150", -2)
 
 proof zerosAheadAreLeftOut():
     pass
@@ -20,7 +25,8 @@ proof smallNumbersHaveAnExponent():
     pass
 
 proof ordersOfValues():
-    pass
+    assert decimal("-1e2") == Decimal(true, "1", 2)
+    assert decimal("-99") == Decimal(true, "99", 0)
 
 proof textsAreEscaped():
     pass

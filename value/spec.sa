@@ -1,7 +1,9 @@
 use std::encoding::json
 
 pub const oneLine = Style(None, false, false)
+const furthest = 0x100000000000000
 const largest = 1.7976931348623157e308
+const largestExponent = 999_999_999
 
 pub type Value = Null
     | Bool(isTrue: bool)
@@ -19,7 +21,8 @@ pub type Style(indent: Option[string], isSorted: bool, isAscii: bool)
 
 pub type Order = Before | Same | After
 
-type Decimal(isNegative: bool, digits: bytes, power: int)
+type Decimal(isNegative: bool, digits: bytes, power: int):
+    invariant -furthest <= self.power <= furthest
 
 # Not promised yet: the time grows no faster than the part of the text that it goes over.
 fn next(s: bytes, at: int) -> n: Next:
@@ -41,6 +44,15 @@ law valuesFollowEachOther():
     ensure next(" ", 0) == End
     ensure next("[true,]", 0) is Malformed
 
+fn valueEnd(s: bytes, start: int) -> end: int:
+    require 0 <= start < len(s)
+    ensure start < end <= len(s)
+    if s[start] == '"':
+        return stringEnd(s, start + 1)
+    if s[start] == '[' or s[start] == '{':
+        return bracketsEnd(s, start + 1, 1)
+    return wordEnd(s, start + 1)
+
 fn spacesEnd(s: bytes, at: int) -> end: int:
     decreases len(s) - at
     require 0 <= at <= len(s)
@@ -51,15 +63,6 @@ fn spacesEnd(s: bytes, at: int) -> end: int:
 
 fn isSpace(c: int) -> bool:
     return c == ' ' or c == '\t' or c == '\n' or c == '\r'
-
-fn valueEnd(s: bytes, start: int) -> end: int:
-    require 0 <= start < len(s)
-    ensure start < end <= len(s)
-    if s[start] == '"':
-        return stringEnd(s, start + 1)
-    if s[start] == '[' or s[start] == '{':
-        return bracketsEnd(s, start + 1, 1)
-    return wordEnd(s, start + 1)
 
 fn stringEnd(s: bytes, at: int) -> end: int:
     decreases len(s) - at
@@ -73,7 +76,7 @@ fn stringEnd(s: bytes, at: int) -> end: int:
 
 fn bracketsEnd(s: bytes, at: int, open: int) -> end: int:
     decreases len(s) - at
-    require 0 <= at <= len(s)
+    require 0 <= at <= len(s) and 0 <= open <= at
     ensure at <= end <= len(s)
     if at < 0 or at >= len(s) or open <= 0:
         return at
@@ -135,11 +138,25 @@ fn sorted(members: List[Member]) -> List[Member]:
     return members.sortBy(fn(m) = m.name)
 
 fn number(digits: string) -> Value:
+    if hasFarExponent(digits):
+        return Number(toFloat(digits))
     canonical = canonicalText(decimal(digits))
     size = f64.parse(digits)
     if size is Ok and floatText(size.value) == canonical:
         return Number(size.value)
     return Literal(string.fromValid(canonical)) if string.isText(canonical) else Null
+
+fn hasFarExponent(s: bytes) -> bool:
+    exponent = exponentOf(s[exponentAt(s, 0) + 1:])
+    return exponent > largestExponent or exponent < -largestExponent
+
+fn exponentOf(s: bytes) -> exponent: int:
+    ensure -largestExponent - 1 <= exponent <= largestExponent + 1
+    beyond = largestExponent + 1
+    match int.parse(s.trimPrefix("+")):
+        case Ok(n): return max(-beyond, min(n, beyond))
+        case Err(int.TooLarge): return -beyond if s.startsWith("-") else beyond
+        case Err(int.NotNumber): return 0
 
 fn canonicalText(d: Decimal) -> bytes:
     exponent = d.power + len(d.digits) - 1
@@ -150,6 +167,10 @@ fn canonicalText(d: Decimal) -> bytes:
         + pointAfterFirst(d.digits)
         + ("E-" if exponent < 0 else "E+")
         + abs(exponent).decimal()
+
+fn abs(n: int) -> int:
+    require -4 * furthest <= n <= 4 * furthest
+    return -n if n < 0 else n
 
 fn plainText(digits: bytes, point: int) -> bytes:
     if point <= 0:
@@ -165,17 +186,14 @@ fn zeros(n: int) -> bytes:
 fn pointAfterFirst(digits: bytes) -> bytes:
     return digits if len(digits) <= 1 else digits[:1] + "." + digits[1:]
 
-fn abs(n: int) -> int:
-    return -n if n < 0 else n
-
 fn decimal(s: bytes) -> Decimal:
     plain = s[1:] if s.startsWith("-") else s
     mantissa = plain[:exponentAt(plain, 0)]
-    exponent = int.parse(plain[len(mantissa) + 1:].trimPrefix("+"))
+    exponent = exponentOf(plain[len(mantissa) + 1:])
     point = mantissa.find(".")
     places = 0 if point is None else len(mantissa) - point.value - 1
     digits = mantissa if point is None else mantissa[:point.value] + mantissa[point.value + 1:]
-    return Decimal(s.startsWith("-"), significant(digits), exponentOr(exponent) - places)
+    return Decimal(s.startsWith("-"), significant(digits), exponent - places)
 
 law numbersAreKept():
     ensure canonicalText(decimal("1.50")) == "1.50"
@@ -198,9 +216,6 @@ fn exponentAt(s: bytes, at: int) -> int:
 fn significant(digits: bytes) -> bytes:
     decreases len(digits)
     return significant(digits[1:]) if len(digits) > 1 and digits[0] == '0' else digits
-
-fn exponentOr(exponent: Result[int, int.Problem]) -> int:
-    return exponent.value if exponent is Ok else 0
 
 # Not promised yet, since f64.text does not say it: no fewer digits read back as x.
 fn floatText(x: f64) -> bytes:
@@ -334,7 +349,7 @@ fn withSortedNames(v: Value) -> Value:
         case _: return v
 
 fn write(v: Value, style: Style = oneLine) -> bytes:
-    return written(withSortedNames(v) if style.isSorted else v, style, 0)
+    return written(withSortedNames(v) if style.isSorted else v, style, firstLine(style))
 
 law textsAreEscaped():
     ensure write(String("a\n\x7f")) == "\"a\\n\\u007f\""
@@ -343,7 +358,10 @@ law textsAreEscaped():
 law arraysAreIndented():
     ensure write(Array([Null, Array([])]), Style(Some(" "), false, false)) == "[\n null,\n []\n]"
 
-fn written(v: Value, style: Style, level: int) -> bytes:
+fn firstLine(style: Style) -> bytes:
+    return "" if style.indent is None else "\n"
+
+fn written(v: Value, style: Style, start: bytes) -> bytes:
     decreases size(v), 1, 0
     match v:
         case Null: return "null"
@@ -354,15 +372,35 @@ fn written(v: Value, style: Style, level: int) -> bytes:
         case Array(items):
             if len(items) == 0:
                 return "[]"
-            return "["
-                + itemsWritten(items, len(items), style, level + 1)
-                + line(style, level)
-                + "]"
+            return "[" + itemsWritten(items, len(items), style, deeper(start, style)) + start + "]"
         case Object(members):
             if len(members) == 0:
                 return "{}"
-            inside = membersWritten(members, len(members), style, level + 1)
-            return "{" + inside + line(style, level) + "}"
+            inside = membersWritten(members, len(members), style, deeper(start, style))
+            return "{" + inside + start + "}"
+
+fn itemsWritten(items: List[Value], n: int, style: Style, start: bytes) -> bytes:
+    decreases size(items), 0, n
+    if n <= 0 or n > len(items):
+        return ""
+    return itemsWritten(items, n - 1, style, start)
+        + ("," if n > 1 else "")
+        + start
+        + written(items[n - 1], style, start)
+
+fn deeper(start: bytes, style: Style) -> bytes:
+    return start if style.indent is None else start + style.indent.value
+
+fn membersWritten(members: List[Member], n: int, style: Style, start: bytes) -> bytes:
+    decreases size(members), 0, n
+    if n <= 0 or n > len(members):
+        return ""
+    return membersWritten(members, n - 1, style, start)
+        + ("," if n > 1 else "")
+        + start
+        + quoted(members[n - 1].name, style.isAscii)
+        + (":" if style.indent is None else ": ")
+        + written(members[n - 1].value, style, start)
 
 fn quoted(text: string, isAscii: bool) -> bytes:
     return "\"" + quotedFrom(text.bytes, 0, isAscii) + "\""
@@ -391,30 +429,3 @@ fn hexadecimal(n: int, places: int) -> bytes:
     if places <= 0:
         return ""
     return hexadecimal(n // 16, places - 1) + ["0123456789abcdef"[n % 16]]
-
-fn itemsWritten(items: List[Value], n: int, style: Style, level: int) -> bytes:
-    decreases size(items), 0, n
-    if n <= 0 or n > len(items):
-        return ""
-    return itemsWritten(items, n - 1, style, level)
-        + ("," if n > 1 else "")
-        + line(style, level)
-        + written(items[n - 1], style, level)
-
-fn line(style: Style, level: int) -> bytes:
-    return "" if style.indent is None else "\n" + repeated(style.indent.value, level)
-
-fn repeated(text: bytes, n: int) -> bytes:
-    decreases n
-    return "" if n <= 0 else repeated(text, n - 1) + text
-
-fn membersWritten(members: List[Member], n: int, style: Style, level: int) -> bytes:
-    decreases size(members), 0, n
-    if n <= 0 or n > len(members):
-        return ""
-    return membersWritten(members, n - 1, style, level)
-        + ("," if n > 1 else "")
-        + line(style, level)
-        + quoted(members[n - 1].name, style.isAscii)
-        + (":" if style.indent is None else ": ")
-        + written(members[n - 1].value, style, level)

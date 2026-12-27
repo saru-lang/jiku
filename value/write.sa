@@ -1,0 +1,183 @@
+use std::encoding::json
+
+pub impl write(v: Value, style: Style) -> bytes:
+    mut out: bytes = []
+    if style.isSorted:
+        appendWritten(mut out, withSortedNames(v), style, 0)
+    else:
+        appendWritten(mut out, v, style, 0)
+    return out
+
+fn appendWritten(mut out: bytes, v: Value, style: Style, level: int):
+    ensure out == old(out) + written(v, style, level)
+    decreases size(v), 1, 0
+    match v:
+        case Null:
+            out.append("null")
+        case Bool(isTrue):
+            if isTrue:
+                out.append("true")
+            else:
+                out.append("false")
+        case Number(size):
+            text = floatText(size)
+            out.append(text)
+        case Literal(digits):
+            out.append(digits)
+        case String(text):
+            piece = quoted(text, style.isAscii)
+            out.append(piece)
+        case Array(items):
+            out.append("[")
+            appendItems(mut out, items, style, level + 1)
+            tail = line(style, level)
+            out.append(tail)
+            out.append("]")
+        case Object(members):
+            out.append("{")
+            appendMembers(mut out, members, style, level + 1)
+            tail = line(style, level)
+            out.append(tail)
+            out.append("}")
+
+fn appendItems(mut out: bytes, items: List[Value], style: Style, level: int):
+    ensure out == old(out) + itemsWritten(items, len(items), style, level)
+    decreases size(items), 0, len(items)
+    appendItemsFirst(mut out, items, len(items), style, level)
+
+fn appendItemsFirst(mut out: bytes, items: List[Value], n: int, style: Style, level: int):
+    ensure out == old(out) + itemsWritten(items, n, style, level)
+    decreases size(items), 0, n
+    if n <= 0 or n > len(items):
+        return
+    appendItemsFirst(mut out, items, n - 1, style, level)
+    if n > 1:
+        out.append(",")
+    tail = line(style, level)
+    out.append(tail)
+    appendWritten(mut out, items[n - 1], style, level)
+
+fn appendMembers(mut out: bytes, members: List[Member], style: Style, level: int):
+    ensure out == old(out) + membersWritten(members, len(members), style, level)
+    decreases size(members), 0, len(members)
+    appendMembersFirst(mut out, members, len(members), style, level)
+
+fn appendMembersFirst(mut out: bytes, members: List[Member], n: int, style: Style, level: int):
+    ensure out == old(out) + membersWritten(members, n, style, level)
+    decreases size(members), 0, n
+    if n <= 0 or n > len(members):
+        return
+    appendMembersFirst(mut out, members, n - 1, style, level)
+    if n > 1:
+        out.append(",")
+    tail = line(style, level)
+    out.append(tail)
+    name = quoted(members[n - 1].name, style.isAscii)
+    out.append(name)
+    if style.indent is None:
+        out.append(":")
+    else:
+        out.append(": ")
+    appendWritten(mut out, members[n - 1].value, style, level)
+
+impl written(v: Value, style: Style, level: int) -> bytes:
+    mut out: bytes = []
+    appendWritten(mut out, v, style, level)
+    return out
+
+impl quoted(text: string, isAscii: bool) -> bytes:
+    mut out: bytes = []
+    out.push('"')
+    appendQuotedFrom(mut out, text.bytes, 0, isAscii)
+    out.push('"')
+    return out
+
+fn appendQuotedFrom(mut out: bytes, s: bytes, at: int, isAscii: bool):
+    ensure out == old(out) + quotedFrom(s, at, isAscii)
+    decreases len(s) - at
+    if at < 0 or at >= len(s):
+        return
+    if s[at] < 0x80 or not isAscii:
+        mut piece: bytes = []
+        if s[at] == 0x7f:
+            piece.append("\\u007f")
+        else:
+            piece.append(escapedByte(s[at]))
+        out.append(piece)
+        appendQuotedFrom(mut out, s, at + 1, isAscii)
+        return
+    found = s.charAt(at)
+    piece = escaped(found.value)
+    out.append(piece)
+    appendQuotedFrom(mut out, s, at + max(found.size, 1), isAscii)
+
+fn escapedByte(c: int) -> bytes:
+    ensure result == json.inString(c)
+    if c == '"':
+        return "\\\""
+    if c == '\\':
+        return "\\\\"
+    if c == 10:
+        return "\\n"
+    if c == 13:
+        return "\\r"
+    if c == 9:
+        return "\\t"
+    mut out: bytes = []
+    if 0 <= c and c < ' ':
+        out.append("\\u00")
+        out.push(digitOf(c // 16))
+        out.push(digitOf(c % 16))
+        return out
+    out.push(c)
+    return out
+
+fn digitOf(d: int) -> int:
+    require 0 <= d and d < 16
+    if d < 10:
+        return '0' + d
+    return 'a' + d - 10
+
+impl escaped(code: int) -> bytes:
+    mut out: bytes = []
+    out.append("\\u")
+    if code < 0x10000:
+        out.append(hexadecimal(code, 4))
+        return out
+    above = code - 0x10000
+    out.append(hexadecimal(0xd800 + above // 1024, 4))
+    out.append("\\u")
+    out.append(hexadecimal(0xdc00 + above % 1024, 4))
+    return out
+
+impl hexadecimal(n: int, places: int) -> bytes:
+    mut out: bytes = []
+    mut value = n
+    mut i = 0
+    while i < places:
+        invariant i <= places
+        decreases places - i
+        out.push(digitOf(value % 16))
+        value = value // 16
+        i += 1
+    out.reverse()
+    return out
+
+impl line(style: Style, level: int) -> bytes:
+    mut out: bytes = []
+    if style.indent is None:
+        return out
+    out.push('\n')
+    text = repeated(style.indent.value, level)
+    out.append(text)
+    return out
+
+impl repeated(text: bytes, n: int) -> bytes:
+    mut out: bytes = []
+    mut i = 0
+    while i < n:
+        invariant i <= n
+        decreases n - i
+        out.append(text)
+        i += 1
+    return out

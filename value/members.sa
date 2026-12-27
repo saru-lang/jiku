@@ -1,0 +1,86 @@
+pub impl joined(move members: List[Member]) -> List[Member]:
+    mut out: List[Member] = []
+    mut places: Map[string, int] = Map.new()
+    mut i = 0
+    while i < len(members):
+        invariant i <= len(members)
+        invariant out == joined(members[:i])
+        decreases len(members) - i
+        name = members[i].name.clone()
+        if name in places:
+            out[places.get(name).value] = Member(name.clone(), members[i].value.clone())
+        else:
+            places.put(name.clone(), len(out))
+            out.push(Member(name.clone(), members[i].value.clone()))
+        i += 1
+    return out
+
+pub impl put(move members: List[Member], move name: string, move value: Value) -> List[Member]:
+    mut result = members
+    mut i = 0
+    while i < len(result) and result[i].name != name:
+        invariant i <= len(result)
+        invariant result == members
+        invariant all(result[j].name != name for j in range(i))
+        decreases len(result) - i
+        i += 1
+    if i == len(result):
+        proof:
+            putAppends(members, name, value)
+        result.push(Member(name, value))
+        return result
+    proof:
+        putReplaces(members, name, value, i)
+    result[i] = Member(name, value)
+    return result
+
+lemma putAppends(members: List[Member], name: string, value: Value):
+    require all(m.name != name for m in members)
+    ensure put(members, name, value) == members + [Member(name, value)]
+    decreases len(members)
+    pass
+
+lemma putReplaces(members: List[Member], name: string, value: Value, i: int):
+    require 0 <= i < len(members)
+    require members[i].name == name
+    require all(members[j].name != name for j in range(i))
+    ensure put(members, name, value) == set(members, i, Member(name, value))
+    decreases i
+    pass
+
+pub impl member(move members: List[Member], name: string) -> Option[Value]:
+    mut result = members
+    mut i = 0
+    while i < len(result) and result[i].name != name:
+        invariant i <= len(result)
+        invariant result == members
+        invariant all(result[j].name != name for j in range(i))
+        decreases len(result) - i
+        i += 1
+    if i == len(result):
+        proof:
+            memberNone(members, name)
+        return None
+    proof:
+        memberAt(members, name, i)
+    value = result[i].value.replace(Null)
+    return Some(value)
+
+lemma memberNone(members: List[Member], name: string):
+    require all(m.name != name for m in members)
+    ensure member(members, name) == None
+    decreases len(members)
+    pass
+
+lemma memberAt(members: List[Member], name: string, i: int):
+    require 0 <= i < len(members)
+    require members[i].name == name
+    require all(members[j].name != name for j in range(i))
+    ensure member(members, name) == Some(members[i].value)
+    decreases i
+    pass
+
+pub impl sorted(move members: List[Member]) -> List[Member]:
+    mut result = members
+    result.sortBy(fn(m) = m.name)
+    return result

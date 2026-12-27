@@ -1,0 +1,166 @@
+use std::encoding::json
+
+const punctuation: bytes = "\"[]{},:"
+
+pub impl next(s: bytes, at: int) -> n: Next:
+    start = spacesEnd(s, at)
+    if start >= len(s):
+        return End
+    end = valueEnd(s, start)
+    match json.parse(s[start:end]):
+        case Ok(found): return Found(fromJson(found), end)
+        case Err(why):
+            return Malformed(min(start + min(max(why.at, 0), len(s)), len(s)))
+
+impl spacesEnd(s: bytes, at: int) -> end: int:
+    mut i = at
+    while i < len(s) and isSpace(s[i]):
+        invariant at <= i and i <= len(s)
+        invariant spacesEnd(s, at) == spacesEnd(s, i)
+        decreases len(s) - i
+        proof:
+            spacesEndStep(s, i)
+        i += 1
+    proof:
+        spacesEndStop(s, i)
+    assert spacesEnd(s, at) == i
+    return i
+
+lemma spacesEndStep(s: bytes, i: int):
+    require 0 <= i and i < len(s) and isSpace(s[i])
+    ensure spacesEnd(s, i) == spacesEnd(s, i + 1)
+    pass
+
+lemma spacesEndStop(s: bytes, i: int):
+    require 0 <= i and i <= len(s)
+    require i == len(s) or not isSpace(s[i])
+    ensure spacesEnd(s, i) == i
+    pass
+
+impl stringEnd(s: bytes, at: int) -> end: int:
+    mut i = at
+    while i < len(s) and s[i] != '"':
+        invariant at <= i and i <= len(s)
+        invariant stringEnd(s, at) == stringEnd(s, i)
+        decreases len(s) - i
+        if s[i] == '\\':
+            proof:
+                stringEndEscape(s, i)
+            i = min(i + 2, len(s))
+        else:
+            proof:
+                stringEndStep(s, i)
+            i += 1
+    proof:
+        stringEndStop(s, i)
+    assert stringEnd(s, at) == i if i == len(s) else stringEnd(s, at) == i + 1
+    return i if i == len(s) else i + 1
+
+lemma stringEndEscape(s: bytes, i: int):
+    require 0 <= i and i < len(s) and s[i] == '\\'
+    ensure stringEnd(s, i) == stringEnd(s, min(i + 2, len(s)))
+    pass
+
+lemma stringEndStep(s: bytes, i: int):
+    require 0 <= i and i < len(s) and s[i] != '"' and s[i] != '\\'
+    ensure stringEnd(s, i) == stringEnd(s, i + 1)
+    pass
+
+lemma stringEndStop(s: bytes, i: int):
+    require 0 <= i and i <= len(s)
+    require i == len(s) or s[i] == '"'
+    ensure stringEnd(s, i) == (i if i == len(s) else i + 1)
+    pass
+
+impl bracketsEnd(s: bytes, at: int, open: int) -> end: int:
+    mut i = at
+    mut depth = open
+    while i < len(s) and depth > 0:
+        invariant at <= i and i <= len(s)
+        invariant bracketsEnd(s, at, open) == bracketsEnd(s, i, depth)
+        decreases len(s) - i
+        if s[i] == '"':
+            proof:
+                bracketsEndQuote(s, i, depth)
+            i = stringEnd(s, i + 1)
+        elif s[i] == '[' or s[i] == '{':
+            proof:
+                bracketsEndOpen(s, i, depth)
+            i += 1
+            depth += 1
+        elif s[i] == ']' or s[i] == '}':
+            proof:
+                bracketsEndClose(s, i, depth)
+            i += 1
+            depth -= 1
+        else:
+            proof:
+                bracketsEndOther(s, i, depth)
+            i += 1
+    proof:
+        bracketsEndStop(s, i, depth)
+    assert bracketsEnd(s, at, open) == i
+    return i
+
+lemma bracketsEndQuote(s: bytes, i: int, open: int):
+    require 0 <= i and i < len(s) and 0 < open and s[i] == '"'
+    ensure bracketsEnd(s, i, open) == bracketsEnd(s, stringEnd(s, i + 1), open)
+    pass
+
+lemma bracketsEndOpen(s: bytes, i: int, open: int):
+    require 0 <= i and i < len(s) and 0 < open and (s[i] == '[' or s[i] == '{')
+    ensure bracketsEnd(s, i, open) == bracketsEnd(s, i + 1, open + 1)
+    pass
+
+lemma bracketsEndClose(s: bytes, i: int, open: int):
+    require 0 <= i and i < len(s) and 0 < open and (s[i] == ']' or s[i] == '}')
+    ensure bracketsEnd(s, i, open) == bracketsEnd(s, i + 1, open - 1)
+    pass
+
+lemma bracketsEndOther(s: bytes, i: int, open: int):
+    require 0 <= i and i < len(s) and 0 < open
+    require s[i] != '"' and s[i] != '[' and s[i] != '{' and s[i] != ']' and s[i] != '}'
+    ensure bracketsEnd(s, i, open) == bracketsEnd(s, i + 1, open)
+    pass
+
+lemma bracketsEndStop(s: bytes, i: int, open: int):
+    require 0 <= i and i <= len(s) and (i == len(s) or open <= 0)
+    ensure bracketsEnd(s, i, open) == i
+    pass
+
+impl wordEnd(s: bytes, at: int) -> end: int:
+    mut i = at
+    while i < len(s) and not isSpace(s[i]) and not s[i] in punctuation:
+        invariant at <= i and i <= len(s)
+        invariant wordEnd(s, at) == wordEnd(s, i)
+        decreases len(s) - i
+        proof:
+            wordEndStep(s, i)
+        i += 1
+    proof:
+        wordEndStop(s, i)
+    assert wordEnd(s, at) == i
+    return i
+
+lemma wordEndStep(s: bytes, i: int):
+    require 0 <= i and i < len(s)
+    require not isSpace(s[i]) and not s[i] in "\"[]{},:"
+    ensure wordEnd(s, i) == wordEnd(s, i + 1)
+    pass
+
+lemma wordEndStop(s: bytes, i: int):
+    require 0 <= i and i <= len(s)
+    require i == len(s) or isSpace(s[i]) or s[i] in "\"[]{},:"
+    ensure wordEnd(s, i) == i
+    pass
+
+impl fromJson(v: json.Value) -> Value:
+    decreases size(v)
+    match v:
+        case json.Null: return Null
+        case json.Bool(isTrue): return Bool(isTrue)
+        case json.Number(digits): return number(digits)
+        case json.String(text): return String(text.clone())
+        case json.Array(items): return Array([fromJson(x) for x in items])
+        case json.Object(members):
+            return Object(joined([Member(m.name.clone(), fromJson(m.value)) for m in members]))

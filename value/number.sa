@@ -1,0 +1,270 @@
+use std::math::big
+
+pub impl number(digits: string) -> Value:
+    canonical = canonicalText(decimal(digits))
+    size = f64.parse(digits)
+    if size is Ok:
+        written = floatText(size.value)
+        if written == canonical:
+            return Number(size.value)
+    if string.isText(canonical):
+        return Literal(string.fromValid(canonical))
+    return Null
+
+impl canonicalText(d: Decimal) -> bytes:
+    exponent = big.Int.from(d.power) + big.Int.from(len(d.digits)) - big.Int.from(1)
+    mut out: bytes = []
+    if d.isNegative:
+        out.push('-')
+    least = big.Int.from(-6)
+    if d.power <= 0 and not exponent < least:
+        text = plainText(d.digits, len(d.digits) + d.power)
+        out.append(text)
+        return out
+    out.append(pointAfterFirst(d.digits))
+    zero = big.Int.from(0)
+    if exponent < zero:
+        out.append("E-")
+        proof:
+            formatIsDecimalBig(-exponent)
+        text = big.format(-exponent, 10).toBytes()
+        out.append(text)
+        return out
+    out.append("E+")
+    proof:
+        formatIsDecimalBig(exponent)
+    text = big.format(exponent, 10).toBytes()
+    out.append(text)
+    return out
+
+lemma formatIsDecimalBig(a: big.Int):
+    ensure big.format(a, 10).bytes == a.decimal()
+    decreases a
+    if a >= 0:
+        assert big.format(a, 10).bytes == big.digits(a, 10)
+        digitsAgree(a)
+    else:
+        assert big.format(a, 10).bytes == "-" + big.digits(-a, 10)
+        assert a.decimal() == "-" + (-a).decimal()
+        digitsAgree(-a)
+
+lemma digitsAgree(a: big.Int):
+    require 0 <= a
+    ensure big.digits(a, 10) == a.decimal()
+    decreases a
+    if a >= 10:
+        assert a // 10 < a
+        digitsAgree(a // 10)
+        assert big.digits(a, 10) == big.digits(a // 10, 10) + [big.digit(a % 10)]
+        assert a.decimal() == (a // 10).decimal() + (a % 10).decimal()
+        assert big.digit(a % 10) == '0' + a % 10
+        assert (a % 10).decimal() == [big.digit(a % 10)]
+    pass
+
+impl plainText(digits: bytes, point: int) -> bytes:
+    mut out: bytes = []
+    if point <= 0:
+        assert zeros(0) == ""
+        out.append("0.")
+        mut i = point
+        while i < 0:
+            invariant point <= i
+            invariant i <= 0
+            invariant out == "0." + zeros(i - point)
+            decreases 0 - i
+            assert zeros(i + 1 - point) == zeros(i - point) + "0"
+            out.push('0')
+            i += 1
+        out.append(digits)
+        return out
+    if point >= len(digits):
+        out.append(digits)
+        out.append(zeros(point - len(digits)))
+        return out
+    out.append(digits[:point])
+    out.push('.')
+    out.append(digits[point:])
+    return out
+
+impl zeros(n: int) -> bytes:
+    mut out: bytes = []
+    mut i = 0
+    while i < n:
+        invariant 0 <= i
+        invariant i <= n or n <= 0
+        invariant n <= 0 implies i == 0
+        invariant out == zeros(i)
+        decreases n - i
+        proof:
+            zerosStep(i)
+        out.push('0')
+        i += 1
+    if n <= 0:
+        proof:
+            zerosNothing(n)
+            zerosNothing(0)
+        assert out == zeros(n)
+        return out
+    assert i == n
+    assert out == zeros(n)
+    return out
+
+lemma zerosStep(i: int):
+    require 0 <= i
+    ensure zeros(i + 1) == zeros(i) + "0"
+    pass
+
+lemma zerosNothing(n: int):
+    require n <= 0
+    ensure zeros(n) == ""
+    pass
+
+impl pointAfterFirst(digits: bytes) -> bytes:
+    if len(digits) <= 1:
+        return digits.clone()
+    mut out: bytes = []
+    out.append(digits[:1])
+    out.push('.')
+    out.append(digits[1:])
+    return out
+
+impl decimal(s: bytes) -> Decimal:
+    plain = s[1:] if s.startsWith("-") else s
+    proof:
+        exponentAtFits(plain, 0)
+    mantissa = plain[:exponentAt(plain, 0)]
+    after = plain[min(len(mantissa) + 1, len(plain)):]
+    exponent = exponentOf(after)
+    point = mantissa.find(".")
+    if point is None:
+        return Decimal(s.startsWith("-"), significant(mantissa), exponent)
+    places = len(mantissa) - point.value - 1
+    mut digits: bytes = []
+    digits.append(mantissa[:point.value])
+    digits.append(mantissa[point.value + 1:])
+    return Decimal(s.startsWith("-"), significant(digits), exponent - places)
+
+lemma exponentAtFits(s: bytes, at: int):
+    ensure 0 <= exponentAt(s, at) and exponentAt(s, at) <= len(s)
+    decreases len(s) - at
+    if 0 <= at and at < len(s) and s[at] != 'e' and s[at] != 'E':
+        exponentAtFits(s, at + 1)
+    pass
+
+impl exponentAt(s: bytes, at: int) -> int:
+    if at < 0:
+        proof:
+            exponentAtBefore(s, at)
+        return len(s)
+    if at >= len(s):
+        proof:
+            exponentAtEnds(s, at)
+        return len(s)
+    mut i = at
+    while i < len(s) and s[i] != 'e' and s[i] != 'E':
+        invariant at <= i
+        invariant exponentAt(s, at) == exponentAt(s, i)
+        decreases len(s) - i
+        proof:
+            exponentAtStep(s, i)
+        i += 1
+    if i < len(s):
+        proof:
+            exponentAtStops(s, i)
+        assert exponentAt(s, at) == i
+        return i
+    proof:
+        exponentAtEnds(s, i)
+    assert exponentAt(s, at) == len(s)
+    return len(s)
+
+lemma exponentAtBefore(s: bytes, at: int):
+    require at < 0
+    ensure exponentAt(s, at) == len(s)
+    pass
+
+lemma exponentAtEnds(s: bytes, i: int):
+    require len(s) <= i
+    ensure exponentAt(s, i) == len(s)
+    pass
+
+lemma exponentAtStep(s: bytes, i: int):
+    require 0 <= i and i < len(s) and s[i] != 'e' and s[i] != 'E'
+    ensure exponentAt(s, i) == exponentAt(s, i + 1)
+    pass
+
+lemma exponentAtStops(s: bytes, i: int):
+    require 0 <= i and i < len(s) and (s[i] == 'e' or s[i] == 'E')
+    ensure exponentAt(s, i) == i
+    pass
+
+impl significant(digits: bytes) -> bytes:
+    mut i = 0
+    while i < len(digits) - 1 and digits[i] == '0':
+        invariant i <= len(digits)
+        invariant significant(digits) == significant(digits[i:])
+        decreases len(digits) - i
+        i += 1
+    return digits[i:].clone()
+
+impl floatText(x: f64) -> bytes:
+    if f64.isNan(x):
+        return "null"
+    if x > largest or x < -largest:
+        if x > 0.0:
+            return "1.7976931348623157e+308"
+        return "-1.7976931348623157e+308"
+    d = decimal(x.text())
+    digits = withoutZeros(d.digits)
+    point = big.Int.from(len(d.digits)) + big.Int.from(d.power)
+    mut out: bytes = []
+    if d.isNegative:
+        out.push('-')
+    if digits == "0":
+        out.push('0')
+        return out
+    above = big.Int.from(-4)
+    limit = big.Int.from(len(digits) + 15)
+    if above < point and point <= limit:
+        assert -9223372036854775808 <= point and point < 9223372036854775808
+        text = plainText(digits, point.toInt().value)
+        out.append(text)
+        return out
+    out.append(pointAfterFirst(digits))
+    one = big.Int.from(1)
+    mut text: bytes = []
+    if point < one:
+        out.append("e-")
+        proof:
+            formatIsDecimalBig(one - point)
+        text = big.format(one - point, 10).toBytes()
+    else:
+        out.append("e+")
+        proof:
+            formatIsDecimalBig(point - one)
+        text = big.format(point - one, 10).toBytes()
+    if len(text) < 2:
+        out.push('0')
+    out.append(text)
+    return out
+
+impl withoutZeros(digits: bytes) -> bytes:
+    mut n = len(digits)
+    while n > 1 and digits[n - 1] == '0':
+        invariant n <= len(digits)
+        invariant withoutZeros(digits) == withoutZeros(digits[:n])
+        decreases n
+        n -= 1
+    return digits[:n].clone()
+
+pub impl toFloat(digits: string) -> f64:
+    size = f64.parse(digits)
+    if size is Ok:
+        return size.value
+    return -largest if digits.startsWith("-") else largest
+
+impl numberText(v: Value) -> bytes:
+    match v:
+        case Number(size): return floatText(size)
+        case Literal(digits): return digits.clone()
+        case _: return ""
