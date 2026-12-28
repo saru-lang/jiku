@@ -70,7 +70,7 @@ Milliseconds and megabytes for 200,000 records in 32 MB, on an Apple silicon Mac
 | `group_by(.owner.login) \| map({login: .[0].owner.login, count: length})` | 325 ms, 328 MB | 854 ms, 362 MB | 413 ms, 452 MB |
 | `sort_by(.name) \| .[0]` | 311 ms, 329 MB | 832 ms, 373 MB | 416 ms, 443 MB |
 
-jiku loses where a function calls itself: `[1 | until(. > 1000000; . + 1)]` takes twice the instructions of jq. `first` and `limit` stop a filter that never ends, but later than jq: `first(1 | recurse(. + 1) | select(. > 100000))` takes 1 s, and jq less than 0.1 s. It loses too where a long text grows by a few letters at each step of a `reduce`, since each step copies it: to add three letters 30,000 times takes 30 ms, and jq less than 5 ms.
+jiku loses where a function calls itself: `[1 | until(. > 1000000; . + 1)]` takes twice the instructions of jq. `first` and `limit` may ask a filter that never ends several times: `first(1 | recurse(. + 1) | select(. > 100000))` takes five times the instructions of jq. It loses too where a long text grows by a few letters at each step of a `reduce`, since each step copies it: to add three letters 30,000 times takes 30 ms, and jq less than 5 ms.
 
 ## Development
 
