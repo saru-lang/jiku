@@ -216,6 +216,43 @@ impl withValueAt(
     decreases len(keys) - i
     if i < 0 or i >= len(keys):
         return Ok(new)
-    part = try index(given, keys[i])
-    inner = try withValueAt(part, keys, i + 1, new)
-    return withPart(given, keys[i], inner)
+    match move given:
+        case value.Array(items):
+            if keys[i] is value.Number or keys[i] is value.Literal:
+                i0 = wholeOf(keys[i])
+                at = i0 + len(items) if i0 < 0 else i0
+                if 0 <= at and at < len(items) and at <= largestPlace:
+                    proof:
+                        was = items
+                    mut out = items
+                    part = out[at].replace(value.Null)
+                    inner = try withValueAt(part, keys, i + 1, new)
+                    proof:
+                        kept = inner
+                    _ = out[at].replace(inner)
+                    proof:
+                        assert out == was[:at] + [kept] + was[at + 1:]
+                        assert index(value.Array(was), keys[i]) == Ok(was[at])
+                        assert withValueAt(was[at], keys, i + 1, new) == Ok(kept)
+                        partInArray(was, keys[i], at, kept)
+                        assert withPart(value.Array(was), keys[i], kept) == Ok(value.Array(out))
+                    return Ok(value.Array(out))
+            whole = value.Array(items)
+            part = try index(whole, keys[i])
+            inner = try withValueAt(part, keys, i + 1, new)
+            return withPart(whole, keys[i], inner)
+        case other:
+            part = try index(other, keys[i])
+            inner = try withValueAt(part, keys, i + 1, new)
+            return withPart(other, keys[i], inner)
+
+lemma partInArray(items: List[value.Value], key: value.Value, at: int, part: value.Value):
+    require key is value.Number or key is value.Literal
+    require at == (wholeOf(key) + len(items) if wholeOf(key) < 0 else wholeOf(key))
+    require 0 <= at and at < len(items) and at <= largestPlace
+    ensure withPart(value.Array(items), key, part)
+        == Ok(value.Array(items[:at] + [part] + items[at + 1:]))
+    assert withItem(items, wholeOf(key), part)
+        == Ok(value.Array(items[:at] + [part] + items[at + 1:]))
+    assert withPart(value.Array(items), key, part) == withItem(items, wholeOf(key), part)
+    pass
