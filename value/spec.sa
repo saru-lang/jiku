@@ -7,12 +7,38 @@ const largestExponent = 999_999_999
 const mostExact = 1e15
 
 pub type Value = Null
-    | Bool(isTrue: bool)
-    | Number(size: f64)
-    | Literal(digits: string)
-    | String(text: string)
-    | Array(items: List[Value])
-    | Object(members: List[Member])
+        | Bool(isTrue: bool)
+        | Number(size: f64)
+        | Literal(digits: string)
+        | String(text: string)
+        | Array(items: List[Value])
+        | Object(members: List[Member]) implements json.Parsed:
+    fn fromNull() -> Value:
+        return Null
+
+    fn fromBool(isTrue: bool) -> Value:
+        return Bool(isTrue)
+
+    fn fromNumber(digits: bytes) -> Value:
+        return number(digits)
+
+    fn fromString(s: string) -> Value:
+        return String(s)
+
+    fn newArray() -> Value:
+        return Array([])
+
+    fn newObject() -> Value:
+        return Object([])
+
+    fn withItem(self, item: Value) -> Value:
+        return Array(self.items + [item]) if self is Array else self
+
+    fn withMember(self, name: string, value: Value) -> Value:
+        return Object(self.members + [Member(name, value)]) if self is Object else self
+
+    fn finished(self) -> Value:
+        return Object(joined(self.members)) if self is Object else self
 
 pub type Member(name: string, value: Value)
 
@@ -33,10 +59,11 @@ fn next(s: bytes, at: int) -> n: Next:
     start = spacesEnd(s, at)
     if start >= len(s):
         return End
-    end = valueEnd(s, start)
-    match json.parse(s[start:end]):
-        case Ok(found): return Found(fromJson(found), end)
-        case Err(why): return Malformed(min(start + max(why.at, 0), len(s)))
+    match json.readAs[Value](s, start):
+        case Ok(found):
+            isCut = not endsItself(s[start]) and wordEnd(s, found.end) > found.end
+            return Malformed(found.end) if isCut else Found(found.value, found.end)
+        case Err(why): return Malformed(min(max(why.at, start), len(s)))
 
 law valuesFollowEachOther():
     ensure next("true [null]\"a\"", 0) == Found(Bool(true), 4)
@@ -45,14 +72,8 @@ law valuesFollowEachOther():
     ensure next(" ", 0) == End
     ensure next("[true,]", 0) is Malformed
 
-fn valueEnd(s: bytes, start: int) -> end: int:
-    require 0 <= start < len(s)
-    ensure start < end <= len(s)
-    if s[start] == '"':
-        return stringEnd(s, start + 1)
-    if s[start] == '[' or s[start] == '{':
-        return bracketsEnd(s, start + 1, 1)
-    return wordEnd(s, start + 1)
+fn endsItself(first: int) -> bool:
+    return first == '"' or first == '[' or first == '{'
 
 fn spacesEnd(s: bytes, at: int) -> end: int:
     decreases len(s) - at
@@ -62,30 +83,8 @@ fn spacesEnd(s: bytes, at: int) -> end: int:
         return at
     return spacesEnd(s, at + 1) if isSpace(s[at]) else at
 
-fn isSpace(c: int) -> bool:
-    return c == ' ' or c == '\t' or c == '\n' or c == '\r'
-
-fn stringEnd(s: bytes, at: int) -> end: int:
-    decreases len(s) - at
-    require 0 <= at <= len(s)
-    ensure at <= end <= len(s)
-    if at < 0 or at >= len(s):
-        return at
-    if s[at] == '"':
-        return at + 1
-    return stringEnd(s, min(at + 2, len(s))) if s[at] == '\\' else stringEnd(s, at + 1)
-
-fn bracketsEnd(s: bytes, at: int, open: int) -> end: int:
-    decreases len(s) - at
-    require 0 <= at <= len(s) and 0 <= open <= at
-    ensure at <= end <= len(s)
-    if at < 0 or at >= len(s) or open <= 0:
-        return at
-    if s[at] == '"':
-        return bracketsEnd(s, stringEnd(s, at + 1), open)
-    if s[at] == '[' or s[at] == '{':
-        return bracketsEnd(s, at + 1, open + 1)
-    return bracketsEnd(s, at + 1, open - 1 if s[at] == ']' or s[at] == '}' else open)
+fn isSpace(byte: int) -> bool:
+    return byte == ' ' or byte == '\t' or byte == '\n' or byte == '\r'
 
 fn wordEnd(s: bytes, at: int) -> end: int:
     decreases len(s) - at
@@ -94,17 +93,6 @@ fn wordEnd(s: bytes, at: int) -> end: int:
     if at < 0 or at >= len(s) or isSpace(s[at]) or s[at] in "\"[]{},:":
         return at
     return wordEnd(s, at + 1)
-
-fn fromJson(given: json.Value) -> Value:
-    decreases size(given)
-    match given:
-        case json.Null: return Null
-        case json.Bool(isTrue): return Bool(isTrue)
-        case json.Number(digits): return number(digits)
-        case json.String(text): return String(text)
-        case json.Array(items): return Array([fromJson(x) for x in items])
-        case json.Object(members):
-            return Object(joined([Member(m.name, fromJson(m.value)) for m in members]))
 
 fn joined(members: List[Member]) -> List[Member]:
     decreases len(members)
@@ -138,7 +126,7 @@ fn member(members: List[Member], name: string) -> found: Option[Value]:
 fn sorted(members: List[Member]) -> List[Member]:
     return members.sortBy(fn(m) = m.name)
 
-fn number(digits: string) -> Value:
+fn number(digits: bytes) -> Value:
     if isShort(digits) or hasFarExponent(digits):
         return Number(toFloat(digits))
     canonical = canonicalText(decimal(digits))
@@ -267,7 +255,7 @@ fn withoutZeros(digits: bytes) -> bytes:
     n = len(digits)
     return withoutZeros(digits[:n - 1]) if n > 1 and digits[n - 1] == '0' else digits
 
-fn toFloat(digits: string) -> f64:
+fn toFloat(digits: bytes) -> f64:
     size = f64.parse(digits)
     if size is Ok:
         return size.value
@@ -351,10 +339,10 @@ law ordersOfValues():
     ensure orderOfDecimals(decimal("-1e2"), decimal("-99")) is Before
     ensure order(Array([Null, Null]), Array([Null])) is After
 
-fn sign(d: Decimal) -> int:
-    if all(c == '0' for c in d.digits):
+fn sign(amount: Decimal) -> int:
+    if all(c == '0' for c in amount.digits):
         return 0
-    return -1 if d.isNegative else 1
+    return -1 if amount.isNegative else 1
 
 fn orderOfAmounts(a: Decimal, b: Decimal) -> Order:
     if len(a.digits) + a.power != len(b.digits) + b.power:

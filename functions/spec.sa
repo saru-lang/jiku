@@ -266,13 +266,13 @@ fn wholeOf(given: value.Value) -> n: int:
     size = toFloat(given)
     return 0 if size is None else whole(size.value)
 
-fn whole(x: f64) -> n: int:
+fn whole(size: f64) -> n: int:
     ensure -largestInt - 1 <= n <= largestInt
-    if f64.isNan(x):
+    if f64.isNan(size):
         return 0
-    if x >= 9223372036854775807.0:
+    if size >= 9223372036854775807.0:
         return largestInt
-    return -largestInt - 1 if x <= -9223372036854775808.0 else clamped(f64.trunc(x))
+    return -largestInt - 1 if size <= -9223372036854775808.0 else clamped(f64.trunc(size))
 
 fn clamped(n: int) -> int:
     return max(-largestInt - 1, min(n, largestInt))
