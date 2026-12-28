@@ -376,9 +376,9 @@ impl keyAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
         case Quote: return textFrom(source, token.end, textConstant(""), "text", depth - 1)
         case Format:
             text = tokenAt(source.text, token.end)
-            return formatAt(source, token, depth - 1)
-                if text.kind is Quote
-                else Err(Unexpected(text.start))
+            if text.kind is Quote:
+                return formatAt(source, token, depth - 1)
+            return Err(Unexpected(text.start))
         case _:
             if not isSign(source, token, "("):
                 return Err(Unexpected(token.start))
