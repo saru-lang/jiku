@@ -519,12 +519,18 @@ pub impl restFirst(
     program: filter.Filter,
     move values: List[value.Value],
     n: int,
-    input: value.Value,
+    move input: value.Value,
     variables: Variables
 ) -> Outcome:
     decreases size(program), 1, n
     if n <= 0 or n > len(values):
         return Outcome([], None)
+    if n == 1:
+        proof:
+            restFirstOfOne(program, values, input, variables)
+        mut one = values
+        moved = one[0].replace(value.Null)
+        return rest(program, moved, input, variables)
     proof:
         original = values
     mut items = values
@@ -544,12 +550,31 @@ pub impl restFirst(
                     rest(program, original[i], input, variables)
                 )
             assert moved == original[i]
-        acc = followed(acc, rest(program, moved, input, variables))
+        acc = followed(acc, rest(program, moved, input.clone(), variables))
         i += 1
     return acc
 
+lemma restFirstOfOne(
+    program: filter.Filter, values: List[value.Value], input: value.Value, variables: Variables
+):
+    require 1 <= len(values)
+    ensure restFirst(program, values, 1, input, variables)
+        == rest(program, values[0], input, variables)
+    assert restFirst(program, values, 1, input, variables)
+        == followed(
+            restFirst(program, values, 0, input, variables),
+            rest(program, values[0], input, variables)
+        )
+    assert restFirst(program, values, 0, input, variables) == Outcome([], None)
+    outcomeFollowedIsNeutral(rest(program, values[0], input, variables))
+    pass
+
+lemma outcomeFollowedIsNeutral(a: Outcome):
+    ensure followed(Outcome([], None), a) == a
+    pass
+
 pub impl rest(
-    program: filter.Filter, move given: value.Value, input: value.Value, variables: Variables
+    program: filter.Filter, move given: value.Value, move input: value.Value, variables: Variables
 ) -> Outcome:
     decreases size(program), 0, 0
     match program:
@@ -567,7 +592,7 @@ pub impl rest(
                 return run(then, input.clone(), variables)
             return run(otherwise, input.clone(), variables)
         case filter.Bind(_, name, body):
-            return run(body, input.clone(), variables.clone().put(name, given))
+            return run(body, input, variables.clone().put(name, given))
         case _: return one(given)
 
 pub impl truths(move found: Outcome) -> Outcome:
@@ -577,8 +602,4 @@ pub impl truths(move found: Outcome) -> Outcome:
 
 lemma outcomeFollowedIsAssociative(a: Outcome, b: Outcome, c: Outcome):
     ensure followed(followed(a, b), c) == followed(a, followed(b, c))
-    pass
-
-lemma outcomeFollowedIsNeutral(a: Outcome):
-    ensure followed(Outcome([], None), a) == a
     pass

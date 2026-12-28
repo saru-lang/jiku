@@ -194,12 +194,20 @@ impl sortBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Va
                     return Ok(
                         value.Array(
                             value.Items.of(
-                                [e.item.clone() for e in sortedEntries(items.list(), found.list())]
+                                itemsOfEntries(sortedEntries(items.list(), found.list()))
                             )
                         )
                     )
                 case _: return refused(given, by, "sorted, as they are not both arrays")
         case _: return refused(given, by, "sorted, as they are not both arrays")
+
+fn itemsOfEntries(move entries: List[Entry]) -> items: List[value.Value]:
+    ensure items == [e.item for e in entries]
+    mut out: List[value.Value] = []
+    for i, entry in move entries:
+        invariant out == [entries[j].item for j in range(i)]
+        out.push(entry.item)
+    return out
 
 impl groupBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
     match given:
@@ -209,15 +217,20 @@ impl groupBy(given: value.Value, by: value.Value) -> Result[value.Value, value.V
                     return Ok(
                         value.Array(
                             value.Items.of(
-                                [
-                                    value.Array(value.Items.of([e.item.clone() for e in g]))
-                                    for g in groups(sortedEntries(items.list(), found.list()))
-                                ]
+                                groupsOfItems(groups(sortedEntries(items.list(), found.list())))
                             )
                         )
                     )
                 case _: return refused(given, by, "sorted, as they are not both arrays")
         case _: return refused(given, by, "sorted, as they are not both arrays")
+
+fn groupsOfItems(move groups: List[List[Entry]]) -> List[value.Value]:
+    ensure result == [value.Array(value.Items.of([e.item for e in g])) for g in groups]
+    mut out: List[value.Value] = []
+    for i, group in move groups:
+        invariant out == [value.Array(value.Items.of([e.item for e in g])) for g in groups[:i]]
+        out.push(value.Array(value.Items.of(itemsOfEntries(group))))
+    return out
 
 impl uniqueBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
     match given:
