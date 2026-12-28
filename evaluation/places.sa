@@ -35,30 +35,33 @@ impl places(program: filter.Filter, at: Place, scope: Scope) -> Places:
         case filter.Comma(first, second):
             return placesFollowed(places(first, at, inner), places(second, at, inner))
         case filter.If(condition, then, otherwise):
-            found = run(condition, at.given, inner)
+            found = run(condition, at.given.clone(), inner)
             proof:
                 branchSame(found, then, otherwise, at, inner)
             return placesFor(
                 found, fn(v) = places(branchOf(then, otherwise, functions.isTrue(v)), at, inner)
             )
         case filter.Bind(source, name, body):
-            found = run(source, at.given, inner)
+            found = run(source, at.given.clone(), inner)
             return placesFor(found, fn(v) = places(body, at, withValue(inner, name, v)))
         case filter.Iterate(from):
             return eachPlace(places(from, at, inner), fn(p) = partsOf(p))
         case filter.Binary(filter.Index, from, key):
             found = places(from, at, inner)
             return placesFor(
-                run(key, at.given, inner), fn(k) = eachPlace(found, fn(p) = partAt(p, k))
+                run(key, at.given.clone(), inner), fn(k) = eachPlace(found, fn(p) = partAt(p, k))
             )
         case filter.Binary(filter.GetPath, from, path):
             found = places(from, at, inner)
             return placesFor(
-                run(path, at.given, inner), fn(k) = eachPlace(found, fn(p) = placeAlong(p, k))
+                run(path, at.given.clone(), inner),
+                fn(k) = eachPlace(found, fn(p) = placeAlong(p, k))
             )
         case filter.Slice(from, start, end):
             found = places(from, at, inner)
-            bounds = boundsOf(run(start, at.given, inner), run(end, at.given, inner))
+            bounds = boundsOf(
+                run(start, at.given.clone(), inner), run(end, at.given.clone(), inner)
+            )
             return placesFor(bounds, fn(k) = eachPlace(found, fn(p) = partAt(p, k)))
         case filter.Alternative(left, right):
             before = places(left, at, inner)
@@ -71,7 +74,7 @@ impl places(program: filter.Filter, at: Place, scope: Scope) -> Places:
             return found if len(found.found) == 0 else Places([found.found[0].clone()], None)
         case filter.Limit(count, body):
             found = places(body, at, inner)
-            return placesFor(run(count, at.given, inner), fn(n) = placesLimited(n, found))
+            return placesFor(run(count, at.given.clone(), inner), fn(n) = placesLimited(n, found))
         case filter.Try(body, handler):
             found = places(body, at, inner)
             if found.failure is None:
@@ -93,7 +96,7 @@ impl places(program: filter.Filter, at: Place, scope: Scope) -> Places:
                     return places(body, at, called(function, arguments, inner))
                 case None: return Places([], Some(value.String("Too many nested calls")))
         case _:
-            found = run(program, at.given, inner)
+            found = run(program, at.given.clone(), inner)
             return Places([placeOf(at, given) for given in found.values], found.failure)
 
 lemma branchSame(
