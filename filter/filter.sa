@@ -24,10 +24,10 @@ impl boundAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
         return Ok(first)
     if depth <= 0:
         return Err(TooDeep(at))
-    chosen = try readChoices(source, tokenAt(source.text, first.end).end, depth - 1)
+    chosen = try patternsAt(source, tokenAt(source.text, first.end).end, depth - 1)
     body = try expect(source, chosen.end, "|")
-    found = try pipeAt(withNames(source, chosen.choices), body, depth - 1)
-    return Ok(Parsed(boundTo(first.filter, chosen.choices, found.filter), found.end))
+    found = try pipeAt(knowing(source, chosen.choices), body, depth - 1)
+    return Ok(Parsed(matched(first.filter, chosen.choices, found.filter), found.end))
 
 proof patternsBindEachName():
     pass
@@ -240,22 +240,20 @@ impl foldAt(source: Source, word: string, at: int, depth: int) -> Result[Parsed,
     if depth <= 0:
         return Err(TooDeep(at))
     first = try operationAt(source, at, 0, depth - 1)
-    chosen = try readChoices(source, try expect(source, first.end, "as"), depth - 1)
+    chosen = try patternsAt(source, try expect(source, first.end, "as"), depth - 1)
     start = try pipeAt(source, try expect(source, chosen.end, "("), depth - 1)
-    inner = withNames(source, chosen.choices)
+    inner = knowing(source, chosen.choices)
     update = try pipeAt(inner, try expect(source, start.end, ";"), depth - 1)
     if word == "reduce":
         end = try expect(source, update.end, ")")
-        return Ok(
-            Parsed(reduceWith(first.filter, chosen.choices, start.filter, update.filter), end)
-        )
+        return Ok(Parsed(reduceOf(first.filter, chosen.choices, start.filter, update.filter), end))
     if not isNext(source, update.end, ";"):
         end = try expect(source, update.end, ")")
-        whole = eachWith(first.filter, chosen.choices, start.filter, update.filter, Identity)
+        whole = eachOf(first.filter, chosen.choices, start.filter, update.filter, Identity)
         return Ok(Parsed(whole, end))
     extract = try pipeAt(inner, tokenAt(source.text, update.end).end, depth - 1)
     end = try expect(source, extract.end, ")")
-    whole = eachWith(first.filter, chosen.choices, start.filter, update.filter, extract.filter)
+    whole = eachOf(first.filter, chosen.choices, start.filter, update.filter, extract.filter)
     return Ok(Parsed(whole, end))
 
 impl conditionAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:

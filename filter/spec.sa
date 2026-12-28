@@ -222,6 +222,10 @@ fn operationAt(source: Source, at: int, level: int, depth: int) -> Result[Parsed
 fn isNext(source: Source, at: int, word: string) -> bool:
     return isSign(source, tokenAt(source.text, at), word)
 
+fn expect(source: Source, at: int, word: string) -> Result[int, Problem]:
+    token = tokenAt(source.text, at)
+    return Ok(token.end) if isNext(source, at, word) else Err(Unexpected(token.start))
+
 fn patternsAt(source: Source, at: int, depth: int) -> Result[Patterns, Problem]:
     decreases depth, 12
     if depth <= 0:
@@ -238,31 +242,45 @@ fn patternAt(source: Source, at: int, from: Filter, depth: int) -> Result[Matche
     if depth <= 0:
         return Err(TooDeep(token.start))
     part = hidden(token.start)
-    before = Pattern([Step(part, from)], [])
+    whole = Step(part, from)
     if token.kind is Binding:
         name = textOf(source.text, token.start + 1, token.end)
-        return Ok(Matched(Pattern(before.steps, [Step(name, Variable(part))]), token.end))
+        return Ok(Matched(Pattern([whole], [Step(name, Variable(part))]), token.end))
     if isSign(source, token, "["):
-        return itemsFrom(source, token.end, Variable(part), 0, before, depth - 1)
+        found = try itemsFrom(source, token.end, Variable(part), [], depth - 1)
+        steps = [whole] + stepsOf(lastFirst(found.choices))
+        return Ok(Matched(Pattern(steps, namesOf(found.choices)), found.end))
     if isSign(source, token, "{"):
-        return fieldsFrom(source, token.end, Variable(part), before, depth - 1)
+        found = try fieldsFrom(source, token.end, Variable(part), [], depth - 1)
+        steps = [whole] + stepsOf(found.choices)
+        return Ok(Matched(Pattern(steps, namesOf(lastFirst(found.choices))), found.end))
     return Err(Unexpected(token.start))
 
 fn hidden(at: int) -> string:
     return f"*{at}"
 
+fn lastFirst(parts: List[Pattern]) -> List[Pattern]:
+    return [parts[len(parts) - 1 - i] for i in range(len(parts))]
+
+fn stepsOf(parts: List[Pattern]) -> List[Step]:
+    decreases len(parts)
+    if len(parts) == 0:
+        return []
+    last = len(parts) - 1
+    return stepsOf(parts[:last]) + parts[last].steps
+
 fn itemsFrom(
-    source: Source, at: int, from: Filter, i: int, before: Pattern, depth: int
-) -> Result[Matched, Problem]:
+    source: Source, at: int, from: Filter, before: List[Pattern], depth: int
+) -> Result[Patterns, Problem]:
     decreases depth, 12
     if depth <= 0:
         return Err(TooDeep(at))
-    item = try patternAt(source, at, Binary(Index, from, numberConstant(f64(i))), depth - 1)
-    whole = patternsJoined(before, item.pattern)
+    place = numberConstant(f64(len(before)))
+    item = try patternAt(source, at, Binary(Index, from, place), depth - 1)
+    items = before + [item.pattern]
     if isNext(source, item.end, ","):
-        next = tokenAt(source.text, item.end).end
-        return itemsFrom(source, next, from, i + 1, whole, depth - 1)
-    return Ok(Matched(whole, try expect(source, item.end, "]")))
+        return itemsFrom(source, tokenAt(source.text, item.end).end, from, items, depth - 1)
+    return Ok(Patterns(items, try expect(source, item.end, "]")))
 
 fn numberConstant(size: f64) -> Filter:
     return Constant(value.Number(size))
@@ -271,17 +289,16 @@ fn patternsJoined(first: Pattern, second: Pattern) -> Pattern:
     return Pattern(first.steps + second.steps, first.names + second.names)
 
 fn fieldsFrom(
-    source: Source, at: int, from: Filter, before: Pattern, depth: int
-) -> Result[Matched, Problem]:
+    source: Source, at: int, from: Filter, before: List[Pattern], depth: int
+) -> Result[Patterns, Problem]:
     decreases depth, 12
     if depth <= 0:
         return Err(TooDeep(at))
     field = try fieldAt(source, tokenAt(source.text, at), from, depth - 1)
-    whole = patternsJoined(before, field.pattern)
+    fields = before + [field.pattern]
     if isNext(source, field.end, ","):
-        next = tokenAt(source.text, field.end).end
-        return fieldsFrom(source, next, from, whole, depth - 1)
-    return Ok(Matched(whole, try expect(source, field.end, "}")))
+        return fieldsFrom(source, tokenAt(source.text, field.end).end, from, fields, depth - 1)
+    return Ok(Patterns(fields, try expect(source, field.end, "}")))
 
 fn fieldAt(source: Source, token: Token, from: Filter, depth: int) -> Result[Matched, Problem]:
     decreases depth, 12
@@ -302,10 +319,6 @@ fn fieldAt(source: Source, token: Token, from: Filter, depth: int) -> Result[Mat
     next = try expect(source, key.end, ":")
     rest = try patternAt(source, next, Binary(Index, from, Variable(part)), depth - 1)
     return Ok(Matched(patternsJoined(before, rest.pattern), rest.end))
-
-fn expect(source: Source, at: int, word: string) -> Result[int, Problem]:
-    token = tokenAt(source.text, at)
-    return Ok(token.end) if isNext(source, at, word) else Err(Unexpected(token.start))
 
 fn knowing(source: Source, choices: List[Pattern]) -> Source:
     return Source(source.text, source.variables + [step.name for step in namesOf(choices)])
