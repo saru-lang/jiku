@@ -140,6 +140,6 @@ impl libraryText(title: string) -> Option[string]:
             return Some(
                 "def truncate_stream(stream): . as $n | null | stream | . as $input | if (.[0] | length) > $n then setpath([0]; .[0][$n:]) else empty end;"
             )
-        case "finites/0": return Some("def finites: select(isinfinite or isnan | not);")
+        case "finites/0": return Some("def finites: select(isinfinite | not);")
         case "normals/0": return Some("def normals: select(isnormal);")
         case _: return None

@@ -474,3 +474,6 @@ fromstream(tostream)
 [[1,2],[3,4]]|[combinations]
 [[0,1]|combinations(2)]
 [1,nan,infinite,0]|map(finites),map(normals)
+def x(a): a; def check(a): [x(a)]; check(.[]?)
+def f(a): def g(a): a|a; g(a); f([.])
+def f(a;b): if .<3 then .+1|f(a;b) else a+b end; 0|f(.;10)

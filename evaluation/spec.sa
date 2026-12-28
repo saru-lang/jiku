@@ -19,7 +19,12 @@ type Functions = List[Function]:
     fn list(self) -> List[Function]:
         ensure result == self
 
-pub type Function(name: string, parameters: List[string], body: filter.Filter, scope: Scope)
+pub type Function(
+    name: string, parameters: List[string], body: filter.Filter, scope: Scope, isArgument: bool
+)
+
+type Turn = Done(found: Outcome)
+    | Next(given: List[value.Value], now: filter.Filter, value: value.Value, here: Scope)
 
 type Steps(outcome: Outcome, state: value.Value)
 
@@ -30,16 +35,65 @@ type Places(found: List[Place], failure: Option[value.Value])
 type Changed(whole: value.Value, dropped: List[value.Value])
 
 fn run(program: filter.Filter, input: value.Value, scope: Scope) -> Outcome:
-    decreases scope.calls, size(program), 2, 0
-    inner = deeper(scope)
+    decreases scope.calls, size(program), 4, 0
+    match turn(program, input, scope):
+        case Done(found): return found
+        case Next(given, now, value, here):
+            return followed(Outcome(given, None), run(now, value, here))
+
+fn turn(program: filter.Filter, input: value.Value, scope: Scope) -> next: Turn:
+    decreases scope.calls, size(program), 3, 0
+    ensure next is Next
+        implies 0 <= next.here.calls < scope.calls
+            or next.here.calls == scope.calls and size(next.now) < size(program)
+    match program:
+        case filter.Comma(first, second):
+            before = run(first, input, deeper(scope))
+            if before.failure is Some:
+                return Done(before)
+            return Next(before.values, second, input, scope)
+        case filter.Alternative(left, right):
+            before = run(left, input, deeper(scope))
+            found = [given for given in before.values if functions.isTrue(given)]
+            if len(found) == 0 and before.failure is None:
+                return Next([], right, input, scope)
+            return Done(Outcome(found, before.failure))
+        case filter.Pipe(first, _) | filter.If(first, _, _) | filter.Bind(first, _, _):
+            found = run(first, input, deeper(scope))
+            if len(found.values) == 1 and found.failure is None:
+                return passedOn(program, found.values[0], input, scope)
+            rest = restFirst(program, found.values, len(found.values), input, deeper(scope))
+            return Done(followed(rest, Outcome([], found.failure)))
+        case filter.Define(name, parameters, body, rest):
+            added = Function(name, parameters, body, scope, false)
+            return Next([], rest, input, scope.with(functions = scope.functions + [added]))
+        case filter.Call(name, arguments):
+            found = functionNamed(scope.functions, name, len(scope.functions))
+            if found is None or scope.calls <= 0 or scope.depth <= 0:
+                return Done(outcome(functions.failure("Too many nested calls")))
+            return Next([], found.value.body, input, called(found.value, arguments, scope))
+        case _: return Done(nested(program, input, deeper(scope)))
+
+fn passedOn(
+    program: filter.Filter, given: value.Value, input: value.Value, scope: Scope
+) -> next: Turn:
+    ensure next is Next
+        implies next.here.calls == scope.calls and size(next.now) < size(program)
+    match program:
+        case filter.Pipe(_, second): return Next([], second, given, scope)
+        case filter.If(_, then, otherwise):
+            return Next([], then if functions.isTrue(given) else otherwise, input, scope)
+        case filter.Bind(_, name, body): return Next([], body, input, withValue(scope, name, given))
+        case _: return Done(one(given))
+
+fn nested(program: filter.Filter, input: value.Value, inner: Scope) -> Outcome:
+    decreases inner.calls, size(program), 2, 0
     match program:
         case filter.Identity: return one(input)
         case filter.Descendants: return Outcome(descendants(input), None)
         case filter.Nothing: return Outcome([], None)
         case filter.Constant(constant): return one(constant)
-        case filter.Variable(name): return one(scope.values.getOr(name, value.Null))
-        case filter.Comma(first, second):
-            return followed(run(first, input, inner), run(second, input, scope))
+        case filter.Variable(name): return one(inner.values.getOr(name, value.Null))
         case filter.Collect(body): return collected(run(body, input, inner))
         case filter.Build(members): return built(members, len(members), input, inner)
         case filter.Iterate(from):
@@ -52,12 +106,6 @@ fn run(program: filter.Filter, input: value.Value, scope: Scope) -> Outcome:
             )
         case filter.Binary(function, left, right):
             return pairs(function, run(left, input, inner), run(right, input, inner))
-        case filter.Alternative(left, right):
-            before = run(left, input, inner)
-            found = [given for given in before.values if functions.isTrue(given)]
-            if len(found) == 0 and before.failure is None:
-                return run(right, input, scope)
-            return Outcome(found, before.failure)
         case filter.Try(body, handler):
             found = run(body, input, inner)
             if found.failure is None:
@@ -86,24 +134,11 @@ fn run(program: filter.Filter, input: value.Value, scope: Scope) -> Outcome:
             if found.failure is Some:
                 return Outcome([], found.failure)
             return trimmedOf(updatedFirst(program, found.found, len(found.found), input, inner))
-        case filter.Pipe(first, _)
-                | filter.And(first, _)
-                | filter.Or(first, _)
-                | filter.If(first, _, _)
-                | filter.Bind(first, _, _):
+        case filter.And(first, _) | filter.Or(first, _):
             found = run(first, input, inner)
-            isLast = isPassedOn(program) and len(found.values) == 1 and found.failure is None
-            next = scope if isLast else inner
-            rest = restFirst(program, found.values, len(found.values), input, next)
+            rest = restFirst(program, found.values, len(found.values), input, inner)
             return followed(rest, Outcome([], found.failure))
-        case filter.Define(name, parameters, body, rest):
-            added = Function(name, parameters, body, scope)
-            return run(rest, input, scope.with(functions = scope.functions + [added]))
-        case filter.Call(name, arguments):
-            found = functionNamed(scope.functions, name, len(scope.functions))
-            if found is None or scope.calls <= 0 or scope.depth <= 0:
-                return outcome(functions.failure("Too many nested calls"))
-            return run(found.value.body, input, called(found.value, arguments, scope))
+        case _: return Outcome([], None)
 
 fn reduced(program: filter.Filter, found: Outcome, start: value.Value, scope: Scope) -> Outcome:
     decreases scope.calls, size(program), 1, 0
@@ -155,7 +190,7 @@ fn firstWithoutPath(found: List[Place], i: int) -> n: int:
     return firstWithoutPath(found, i + 1)
 
 fn places(program: filter.Filter, at: Place, scope: Scope) -> Places:
-    decreases scope.calls, size(program), 3, 0
+    decreases scope.calls, size(program), 5, 0
     inner = deeper(scope)
     match program:
         case filter.Identity: return Places([at], None)
@@ -208,7 +243,7 @@ fn places(program: filter.Filter, at: Place, scope: Scope) -> Places:
             failure = placeOf(at, found.failure.value)
             return placesFollowed(Places(found.found, None), places(handler, failure, inner))
         case filter.Define(name, parameters, defined, rest):
-            added = Function(name, parameters, defined, inner)
+            added = Function(name, parameters, defined, inner, false)
             return places(rest, at, inner.with(functions = inner.functions + [added]))
         case filter.Call(name, arguments):
             found = functionNamed(scope.functions, name, len(scope.functions))
@@ -358,9 +393,6 @@ fn updatedFirst(
 fn deeper(scope: Scope) -> Scope:
     return scope.with(depth = scope.depth - 1 if scope.depth > 0 else 0)
 
-fn isPassedOn(program: filter.Filter) -> bool:
-    return program is filter.Pipe or program is filter.If or program is filter.Bind
-
 fn functionNamed(functions: List[Function], name: string, n: int) -> Option[Function]:
     decreases n
     if n <= 0 or n > len(functions):
@@ -373,11 +405,12 @@ fn called(function: Function, arguments: List[filter.Filter], scope: Scope) -> S
     require scope.calls > 0
     ensure result.calls == scope.calls - 1
     given = [
-        Function(function.parameters[i], [], arguments[i], scope)
+        Function(function.parameters[i], [], arguments[i], scope, true)
         for i in range(min(len(function.parameters), len(arguments)))
     ]
-    known = function.scope.functions + [function] + given
-    return Scope(function.scope.values, known, scope.calls - 1, scope.depth)
+    known = function.scope.functions
+    itself = known if function.isArgument else known + [function]
+    return Scope(function.scope.values, itself + given, scope.calls - 1, scope.depth)
 
 fn scopeOf(values: Variables) -> Scope:
     return Scope(values, [], mostCalls, deepestRuns)
@@ -388,6 +421,10 @@ law aFunctionKnowsWhereItWasDefined():
     passed = filter.Define("g/1", ["f/0"], body, filter.Call("g/1", [one]))
     ensure run(filter.Define("f/0", [], filter.Identity, passed), value.Null, scopeOf([]))
         == Outcome([value.Bool(true)], None)
+
+law anArgumentDoesNotSeeItself():
+    whole = Function("a/0", [], filter.Call("a/0", []), scopeOf([]), true)
+    ensure called(whole, [], scopeOf([])).functions == []
 
 law aPathIsAskedForAtTheEnd():
     root = Place([], value.Bool(true), true)
