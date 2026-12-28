@@ -62,8 +62,8 @@ pub type Filter = Identity
     | Nothing
     | Constant(value: value.Value)
     | Variable(name: string)
-    | Pipe(first: Filter, second: Filter)
-    | Comma(first: Filter, second: Filter)
+    | Pipe(first: Filter, second: Part)
+    | Comma(first: Filter, second: Part)
     | Collect(body: Filter)
     | Build(members: List[Pair])
     | Iterate(from: Filter)
@@ -72,10 +72,10 @@ pub type Filter = Identity
     | Binary(function: Binary, left: Filter, right: Filter)
     | And(left: Filter, right: Filter)
     | Or(left: Filter, right: Filter)
-    | Alternative(left: Filter, right: Filter)
-    | If(condition: Filter, then: Filter, otherwise: Filter)
+    | Alternative(left: Filter, right: Part)
+    | If(condition: Filter, then: Part, otherwise: Part)
     | Try(body: Filter, handler: Filter)
-    | Bind(source: Filter, name: string, body: Filter)
+    | Bind(source: Filter, name: string, body: Part)
     | First(body: Filter)
     | Range(from: Filter, to: Filter, step: Filter)
     | Limit(count: Filter, body: Filter)
@@ -84,8 +84,15 @@ pub type Filter = Identity
     | PathsOf(body: Filter)
     | SetPath(path: Filter, new: Filter)
     | Update(target: Filter, change: Filter)
-    | Define(name: string, parameters: List[string], body: Filter, rest: Filter)
-    | Call(name: string, arguments: List[Filter])
+    | Define(name: string, parameters: List[string], body: Part, rest: Part)
+    | Call(name: string, arguments: List[Part])
+
+type Part = Filter:
+    fn of(whole: Filter) -> Part:
+        ensure result == whole
+
+    fn whole(self) -> Filter:
+        ensure result == self
 
 pub type Pair(key: Filter, value: Filter)
 

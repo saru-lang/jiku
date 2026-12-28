@@ -10,7 +10,14 @@ pub type Outcome(values: List[value.Value], failure: Option[value.Value])
 
 pub type Variables = Map[string, value.Value]
 
-pub type Scope(values: Variables, functions: Functions, calls: int, depth: int)
+pub type Scope(values: Values, functions: Functions, calls: int, depth: int)
+
+type Values = Map[string, value.Value]:
+    fn of(values: Map[string, value.Value]) -> Values:
+        ensure result == values
+
+    fn map(self) -> Map[string, value.Value]:
+        ensure result == self
 
 type Functions = List[Function]:
     fn of(functions: List[Function]) -> Functions:
@@ -20,11 +27,11 @@ type Functions = List[Function]:
         ensure result == self
 
 pub type Function(
-    name: string, parameters: List[string], body: filter.Filter, scope: Scope, isArgument: bool
+    name: string, parameters: List[string], body: filter.Part, scope: Scope, isArgument: bool
 )
 
 type Turn = Done(found: Outcome)
-    | Next(given: List[value.Value], now: filter.Filter, value: value.Value, here: Scope)
+    | Next(given: List[value.Value], now: filter.Part, value: value.Value, here: Scope)
 
 type Steps(outcome: Outcome, state: value.Value)
 
