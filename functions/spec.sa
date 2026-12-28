@@ -24,7 +24,10 @@ type Search(text: string, pattern: regex.Pattern, flags: string):
 
 type Clock(
     year: int, month: int, day: int, yearDay: int, hour: int, minute: int, second: int, isLate: bool
-) implements Clone
+) implements Clone:
+    invariant 0 <= self.year <= 9999 and 1 <= self.month <= 12
+    invariant 0 <= self.day <= 366 and 0 <= self.yearDay <= 366
+    invariant 0 <= self.hour < 24 and 0 <= self.minute < 60 and 0 <= self.second <= 60
 
 type Reading(clock: Clock, at: int) implements Clone
 
@@ -1531,7 +1534,9 @@ fn partAt(items: List[value.Value], i: int) -> n: int:
         return 0
     if size.value <= -f64(mostPart):
         return -mostPart
-    return mostPart if size.value >= f64(mostPart) else f64.trunc(size.value)
+    if size.value >= f64(mostPart):
+        return mostPart
+    return max(-mostPart, min(f64.trunc(size.value), mostPart))
 
 fn formatTime(given: value.Value, layout: value.Value) -> Result[value.Value, value.Value]:
     if given is not value.Array and toFloat(given) is None:
@@ -1569,14 +1574,8 @@ law momentsAreShown():
     ensure shownFrom(moment, "%A, %-d %B %Y", 0) == "Thursday, 5 March 2015"
     ensure shownFrom(moment, "%j %U %V %l%%", 0) == "064 09 10 11%"
 
-fn unpadded(text: string) -> string:
-    decreases len(text.bytes)
-    if len(text.bytes) <= 1 or text.bytes[0] != '0' and text.bytes[0] != ' ':
-        return text
-    return unpadded(textOf(text.bytes[1:]))
-
 fn piece(moment: time.Moment, letter: int) -> string:
-    require moment.isValid()
+    require moment.isValid() and 0 <= letter < 256
     match letter:
         case 'a': return moment.format("%a")
         case 'A': return moment.format("%A")
@@ -1636,10 +1635,18 @@ law weeksAreThoseOfTheStandard():
     ensure weekOf(time.Date(2015, 3, 5)) == time.Week(2015, 10)
 
 fn weeksIn(year: int) -> int:
+    require 0 <= year <= 9999
     return 53 if lastWeekday(year) == 4 or lastWeekday(year - 1) == 3 else 52
 
 fn lastWeekday(year: int) -> int:
+    require -1 <= year <= 9999
     return (year + year // 4 - year // 100 + year // 400) % 7
+
+fn unpadded(text: string) -> string:
+    decreases len(text.bytes)
+    if len(text.bytes) <= 1 or text.bytes[0] != '0' and text.bytes[0] != ' ':
+        return text
+    return unpadded(textOf(text.bytes[1:]))
 
 fn parseTime(given: value.Value, layout: value.Value) -> Result[value.Value, value.Value]:
     if given is not value.String or layout is not value.String:
@@ -1662,11 +1669,9 @@ fn partsRead(s: bytes, found: Option[Reading]) -> Option[List[value.Value]]:
     return Some((try partsOf(found.value.clock)) + [value.String(textOf(left))])
 
 fn partsOf(clock: Clock) -> Option[List[value.Value]]:
-    if not 1 <= clock.year <= 9999 or not 1 <= clock.month <= 12:
+    if clock.year < 1:
         return None
     whole = dated(clock)
-    if not 1 <= whole.month <= 12:
-        return None
     first = time.Date(whole.year, whole.month, 1)
     return Some(
         [
@@ -1683,13 +1688,15 @@ fn partsOf(clock: Clock) -> Option[List[value.Value]]:
 
 fn dated(clock: Clock) -> Clock:
     require 1 <= clock.year
+    ensure result.year == clock.year
     if clock.day > 0 or clock.yearDay <= 0:
         return clock
     return inMonth(clock, 1, clock.yearDay)
 
 fn inMonth(clock: Clock, month: int, day: int) -> Clock:
     decreases 12 - month
-    require 1 <= clock.year
+    require 1 <= clock.year and 1 <= month <= 12 and 0 <= day <= 366
+    ensure result.year == clock.year
     if month >= 12 or day <= time.monthLength(clock.year, month):
         return clock.with(month = month, day = day)
     return inMonth(clock, month + 1, day - time.monthLength(clock.year, month))
@@ -1787,7 +1794,8 @@ fn readPart(s: bytes, letter: int, before: Reading) -> Option[Reading]:
         case '%': return readSign(s, '%', before)
         case _: return None
 
-fn numberAt(s: bytes, at: int, width: int, least: int, most: int) -> Option[Number]:
+fn numberAt(s: bytes, at: int, width: int, least: int, most: int) -> found: Option[Number]:
+    ensure found is None or least <= found.value.size <= most
     start = afterBlanks(s, at)
     end = digitsEnd(s, start, width)
     if start < 0 or end <= start:
@@ -1795,21 +1803,28 @@ fn numberAt(s: bytes, at: int, width: int, least: int, most: int) -> Option[Numb
     size = decimal(s[start:end])
     return Some(Number(size, end)) if least <= size <= most else None
 
-fn decimal(digits: bytes) -> int:
+fn decimal(digits: bytes) -> n: int:
     decreases len(digits)
+    ensure 0 <= n <= 9999
     if len(digits) == 0:
         return 0
-    return decimal(digits[:len(digits) - 1]) * 10 + digits[len(digits) - 1] - '0'
+    last = max(0, digits[len(digits) - 1] - '0')
+    return min(decimal(digits[:len(digits) - 1]) * 10 + last, 9999)
 
-fn nameAt(s: bytes, at: int, n: int, most: int, nameOf: fn(int) -> string) -> Option[Number]:
+fn nameAt(s: bytes, at: int, n: int, most: int, nameOf: fn(int) -> string) -> found: Option[Number]:
     decreases most - n
+    require 0 <= n and most <= 12
+    ensure found is None or n <= found.value.size <= most
     if n > most:
         return None
     if hasWord(s, at, nameOf(n)):
         return Some(Number(n, at + len(nameOf(n).bytes)))
-    if hasWord(s, at, textOf(nameOf(n).bytes[:3])):
-        return Some(Number(n, at + 3))
+    if hasWord(s, at, beginning(nameOf(n))):
+        return Some(Number(n, at + len(beginning(nameOf(n)).bytes)))
     return nameAt(s, at, n + 1, most, nameOf)
+
+fn beginning(name: string) -> string:
+    return textOf(name.bytes[:min(len(name.bytes), 3)])
 
 fn between(n: int, least: int, most: int) -> int:
     return max(least, min(n, most))

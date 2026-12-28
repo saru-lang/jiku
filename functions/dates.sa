@@ -33,9 +33,9 @@ impl makeTime(given: value.Value) -> Result[value.Value, value.Value]:
     if not areParts(items):
         return failure("mktime requires parsed datetime inputs")
     seconds = secondsOf(items)
-    return failure("invalid gmtime representation")
-        if seconds is None
-        else Ok(numberOf(seconds.value))
+    if seconds is None:
+        return failure("invalid gmtime representation")
+    return Ok(numberOf(seconds.value))
 
 impl formatTime(given: value.Value, layout: value.Value) -> Result[value.Value, value.Value]:
     if given is not value.Array and toFloat(given) is None:
@@ -98,6 +98,9 @@ lemma shownFromPiece(moment: time.Moment, layout: bytes, i: int):
         == piece(moment, layout[i + 1]).bytes + shownFrom(moment, layout, i + 2)
     pass
 
+proof weeksAreThoseOfTheStandard():
+    pass
+
 impl unpadded(text: string) -> string:
     mut out = text.clone()
     while len(out.bytes) > 1 and (out.bytes[0] == '0' or out.bytes[0] == ' '):
@@ -112,71 +115,6 @@ impl unpadded(text: string) -> string:
 lemma unpaddedStep(text: string):
     require len(text.bytes) > 1 and (text.bytes[0] == '0' or text.bytes[0] == ' ')
     ensure unpadded(text) == unpadded(textOf(text.bytes[1:]))
-    pass
-
-impl piece(moment: time.Moment, letter: int) -> string:
-    match letter:
-        case 'a': return moment.format("%a")
-        case 'A': return moment.format("%A")
-        case 'b' | 'h': return moment.format("%b")
-        case 'B': return moment.format("%B")
-        case 'c': return moment.format("%a %b %e %H:%M:%S %Y")
-        case 'C': return padded(moment.date.year // 100, "0")
-        case 'd': return moment.format("%d")
-        case 'D' | 'x': return moment.format("%m/%d/%y")
-        case 'e': return moment.format("%e")
-        case 'F': return moment.format("%Y-%m-%d")
-        case 'g': return padded(isoWeek(moment.date).year % 100, "0")
-        case 'G': return f"{isoWeek(moment.date).year}"
-        case 'H': return moment.format("%H")
-        case 'I': return moment.format("%I")
-        case 'j': return moment.format("%j")
-        case 'k': return padded(moment.hour, " ")
-        case 'l': return padded((moment.hour + 11) % 12 + 1, " ")
-        case 'm': return moment.format("%m")
-        case 'M': return moment.format("%M")
-        case 'n': return "\n"
-        case 'p': return moment.format("%p")
-        case 'r': return moment.format("%I:%M:%S %p")
-        case 'R': return moment.format("%H:%M")
-        case 's': return f"{moment.toTime().seconds}"
-        case 'S': return moment.format("%S")
-        case 't': return "\t"
-        case 'T' | 'X': return moment.format("%H:%M:%S")
-        case 'u': return f"{(moment.date.weekday() + 6) % 7 + 1}"
-        case 'U': return padded((moment.date.yearDay() + 6 - moment.date.weekday()) // 7, "0")
-        case 'V': return padded(isoWeek(moment.date).number, "0")
-        case 'w': return f"{moment.date.weekday()}"
-        case 'W':
-            return padded((moment.date.yearDay() + 6 - (moment.date.weekday() + 6) % 7) // 7, "0")
-        case 'y': return moment.format("%y")
-        case 'Y': return moment.format("%Y")
-        case 'z': return "+0000"
-        case 'Z': return "UTC"
-        case '%': return "%"
-        case _: return "%" + textOf([letter])
-
-fn isoWeek(date: time.Date) -> time.Week:
-    require date.isValid()
-    ensure result == weekOf(date)
-    number = (date.yearDay() - (date.weekday() + 6) % 7 + 9) // 7
-    if number < 1:
-        return time.Week(date.year - 1, weeksInYear(date.year - 1))
-    if number > weeksInYear(date.year):
-        return time.Week(date.year + 1, 1)
-    return time.Week(date.year, number)
-
-fn weeksInYear(year: int) -> int:
-    require 0 <= year <= 9999
-    ensure result == weeksIn(year)
-    return 53 if lastWeekdayOf(year) == 4 or lastWeekdayOf(year - 1) == 3 else 52
-
-fn lastWeekdayOf(year: int) -> int:
-    require -1 <= year <= 9999
-    ensure result == lastWeekday(year)
-    return (year + year // 4 - year // 100 + year // 400) % 7
-
-proof weeksAreThoseOfTheStandard():
     pass
 
 impl parseTime(given: value.Value, layout: value.Value) -> Result[value.Value, value.Value]:
