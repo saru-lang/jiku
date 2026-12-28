@@ -14,8 +14,11 @@ proof operatorsBind():
 proof functionsAreNamed():
     pass
 
+proof assignmentsBindBetweenAlternativesAndOr():
+    pass
+
 impl boundAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
-    decreases depth, 8
+    decreases depth, 9
     first = try operationAt(source, at, 0, depth)
     if not isNext(source, first.end, "as"):
         return Ok(first)
@@ -156,9 +159,43 @@ impl textConstant(text: string) -> Filter:
     return Constant(value.String(text.clone()))
 
 proof onlyTheStepIsTried():
+    parenthesizedIsTried()
+
+lemma parenthesizedIsTried():
+    ensure parse("(.a)?", []) == Ok(Try(Binary(Index, Identity, textConstant("a")), Nothing))
+    a = Binary(Index, Identity, textConstant("a"))
+    source = Source("(.a)?".bytes, [])
+    assert pipeAt(source, 1, deepest - 2) == Ok(Parsed(a, 3))
+    assert afterTerm(source, Parsed(a, 4), deepest - 1) == Ok(Parsed(Try(a, Nothing), 5))
+    assert termAt(source, 0, deepest) == Ok(Parsed(Try(a, Nothing), 5))
+    assert operationAt(source, 0, 0, deepest) == Ok(Parsed(Try(a, Nothing), 5))
+    assert boundAt(source, 0, deepest) == Ok(Parsed(Try(a, Nothing), 5))
+    assert afterComma(source, Parsed(Try(a, Nothing), 5), deepest) == Ok(Parsed(Try(a, Nothing), 5))
+    assert pipeAt(source, 0, deepest) == Ok(Parsed(Try(a, Nothing), 5))
     pass
 
 proof textsAreJoined():
+    joinedTexts()
+
+lemma joinedTexts():
+    ensure parse("\"a\\(.)b\"", [])
+        == Ok(
+            Binary(
+                Plus, Binary(Plus, textConstant("a"), Unary(ToString, Identity)), textConstant("b")
+            )
+        )
+    whole = Binary(
+        Plus, Binary(Plus, textConstant("a"), Unary(ToString, Identity)), textConstant("b")
+    )
+    source = Source("\"a\\(.)b\"".bytes, [])
+    assert pipeAt(source, 4, deepest - 3) == Ok(Parsed(Identity, 5))
+    assert textFrom(source, 1, textConstant(""), deepest - 2) == Ok(Parsed(whole, 8))
+    assert primaryAt(source, tokenAt(source.text, 0), deepest - 1) == Ok(Parsed(whole, 8))
+    assert termAt(source, 0, deepest) == Ok(Parsed(whole, 8))
+    assert operationAt(source, 0, 0, deepest) == Ok(Parsed(whole, 8))
+    assert boundAt(source, 0, deepest) == Ok(Parsed(whole, 8))
+    assert afterComma(source, Parsed(whole, 8), deepest) == Ok(Parsed(whole, 8))
+    assert pipeAt(source, 0, deepest) == Ok(Parsed(whole, 8))
     pass
 
 impl variableAt(source: Source, token: Token) -> Result[Parsed, Problem]:
@@ -179,6 +216,7 @@ impl wordAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]
         case "true": return Ok(Parsed(Constant(value.Bool(true)), token.end))
         case "false": return Ok(Parsed(Constant(value.Bool(false)), token.end))
         case "if": return conditionAt(source, token.end, depth - 1)
+        case "reduce" | "foreach": return foldAt(source, name, token.end, depth - 1)
         case "try":
             body = try termAt(source, token.end, depth - 1)
             mut handler: Option[Filter] = None
@@ -201,6 +239,33 @@ impl wordAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]
                     source, token, tokenAt(source.text, token.end).end, [], depth - 1
                 )
             return called(token, name, [], token.end)
+
+impl foldAt(source: Source, word: string, at: int, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 11
+    if depth <= 0:
+        return Err(TooDeep(at))
+    first = try operationAt(source, at, 0, depth - 1)
+    stop = first.end
+    name = tokenAt(source.text, try expect(source, stop, "as"))
+    if name.kind is not Binding:
+        return Err(Unexpected(name.start))
+    start = try pipeAt(source, try expect(source, name.end, "("), depth - 1)
+    bound = textOf(source.text, name.start + 1, name.end)
+    mut variables = source.variables.clone()
+    variables.push(bound.clone())
+    inner = Source(source.text.clone(), variables)
+    update = try pipeAt(inner, try expect(source, start.end, ";"), depth - 1)
+    if word == "reduce":
+        end = try expect(source, update.end, ")")
+        return Ok(Parsed(Reduce(first.filter, bound, start.filter, update.filter), end))
+    if not isNext(source, update.end, ";"):
+        end = try expect(source, update.end, ")")
+        whole = Foreach(first.filter, bound, start.filter, update.filter, Identity)
+        return Ok(Parsed(whole, end))
+    extract = try pipeAt(inner, tokenAt(source.text, update.end).end, depth - 1)
+    end = try expect(source, extract.end, ")")
+    whole = Foreach(first.filter, bound, start.filter, update.filter, extract.filter)
+    return Ok(Parsed(whole, end))
 
 impl conditionAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 10
@@ -277,6 +342,10 @@ impl definition(name: string, move arguments: List[Filter]) -> Option[Filter]:
             return None
         case _: return None
 
+impl pathsWhere(move body: Filter) -> Filter:
+    isDeep = Binary(Greater, Unary(Length, Identity), numberConstant(0.0))
+    return Pipe(PathsOf(body), select(isDeep))
+
 impl select(move body: Filter) -> Filter:
     return If(body, Identity, Nothing)
 
@@ -288,6 +357,11 @@ impl definitionOfOne(name: string, move argument: Filter) -> Option[Filter]:
         case "map": return Some(map(argument))
         case "select": return Some(select(argument))
         case "error": return Some(Unary(Fail, argument))
+        case "path": return Some(PathsOf(argument))
+        case "paths": return Some(pathsWhere(Pipe(Descendants, select(argument))))
+        case "del": return Some(Binary(DeletePaths, Identity, Collect(PathsOf(argument))))
+        case "map_values": return Some(Update(Iterate(Identity), argument))
+        case "pick": return Some(picked(argument))
         case "add": return Some(Unary(Add, Collect(argument)))
         case "first": return Some(First(argument))
         case "nth": return Some(Binary(Index, Identity, argument))
@@ -305,6 +379,11 @@ impl definitionOfOne(name: string, move argument: Filter) -> Option[Filter]:
         case "max_by": return Some(Binary(MaxBy, Identity, map(Collect(argument))))
         case _: return None
 
+impl picked(move body: Filter) -> Filter:
+    part = Pipe(Variable("*input"), Binary(GetPath, Identity, Variable("*path")))
+    update = SetPath(Variable("*path"), part)
+    return Bind(Identity, "*input", Reduce(PathsOf(body), "*path", Constant(value.Null), update))
+
 impl map(move body: Filter) -> Filter:
     return Collect(Pipe(Iterate(Identity), body))
 
@@ -319,6 +398,8 @@ impl definitionOfTwo(name: string, move first: Filter, move second: Filter) -> O
     no = Constant(value.Bool(false))
     match name:
         case "range": return Some(Range(first, second, numberConstant(1.0)))
+        case "limit": return Some(Limit(first, second))
+        case "setpath": return Some(SetPath(first, second))
         case "any": return Some(First(Comma(Pipe(first, If(second, yes, Nothing)), no)))
         case "all": return Some(First(Comma(Pipe(first, If(second, Nothing, no)), yes)))
         case _: return None
@@ -503,7 +584,7 @@ impl afterOperand(
         case Some(choice):
             if depth <= 0:
                 return Err(TooDeep(token.start))
-            step = level if level == 0 or level >= levels else level + 1
+            step = level if level == 0 else min(level, levels - 1) + 1
             right = try operationAt(source, token.end, step, depth - 1)
             after = right.end
             match move right:
@@ -511,7 +592,7 @@ impl afterOperand(
                     match move left:
                         case Parsed(inner, _):
                             whole = Parsed(operation(choice, inner, rest), after)
-                            if level == 0 or level == 3:
+                            if level == 0 or level == 1 or level == 4:
                                 return Ok(whole)
                             return afterOperand(source, whole, level, depth - 1)
 
@@ -524,12 +605,21 @@ impl operatorOf(sign: string, level: int, n: int) -> Option[Operator]:
     return operatorOf(sign, level, n - 1)
 
 impl operation(operator: Operator, move left: Filter, move right: Filter) -> Filter:
-    if operator.function is Some:
-        return Binary(operator.function.value, left, right)
-    match operator.level:
-        case 0: return Alternative(left, right)
-        case 1: return Or(left, right)
-        case _: return And(left, right)
+    change = Variable("*change")
+    match operator.sign:
+        case "//": return Alternative(left, right)
+        case "=": return Bind(right, "*change", Update(left, change))
+        case "|=": return Update(left, right)
+        case "//=": return Bind(right, "*change", Update(left, Alternative(Identity, change)))
+        case "or": return Or(left, right)
+        case "and": return And(left, right)
+        case _:
+            if operator.function is None:
+                return Nothing
+            function = operator.function.value
+            if operator.level != 1:
+                return Binary(function, left, right)
+            return Bind(right, "*change", Update(left, Binary(function, Identity, change)))
 
 impl textOf(s: bytes, start: int, end: int) -> string:
     part = piece(s, start, end)
@@ -538,7 +628,7 @@ impl textOf(s: bytes, start: int, end: int) -> string:
     return ""
 
 impl afterComma(source: Source, move left: Parsed, depth: int) -> Result[Parsed, Problem]:
-    decreases depth, 9
+    decreases depth, 10
     stop = left.end
     if depth <= 0:
         return Err(TooDeep(stop))
