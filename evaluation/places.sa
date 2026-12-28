@@ -55,8 +55,7 @@ impl places(program: filter.Filter, at: Place, variables: Variables) -> Places:
             ]
             return Places(found, None) if len(found) > 0 else places(right, at, variables)
         case filter.First(body):
-            found = places(body, at, variables)
-            return found if len(found.found) == 0 else Places([found.found[0].clone()], None)
+            return placesFirst(places(body, at, variables))
         case filter.Limit(count, body):
             found = places(body, at, variables)
             return placesFor(
@@ -160,6 +159,12 @@ lemma keyedPlaceFirstSame(found: List[Place], n: int, key: value.Value):
 fn keyList(key: value.Value) -> List[value.Value]:
     ensure result == [key]
     return [key.clone()]
+
+fn placesFirst(move found: Places) -> Places:
+    ensure result == (found if len(found.found) == 0 else Places([found.found[0]], None))
+    if len(found.found) == 0:
+        return found
+    return Places([found.found[0].clone()], None)
 
 impl placesWithin(path: List[value.Value], given: value.Value) -> List[Place]:
     decreases size(given), 1, 0

@@ -2,6 +2,8 @@ use filter
 use functions
 use value
 
+type Step(whole: value.Value, dropped: List[value.Value], why: Option[value.Value], added: bool)
+
 impl replacements(input: value.Value, paths: Outcome, news: Outcome) -> Outcome:
     proof:
         replacementsSame(input, paths, news)
@@ -45,6 +47,13 @@ impl updatedFirst(
     decreases size(program), 1, n
     if n <= 0 or n > len(found):
         return Ok(Changed(input.clone(), []))
+    if program is not filter.Update:
+        proof:
+            updatedFirstOfOther(program, found, n, input, variables)
+        return Ok(Changed(input.clone(), []))
+    updater = match program:
+        case filter.Update(_, change): change.clone()
+        case _: filter.Nothing
     mut whole = input.clone()
     mut dropped: List[value.Value] = []
     mut why = value.Null
@@ -56,28 +65,14 @@ impl updatedFirst(
             == (Err(why) if failed else Ok(Changed(whole, dropped)))
         decreases n - i
         if not failed:
-            path = value.Array(found[i].path.clone())
-            match program:
-                case filter.Update(_, change):
-                    match functions.binary(filter.GetPath, whole, path.clone()):
-                        case Err(given):
-                            why = given
-                            failed = true
-                        case Ok(part):
-                            new = run(change, part, variables)
-                            if len(new.values) > 0:
-                                taken = whole.replace(value.Null)
-                                match functions.setPath(taken, path, new.values[0].clone()):
-                                    case Err(given):
-                                        why = given
-                                        failed = true
-                                    case Ok(made): whole = made
-                            elif new.failure is Some:
-                                why = new.failure.value.clone()
-                                failed = true
-                            else:
-                                dropped.push(path)
-                case _: pass
+            made = updatedAt(program, updater, found, n, i, input, variables, whole, dropped)
+            whole = made.whole
+            dropped = made.dropped
+            match made.why:
+                case Some(given):
+                    why = given.clone()
+                    failed = true
+                case None: pass
         i += 1
     proof:
         assert i == n
@@ -86,3 +81,56 @@ impl updatedFirst(
     if failed:
         return Err(why)
     return Ok(Changed(whole, dropped))
+
+lemma updatedFirstOfOther(
+    program: filter.Filter, found: List[Place], n: int, input: value.Value, variables: Variables
+):
+    require program is not filter.Update
+    require 0 <= n and n <= len(found)
+    ensure updatedFirst(program, found, n, input, variables) == Ok(Changed(input, []))
+    decreases n
+    pass
+
+fn updatedAt(
+    program: filter.Filter,
+    updater: filter.Filter,
+    found: List[Place],
+    n: int,
+    i: int,
+    input: value.Value,
+    variables: Variables,
+    move whole: value.Value,
+    move dropped: List[value.Value]
+) -> Step:
+    require program is filter.Update
+    require updater == program.change
+    require 0 <= i and i < n and n <= len(found)
+    require updatedFirst(program, found, i, input, variables) == Ok(Changed(whole, dropped))
+    decreases size(program), 1, i
+    ensure result.why is Some
+        implies updatedFirst(program, found, i + 1, input, variables) == Err(result.why.value)
+    ensure result.why is None
+        implies updatedFirst(program, found, i + 1, input, variables)
+            == Ok(Changed(result.whole, result.dropped))
+    path = value.Array(found[i].path.clone())
+    match functions.binary(filter.GetPath, whole, path.clone()):
+        case Err(why): return Step(value.Null, dropped, Some(why), false)
+        case Ok(part):
+            new = run(updater, part, variables)
+            if len(new.values) > 0:
+                made = afterSet(whole, path, new.values[0].clone())
+                if made.why is Some:
+                    return Step(value.Null, dropped, made.why, false)
+                return Step(made.whole, dropped, None, false)
+            if new.failure is Some:
+                return Step(value.Null, dropped, Some(new.failure.value.clone()), false)
+            mut more = dropped
+            more.push(path.clone())
+            return Step(whole, more, None, true)
+
+fn afterSet(move whole: value.Value, path: value.Value, move new: value.Value) -> Step:
+    ensure result.why is None implies functions.setPath(whole, path, new) == Ok(result.whole)
+    ensure result.why is Some implies functions.setPath(whole, path, new) == Err(result.why.value)
+    match functions.setPath(whole, path, new):
+        case Err(why): return Step(value.Null, [], Some(why), false)
+        case Ok(made): return Step(made, [], None, false)
