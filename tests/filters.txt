@@ -361,3 +361,74 @@ reduce ([1,2],[3,4]) as [$a,$b] (0;.+$a*$b)
 {"a":1,"b":2} as {a:$x,b:$x}|$x
 {"a":[1],"b":2} as {a:[$x],b:$x,$b:$c}|[$b,$c,$x]
 1 as $x|[$x,2 as [$y] ?// $y|$x+$y]
+@text,@json,@html,@uri,@base64
+@csv
+@tsv
+@sh
+@base64d
+@urid
+[1,"a\"b",null,true,1.50,nan]|@csv,@tsv,@sh,@html
+["a\tb\nc\\d\re"]|@tsv
+"<&>'\"é"|@html,@sh,@uri,@base64,@json
+[[1]]|@csv
+["a",["b"]]|@sh
+"%C3%A9+%2f%25"|@urid
+"%zz","%4","%ff"|try @urid catch .
+"w6k=","w6k","a","!!","w6k=w6k=","=w6k","YWJ","/+8=","gICA","4oI=","8J+Y","7aCA",""|try @base64d catch .
+@base64 "x\(.)-\("b")"
+@csv "x\([1,"b"])y"
+@foo
+@foo "a"
+@foo "a\(1)"
+.a@csv
+{@base64 "a":1,(@text):2}
+{@base64:1}
+{@base64 "x"}
+. as {@text "a":$x}|$x
+toboolean
+"true","false"|toboolean
+isnan,isinfinite,isnormal
+[nan,infinite,-infinite,0,1e-310,"a"]|map(isnan,isinfinite,isnormal)
+nan,infinite,-infinite
+[0.5,1,2,3]|map(sin,cos,tan,atan,sinh,cosh,tanh)|map(.*1e10|round)
+[0,0.5,1]|map(asin,acos)|map(.*1e10|round)
+[0.5,1,2,3]|map(exp,exp2,exp10,log,log2,log10,cbrt)|map(.*1e10|round)
+[-1.5,-0.5,0.5,2.5,1e300]|map(trunc,rint,nearbyint,fabs)
+"a"|sin
+[pow(2,3;1,2)],(pow(2;0.5)*1e10|round)
+pow(.;1)
+[atan2(1,2;3,4)*1e10|round],[fmod(-7,7;3),fmod(5;0)]
+[fmin(1,nan;2),fmax(1,nan;2)]
+indices(1),indices("a")
+index("a"),rindex("a")
+"a,b, cd,"|indices(","),index(","),rindex(","),indices(""),index("")
+"éaéaa"|indices("a"),indices("aa"),index("a"),rindex("a")
+[1,2,1,2]|indices(1),indices([1,2]),index([2]),rindex([1,2]),indices([])
+bsearch(1)
+[1,2,2,2,5]|bsearch(0,1,2,3,5,9)
+trimstr("a")
+"abca","aa","a"|trimstr("a","b")
+transpose
+[[1,2],[3],[]]|transpose
+[skip(1,2;4,5,6)],[skip(0;1,2)]
+skip(-1;1)
+skip("a";1,2)
+[nth(0,2;4,5,6)],[nth(5;1,2)]
+nth(-1;1)
+[last(.[]?)],[last(empty)]
+IN(1,2)
+IN(1,2;2,3)
+INDEX(.a)
+INDEX({"a":1},{"a":1,"b":2};.a)
+"nulk","4oIx","wYA=","9JCAgA==","+IiAgIA=","7aCAYQ==","6WVl","4oJh","8J+Y4oKs","9ZCAgA=="|@base64d
+[1,2,3]|.[nan],has(nan),.[1:nan],.[nan:2],.[nan:],del(.[nan]),getpath([nan])
+.[nan]=9
+[1]|.[nan:1]=[2]
+[nan%1,1%nan]|map(isnan)
+[limit(nan;1,2)]
+flatten(nan)
+"ab"*nan
+12345678901234567890123456789012+"a"
+[13911860366432393,13911860366432392]|unique,.[0]==.[1]
+1.00000000000000001==1,1e1000==1e1001,1e1000>1e999
+{"a":[1,2]}|transpose

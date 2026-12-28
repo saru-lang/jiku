@@ -360,9 +360,16 @@ impl withPart(
                     )
         case value.Number(_) | value.Literal(_):
             at = wholeOf(key)
+            isNan = isFloat(key, fn(x) = f64.isNan(x))
             match move given:
-                case value.Null: return withItem([], at, part)
-                case value.Array(items): return withItem(items.taken(), at, part)
+                case value.Null:
+                    if isNan:
+                        return failure("Cannot set array element at NaN index")
+                    return withItem([], at, part)
+                case value.Array(items):
+                    if isNan:
+                        return failure("Cannot set array element at NaN index")
+                    return withItem(items.taken(), at, part)
                 case other:
                     return failure(
                         "Cannot update field at " + typeName(key) + " index of " + typeName(other)
@@ -449,9 +456,11 @@ pub impl setPath(
 impl withValueAt(
     move given: value.Value, keys: List[value.Value], i: int, move new: value.Value
 ) -> Result[value.Value, value.Value]:
-    decreases len(keys) - i
+    decreases len(keys) - i, 1
     if i < 0 or i >= len(keys):
         return Ok(new)
+    proof:
+        original = given
     match move given:
         case value.Array(items):
             if keys[i] is value.Number or keys[i] is value.Literal:
@@ -474,13 +483,13 @@ impl withValueAt(
                         assert withPart(value.Array(was), keys[i], kept) == Ok(value.Array(out))
                     return Ok(value.Array(value.Items.of(out)))
             whole = value.Array(value.Items.of(items.taken()))
-            part = try index(whole, keys[i])
-            inner = try withValueAt(part, keys, i + 1, new)
-            return withPart(whole, keys[i], inner)
+            proof:
+                assert whole == original
+            return withPartChanged(whole, keys, i, new)
         case other:
-            part = try index(other, keys[i])
-            inner = try withValueAt(part, keys, i + 1, new)
-            return withPart(other, keys[i], inner)
+            proof:
+                assert other == original
+            return withPartChanged(other, keys, i, new)
 
 lemma partInArray(items: List[value.Value], key: value.Value, at: int, part: value.Value):
     require key is value.Number or key is value.Literal
@@ -492,6 +501,16 @@ lemma partInArray(items: List[value.Value], key: value.Value, at: int, part: val
         == Ok(value.Array(items[:at] + [part] + items[at + 1:]))
     assert withPart(value.Array(items), key, part) == withItem(items, wholeOf(key), part)
     pass
+
+fn withPartChanged(
+    move given: value.Value, keys: List[value.Value], i: int, move new: value.Value
+) -> Result[value.Value, value.Value]:
+    require 0 <= i < len(keys)
+    ensure result == withValueAt(given, keys, i, new)
+    decreases len(keys) - i, 0
+    part = try index(given, keys[i])
+    inner = try withValueAt(part, keys, i + 1, new)
+    return withPart(given, keys[i], inner)
 
 impl keysAt(given: value.Value) -> List[value.Value]:
     match given:

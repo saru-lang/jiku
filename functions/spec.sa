@@ -1,4 +1,6 @@
 use filter
+use std::encoding::base64
+use std::encoding::hex
 use std::math
 use value
 
@@ -6,6 +8,8 @@ const longestText = 1_000_000_000
 const largestPlace = 536_870_911
 const largestInt = 0x7fffffffffffffff
 const mostShown = 29
+const closing: bytes = "\"]}"
+const smallestNormal = 2.2250738585072014e-308
 
 type Entry(key: value.Value, item: value.Value)
 
@@ -48,6 +52,38 @@ fn unary(function: filter.Unary, given: value.Value) -> Result[value.Value, valu
         case filter.Implode: return implode(given)
         case filter.ToEntries: return toEntries(given)
         case filter.FromEntries: return fromEntries(given)
+        case filter.ToBoolean: return toBoolean(given)
+        case filter.IsNan: return Ok(value.Bool(isFloat(given, fn(x) = f64.isNan(x))))
+        case filter.IsInfinite: return Ok(value.Bool(isFloat(given, fn(x) = math.isInf(x))))
+        case filter.IsNormal: return Ok(value.Bool(isFloat(given, fn(x) = isNormal(x))))
+        case filter.Sine: return rounded(given, fn(x) = math.sin(x))
+        case filter.Cosine: return rounded(given, fn(x) = math.cos(x))
+        case filter.Tangent: return rounded(given, fn(x) = math.tan(x))
+        case filter.ArcSine: return rounded(given, fn(x) = math.asin(x))
+        case filter.ArcCosine: return rounded(given, fn(x) = math.acos(x))
+        case filter.ArcTangent: return rounded(given, fn(x) = math.atan(x))
+        case filter.HyperbolicSine: return rounded(given, fn(x) = math.sinh(x))
+        case filter.HyperbolicCosine: return rounded(given, fn(x) = math.cosh(x))
+        case filter.HyperbolicTangent: return rounded(given, fn(x) = math.tanh(x))
+        case filter.Exponential: return rounded(given, fn(x) = math.exp(x))
+        case filter.PowerOfTwo: return rounded(given, fn(x) = math.exp2(x))
+        case filter.PowerOfTen: return rounded(given, fn(x) = math.pow(10.0, x))
+        case filter.Logarithm: return rounded(given, fn(x) = math.log(x))
+        case filter.BinaryLogarithm: return rounded(given, fn(x) = math.log2(x))
+        case filter.DecimalLogarithm: return rounded(given, fn(x) = math.log10(x))
+        case filter.CubeRoot: return rounded(given, fn(x) = math.cbrt(x))
+        case filter.Truncate: return rounded(given, fn(x) = math.trunc(x))
+        case filter.RoundToEven: return rounded(given, fn(x) = math.roundToEven(x))
+        case filter.Magnitude: return rounded(given, fn(x) = f64.abs(x))
+        case filter.Csv: return row(given, "csv", ",", fn(x) = csvField(x))
+        case filter.Tsv: return row(given, "tsv", "\t", fn(x) = tsvField(x))
+        case filter.Html: return Ok(value.String(html(toText(given))))
+        case filter.Uri: return Ok(value.String(uri(toText(given))))
+        case filter.FromUri: return fromUri(toText(given))
+        case filter.Shell: return shell(given)
+        case filter.Base64:
+            return Ok(value.String(base64.encode(toText(given).bytes, base64.Standard, true)))
+        case filter.FromBase64: return fromBase64(toText(given))
         case filter.Fail: return Err(given)
 
 fn typeName(given: value.Value) -> string:
@@ -90,6 +126,34 @@ fn changedText(
         case value.String(text): return Ok(value.String(change(text)))
         case _: return failure(message)
 
+fn isFloat(given: value.Value, condition: fn(f64) -> bool) -> bool:
+    size = toFloat(given)
+    return size is Some and condition(size.value)
+
+fn isNormal(size: f64) -> bool:
+    return math.isFinite(size) and f64.abs(size) >= smallestNormal
+
+fn csvField(given: value.Value) -> string:
+    match given:
+        case value.String(text): return "\"" + text.replace("\"", "\"\"") + "\""
+        case _: return plainField(given)
+
+fn plainField(given: value.Value) -> string:
+    if given is value.Null or isFloat(given, fn(x) = f64.isNan(x)):
+        return ""
+    return toText(given)
+
+fn tsvField(given: value.Value) -> string:
+    match given:
+        case value.String(text):
+            lines = text.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+            return lines.replace("\t", "\\t")
+        case _: return plainField(given)
+
+fn html(text: string) -> string:
+    tags = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return tags.replace("'", "&apos;").replace("\"", "&quot;")
+
 fn fromEntries(given: value.Value) -> Result[value.Value, value.Value]:
     items = try valuesOf(given)
     return Ok(value.Object(value.joined(try membersOfFirst(items, len(items)))))
@@ -124,6 +188,161 @@ law entriesComeBack():
     pair = value.Object([value.Member("a", value.Null), value.Member("b", value.Bool(true))])
     entries = toEntries(pair)
     ensure entries is Ok and fromEntries(entries.value) == Ok(pair)
+
+fn row(
+    given: value.Value, name: string, by: string, field: fn(value.Value) -> string
+) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Array(items):
+            wrong = firstNested(items, 0)
+            if wrong is Some:
+                return failure(described(wrong.value) + " is not valid in a csv row")
+            return Ok(value.String(string.join([field(item) for item in items], by)))
+        case _: return failure(described(given) + " cannot be " + name + "-formatted, only array")
+
+fn toBoolean(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Bool(_): return Ok(given)
+        case value.String("true"): return Ok(value.Bool(true))
+        case value.String("false"): return Ok(value.Bool(false))
+        case _: return failure(described(given) + " cannot be parsed as a boolean")
+
+fn firstNested(items: List[value.Value], i: int) -> Option[value.Value]:
+    decreases len(items) - i
+    if i < 0 or i >= len(items):
+        return None
+    isNested = items[i] is value.Array or items[i] is value.Object
+    return Some(items[i]) if isNested else firstNested(items, i + 1)
+
+fn uri(text: string) -> string:
+    return string.join([uriByte(byte) for byte in text.bytes], "")
+
+fn uriByte(byte: int) -> string:
+    isPlain = 'a' <= byte <= 'z' or 'A' <= byte <= 'Z' or '0' <= byte <= '9' or byte in "-_.~"
+    if isPlain:
+        return textOf([byte])
+    return "%" + textOf([hexDigit(byte // 16), hexDigit(byte % 16)])
+
+fn hexDigit(n: int) -> int:
+    return '0' + n if n < 10 else 'A' + n - 10
+
+fn fromUri(text: string) -> Result[value.Value, value.Value]:
+    plain = uriBytes(text.bytes, 0)
+    if plain is None or not string.isText(plain.value):
+        return failure(described(value.String(text)) + " is not a valid uri encoding")
+    return Ok(value.String(string.fromValid(plain.value)))
+
+fn uriBytes(s: bytes, at: int) -> Option[bytes]:
+    decreases len(s) - at
+    if at < 0 or at >= len(s):
+        return Some("")
+    if s[at] != '%':
+        rest = try uriBytes(s, at + 1)
+        return Some([s[at]] + rest)
+    if at + 2 >= len(s):
+        return None
+    high = try hex.value(s[at + 1])
+    low = try hex.value(s[at + 2])
+    rest = try uriBytes(s, at + 3)
+    return Some([16 * high + low] + rest)
+
+fn shell(given: value.Value) -> Result[value.Value, value.Value]:
+    items = given.items if given is value.Array else [given]
+    wrong = firstNested(items, 0)
+    if wrong is Some:
+        return failure(described(wrong.value) + " can not be escaped for shell")
+    return Ok(value.String(string.join([shellWord(item) for item in items], " ")))
+
+fn shellWord(given: value.Value) -> string:
+    match given:
+        case value.String(text): return "'" + text.replace("'", "'\\''") + "'"
+        case _: return toText(given)
+
+fn fromBase64(text: string) -> Result[value.Value, value.Value]:
+    content = beforePadding(text.bytes, 0)
+    if not all(sixBits(byte) is Some for byte in content):
+        return failure(described(value.String(text)) + " is not valid base64 data")
+    if len(content) % 4 == 1:
+        return failure(described(value.String(text)) + " trailing base64 byte found")
+    plain: bytes = [plainByte(content, i) for i in range(len(content) * 3 // 4)]
+    return Ok(value.String(repaired(plain)))
+
+fn sixBits(byte: int) -> Option[int]:
+    if 'A' <= byte <= 'Z':
+        return Some(byte - 'A')
+    if 'a' <= byte <= 'z':
+        return Some(byte - 'a' + 26)
+    if '0' <= byte <= '9':
+        return Some(byte - '0' + 52)
+    if byte == '+':
+        return Some(62)
+    return Some(63) if byte == '/' else None
+
+fn repaired(s: bytes) -> string:
+    return string.fromValid(s) if string.isText(s) else string.join(repairedFrom(s, 0), "")
+
+fn repairedFrom(s: bytes, at: int) -> List[string]:
+    decreases len(s) - at
+    if at < 0 or at >= len(s):
+        return []
+    end = characterEnd(s, at)
+    part = s[at:end]
+    first = string.fromValid(part) if string.isText(part) else char.fromValid(0xfffd).text()
+    return [first] + repairedFrom(s, end)
+
+fn characterEnd(s: bytes, at: int) -> end: int:
+    require 0 <= at < len(s)
+    ensure at < end <= len(s)
+    size = characterSize(s[at])
+    return len(s) if len(s) - at < size else continuationsEnd(s, at + 1, at + size)
+
+law brokenTextIsRepaired():
+    ensure characterEnd([0xe2, 0x82, 'a'], 0) == 2
+    ensure characterEnd([0xe9, 'a'], 0) == 2
+    ensure characterEnd([0xf4, 0x90, 0x80, 0x80], 0) == 4
+
+fn characterSize(byte: int) -> size: int:
+    ensure 1 <= size <= 4
+    if byte < 0xc2 or byte >= 0xf5:
+        return 1
+    if byte < 0xe0:
+        return 2
+    return 3 if byte < 0xf0 else 4
+
+fn continuationsEnd(s: bytes, at: int, end: int) -> stop: int:
+    decreases end - at
+    require 0 <= at <= end <= len(s)
+    ensure at <= stop <= end
+    if at < 0 or at >= end or at >= len(s) or not 0x80 <= s[at] < 0xc0:
+        return at
+    return continuationsEnd(s, at + 1, end)
+
+fn beforePadding(s: bytes, at: int) -> bytes:
+    decreases len(s) - at
+    if at < 0 or at >= len(s):
+        return s
+    return s[:at] if s[at] == '=' else beforePadding(s, at + 1)
+
+fn plainByte(content: bytes, i: int) -> byte: int:
+    ensure 0 <= byte < 256
+    at = i // 3 * 4
+    match i % 3:
+        case 0: return bitsAt(content, at) * 4 + bitsAt(content, at + 1) // 16
+        case 1: return bitsAt(content, at + 1) % 16 * 16 + bitsAt(content, at + 2) // 4
+        case _: return bitsAt(content, at + 2) % 4 * 64 + bitsAt(content, at + 3)
+
+law formatsAreWritten():
+    ensure uriByte(' ') == "%20"
+    ensure beforePadding("w6k=", 0) == "w6k"
+    ensure [plainByte("w6k", i) for i in range(2)] == [0xc3, 0xa9]
+    ensure uriBytes("%41b", 0) == Some("Ab")
+
+fn bitsAt(content: bytes, at: int) -> bits: int:
+    ensure 0 <= bits < 64
+    if at < 0 or at >= len(content):
+        return 0
+    found = sixBits(content[at])
+    return found.value if found is Some else 0
 
 fn membersOfFirst(items: List[value.Value], n: int) -> Result[List[value.Member], value.Value]:
     decreases n
@@ -275,7 +494,9 @@ fn index(given: value.Value, key: value.Value) -> Result[value.Value, value.Valu
 fn wholeOf(given: value.Value) -> n: int:
     ensure -largestInt - 1 <= n <= largestInt
     size = toFloat(given)
-    return 0 if size is None else whole(size.value)
+    if size is None:
+        return 0
+    return largestInt if f64.isNan(size.value) else whole(size.value)
 
 fn startsOf(items: List[value.Value], part: List[value.Value]) -> List[value.Value]:
     return [value.Number(f64(i)) for i in range(len(items)) if isPartAt(items, part, i)]
@@ -448,12 +669,63 @@ fn binary(
         case filter.MaxBy: return mostBy(a, b)
         case filter.GetPath: return getPath(a, b)
         case filter.DeletePaths: return deletePaths(a, b)
+        case filter.Indices: return indices(a, b)
+        case filter.Search: return search(a, b)
+        case filter.Power: return ofNumbers(a, b, fn(x, y) = math.pow(x, y))
+        case filter.AngleOf: return ofNumbers(a, b, fn(x, y) = math.atan2(x, y))
+        case filter.Smaller: return ofNumbers(a, b, fn(x, y) = y if f64.isNan(x) or y < x else x)
+        case filter.Larger: return ofNumbers(a, b, fn(x, y) = y if f64.isNan(x) or y > x else x)
+        case filter.FloatRemainder: return ofNumbers(a, b, fn(x, y) = math.mod(x, y))
+
+fn ofNumbers(
+    a: value.Value, b: value.Value, of: fn(f64, f64) -> f64
+) -> Result[value.Value, value.Value]:
+    x = toFloat(a)
+    y = toFloat(b)
+    if x is None:
+        return failure(described(a) + " number required")
+    if y is None:
+        return failure(described(b) + " number required")
+    return Ok(value.Number(of(x.value, y.value)))
 
 fn flatten(given: value.Value, depth: value.Value) -> Result[value.Value, value.Value]:
     if value.order(depth, value.Number(0.0)) is value.Before:
         return failure("flatten depth must not be negative")
     items = try valuesOf(given)
     return Ok(value.Array(flat(items, len(items), wholeOf(depth))))
+
+fn search(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Array(items):
+            place = searched(items, sought, 0, len(items))
+            return Ok(value.Number(f64(place)))
+        case _: return failure(described(given) + " cannot be searched from")
+
+fn searched(items: List[value.Value], sought: value.Value, from: int, to: int) -> int:
+    decreases to - from
+    if from < 0 or to > len(items) or from >= to:
+        return -1 - from
+    middle = from + (to - from - 1) // 2
+    match value.order(items[middle], sought):
+        case value.Same: return middle
+        case value.Before: return searched(items, sought, middle + 1, to)
+        case value.After: return searched(items, sought, from, middle)
+
+fn indices(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
+    match (given, sought):
+        case(value.Null, _): return Ok(value.Null)
+        case(value.String(text), value.String(part)):
+            return Ok(value.Array(textPlaces(text.chars(), part.chars())))
+        case(value.Array(items), value.Array(part)): return Ok(value.Array(startsOf(items, part)))
+        case(value.Array(items), _): return Ok(value.Array(startsOf(items, [sought])))
+        case _: return index(given, sought)
+
+fn textPlaces(text: List[char], part: List[char]) -> List[value.Value]:
+    return [
+        value.Number(f64(i))
+        for i in range(len(text))
+        if 0 < len(part) <= len(text) - i and text[i:i + len(part)] == part
+    ]
 
 fn getPath(given: value.Value, path: value.Value) -> Result[value.Value, value.Value]:
     match path:
@@ -567,7 +839,9 @@ fn startOf(given: value.Value, count: int) -> at: int:
 fn endOf(given: value.Value, count: int) -> at: int:
     ensure 0 <= count implies 0 <= at <= count
     size = toFloat(given)
-    return max(count, 0) if size is None else within(whole(f64.ceil(size.value)), count)
+    if size is None or f64.isNan(size.value):
+        return max(count, 0)
+    return within(whole(f64.ceil(size.value)), count)
 
 fn firstWrong(keys: List[value.Value], i: int, areNames: bool) -> Option[value.Value]:
     decreases len(keys) - i
@@ -608,10 +882,10 @@ fn withPart(
             return Ok(value.Object([value.Member(name, part)]))
         case(value.Object(members), value.String(name)):
             return Ok(value.Object(value.put(members, name, part)))
-        case(value.Null, value.Number(_) | value.Literal(_)):
-            return withItem([], wholeOf(key), part)
-        case(value.Array(items), value.Number(_) | value.Literal(_)):
-            return withItem(items, wholeOf(key), part)
+        case(value.Null | value.Array(_), value.Number(_) | value.Literal(_)):
+            if isFloat(key, fn(x) = f64.isNan(x)):
+                return failure("Cannot set array element at NaN index")
+            return withItem(given.items if given is value.Array else [], wholeOf(key), part)
         case(value.Null, value.Object(bounds)): return withSlice([], bounds, part)
         case(value.Array(items), value.Object(bounds)): return withSlice(items, bounds, part)
         case(value.String(_), value.Object(_)): return failure("Cannot update string slices")
@@ -680,7 +954,7 @@ fn remainder(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]
     if x is None or y is None:
         return refused(a, b, "divided (remainder)")
     if f64.isNan(x.value) or f64.isNan(y.value):
-        return Ok(value.Null)
+        return Ok(value.Number(x.value + y.value))
     n = whole(x.value)
     by = distance(whole(y.value))
     if by <= 0:
@@ -830,6 +1104,8 @@ fn shortened(text: string) -> string:
     content = text.bytes
     if len(content) <= mostShown:
         return text
+    if not content[len(content) - 1] in closing:
+        return textOf(content[:characterStart(content, mostShown - 3)]) + "..."
     return textOf(content[:characterStart(content, mostShown - 4)])
         + "..."
         + textOf(content[len(content) - 1:])

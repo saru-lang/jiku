@@ -104,7 +104,7 @@ impl remainder(a: value.Value, b: value.Value) -> Result[value.Value, value.Valu
     if x is None or y is None:
         return refused(a, b, "divided (remainder)")
     if f64.isNan(x.value) or f64.isNan(y.value):
-        return Ok(value.Null)
+        return Ok(value.Number(x.value + y.value))
     n = whole(x.value)
     ny = whole(y.value)
     if ny == 0:

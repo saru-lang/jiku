@@ -1,5 +1,12 @@
 use value
 
+impl toBoolean(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Bool(_): return Ok(given.clone())
+        case value.String("true"): return Ok(value.Bool(true))
+        case value.String("false"): return Ok(value.Bool(false))
+        case _: return failure(described(given) + " cannot be parsed as a boolean")
+
 impl keys(given: value.Value, areSorted: bool) -> Result[value.Value, value.Value]:
     match given:
         case value.Array(items):
@@ -96,6 +103,24 @@ impl valuesOf(given: value.Value) -> Result[List[value.Value], value.Value]:
         case value.Array(items): return Ok(items.list().clone())
         case value.Object(members): return Ok([m.value.clone() for m in members.list()])
         case _: return Err(value.String("Cannot iterate over " + described(given)))
+
+impl search(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Array(items):
+            place = searched(items.list(), sought, 0, len(items.list()))
+            return Ok(value.Number(f64(place)))
+        case _: return failure(described(given) + " cannot be searched from")
+
+impl indices(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
+    match (given, sought):
+        case(value.Null, _): return Ok(value.Null)
+        case(value.String(text), value.String(part)):
+            return Ok(value.Array(value.Items.of(textPlaces(text.chars(), part.chars()))))
+        case(value.Array(items), value.Array(part)):
+            return Ok(value.Array(value.Items.of(startsOf(items.list(), part.list()))))
+        case(value.Array(items), _):
+            return Ok(value.Array(value.Items.of(startsOf(items.list(), [sought.clone()]))))
+        case _: return index(given, sought)
 
 impl hasKey(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
     match given:
