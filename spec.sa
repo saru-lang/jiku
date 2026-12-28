@@ -19,7 +19,7 @@ type Options(
     hasExitStatus: bool,
     style: value.Style,
     variables: evaluation.Variables
-)
+) implements Clone
 
 type Misuse = UnknownOption(option: bytes)
     | MissingName(option: bytes)

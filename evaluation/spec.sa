@@ -6,20 +6,20 @@ const longestRange = 100_000_000
 const mostCalls = 1_000_000_000
 const deepestRuns = 1000
 
-pub type Outcome(values: List[value.Value], failure: Option[value.Value])
+pub type Outcome(values: List[value.Value], failure: Option[value.Value]) implements Clone
 
 pub type Variables = Map[string, value.Value]
 
-pub type Scope(values: Values, functions: Functions, calls: int, depth: int)
+pub type Scope(values: Values, functions: Functions, calls: int, depth: int) implements Clone
 
-type Values = Map[string, value.Value]:
+type Values = Map[string, value.Value] implements Clone:
     fn of(values: Map[string, value.Value]) -> Values:
         ensure result == values
 
     fn map(self) -> Map[string, value.Value]:
         ensure result == self
 
-type Functions = List[Function]:
+type Functions = List[Function] implements Clone:
     fn of(functions: List[Function]) -> Functions:
         ensure result == functions
 
@@ -28,14 +28,14 @@ type Functions = List[Function]:
 
 pub type Function(
     name: string, parameters: List[string], body: filter.Part, scope: Scope, isArgument: bool
-)
+) implements Clone
 
 type Turn = Done(found: Outcome)
     | Next(given: List[value.Value], now: filter.Part, value: value.Value, here: Scope)
 
 type Steps(outcome: Outcome, state: value.Value)
 
-type Place(path: List[value.Value], given: value.Value, isPath: bool)
+type Place(path: List[value.Value], given: value.Value, isPath: bool) implements Clone
 
 type Places(found: List[Place], failure: Option[value.Value])
 

@@ -13,7 +13,7 @@ pub type Value = Null
         | Literal(digits: string)
         | String(text: string)
         | Array(items: Items)
-        | Object(members: Members) implements json.Parsed:
+        | Object(members: Members) implements Clone, json.Parsed:
     fn fromNull() -> Value:
         return Null
 
@@ -41,7 +41,7 @@ pub type Value = Null
     fn finished(self) -> Value:
         return self
 
-type Items = List[Value]:
+type Items = List[Value] implements Clone:
     fn of(items: List[Value]) -> Items:
         ensure result == items
 
@@ -54,7 +54,7 @@ type Items = List[Value]:
     fn add(mut self, item: Value):
         ensure self == old(self) + [item]
 
-type Members = Map[string, Value]:
+type Members = Map[string, Value] implements Clone:
     fn of(members: Map[string, Value]) -> Members:
         ensure result == members
 
@@ -69,7 +69,7 @@ type Members = Map[string, Value]:
 
 pub type Next = End | Found(value: Value, end: int) | Malformed(at: int)
 
-pub type Style(indent: Option[string], isSorted: bool, isAscii: bool)
+pub type Style(indent: Option[string], isSorted: bool, isAscii: bool) implements Clone
 
 pub type Order = Before | Same | After
 

@@ -11,7 +11,7 @@ const mostShown = 29
 const closing: bytes = "\"]}"
 const smallestNormal = 2.2250738585072014e-308
 
-type Entry(key: value.Value, item: value.Value)
+type Entry(key: value.Value, item: value.Value) implements Clone
 
 type Trimmed(whole: value.Value, dropped: List[value.Value])
 
