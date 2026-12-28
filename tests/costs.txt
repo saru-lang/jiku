@@ -7,8 +7,8 @@
 2000	-	reduce range(N) as $i ([range(N)]; .[$i] |= . + 1)
 2000	-	reduce range(N) as $i ({a: []}; .a[$i] = $i)
 2000	-	reduce range(N) as $i ({a: {}}; .a["\($i)"] = $i)
-2000	-	reduce range(N) as $i ({a: []}; .a += [$i])	#21
-2000	-	reduce range(N) as $i ({a: []}; .a |= . + [$i])	#21
+2000	-	reduce range(N) as $i ({a: []}; .a += [$i])
+2000	-	reduce range(N) as $i ({a: []}; .a |= . + [$i])
 2000	-	reduce range(N) as $i (""; . + "abc")
 10000	-	reduce range(N) as $i (0; . + $i)
 2000	-	foreach range(N) as $i ([]; .[$i] = $i; length)
@@ -34,3 +34,6 @@
 20000	"abcdefghij" * N	ascii_upcase | length
 20000	"abcdefghij" * N	split("e") | length
 20000	"abcdefghij" * N	explode | implode | length
+2000	-	reduce range(N) as $i ({}; .["\($i % 10)"] += [$i])
+2000	-	reduce range(N) as $i ({a: ""}; .a += "abc")	saru-lang/saru#522
+2000	-	reduce range(N) as $i ({a: {b: [[]]}}; .a.b[0] |= . + [$i])
