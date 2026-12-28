@@ -1,0 +1,11 @@
+use std::os
+
+fn main(args: List[bytes]) -> int:
+    one = Constant(1)
+    program = Pipe(Comma(one.clone(), Constant(5)), Larger(Comma(Identity, Constant(3)), Identity))
+    mut out: string = ""
+    for given in answers(program, 0):
+        out.appendInt(given)
+        out.append(" ")
+    out.appendInt(len(args))
+    return 0 if os.stdout().write(out) is Ok else 1

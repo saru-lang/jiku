@@ -1,0 +1,228 @@
+impl run(program: Filter, input: int) -> List[int]:
+    decreases size(program), 0, 0
+    match program:
+        case Identity: return [input]
+        case Constant(given): return [given]
+        case Comma(first, second):
+            mut out = run(first, input)
+            out.append(run(second, input))
+            return out
+        case Pipe(first, second):
+            found = run(first, input)
+            return through(second, found, len(found))
+        case Larger(left, right):
+            rights = run(right, input)
+            return largerOf(run(left, input), rights, len(rights))
+
+impl through(program: Filter, values: List[int], n: int) -> List[int]:
+    decreases size(program), 1, n
+    if n <= 0 or n > len(values):
+        return []
+    mut out = through(program, values, n - 1)
+    out.append(run(program, values[n - 1]))
+    return out
+
+impl largerOf(lefts: List[int], rights: List[int], n: int) -> List[int]:
+    decreases n
+    if n <= 0 or n > len(rights):
+        return []
+    mut out = largerOf(lefts, rights, n - 1)
+    out.append([max(a, rights[n - 1]) for a in lefts])
+    return out
+
+fn answers(program: Filter, input: int) -> List[int]:
+    ensure result == run(program, input)
+    mut work = [Run(program.clone(), input, Share(End))]
+    mut out: List[int] = []
+    proof:
+        onwardEnds(run(program, input), len(run(program, input)))
+    for _ in range(1_000_000_000_000_000_000):
+        invariant out + meaningOf(work, len(work)) == run(program, input)
+        if len(work) == 0:
+            return out
+        step(mut work, mut out)
+    return run(program, input)
+
+lemma onwardEnds(values: List[int], n: int):
+    require 0 <= n <= len(values)
+    ensure onwardAll(End, values, n) == values[:n]
+    decreases n
+    pass
+
+fn step(mut work: List[Task], mut out: List[int]):
+    require len(work) > 0
+    ensure out + meaningOf(work, len(work)) == old(out) + meaningOf(old(work), len(old(work)))
+    proof:
+        before = work
+    task = work.pop()
+    proof:
+        samePrefix(before, work, len(work))
+        assert meaningOf(before, len(before)) == meaning(task) + meaningOf(work, len(work))
+    match move task:
+        case Give(given, next):
+            if next.value is End:
+                out.push(given)
+            else:
+                deliver(mut work, given, next.value)
+        case Run(program, input, next): start(mut work, program, input, next)
+
+lemma samePrefix(a: List[Task], b: List[Task], n: int):
+    require 0 <= n <= len(a) and n <= len(b)
+    require a[:n] == b[:n]
+    ensure meaningOf(a, n) == meaningOf(b, n)
+    decreases n
+    pass
+
+fn deliver(mut work: List[Task], given: int, next: Next):
+    ensure meaningOf(work, len(work)) == onward(next, given) + meaningOf(old(work), len(old(work)))
+    match next:
+        case End: push(mut work, Give(given, Share(End)))
+        case PipeTo(second, more): push(mut work, Run(second.clone(), given, more.clone()))
+        case LeftOf(left, input, more): deliverRight(mut work, left, input, given, more)
+        case RightIs(right, more): push(mut work, Give(max(given, right), more.clone()))
+
+fn push(mut work: List[Task], move task: Task):
+    ensure meaningOf(work, len(work)) == meaning(task) + meaningOf(old(work), len(old(work)))
+    proof:
+        before = work
+    work.push(task)
+    proof:
+        samePrefix(before, work, len(before))
+
+fn deliverRight(mut work: List[Task], left: Filter, input: int, given: int, next: Share[Next]):
+    ensure meaningOf(work, len(work))
+        == onward(LeftOf(left, input, next), given) + meaningOf(old(work), len(old(work)))
+    proof:
+        leftMeans(left, input, given, next)
+    push(mut work, Run(left.clone(), input, Share(RightIs(given, next.clone()))))
+
+lemma leftMeans(left: Filter, input: int, given: int, next: Share[Next]):
+    ensure onward(LeftOf(left, input, next), given)
+        == meaning(Run(left, input, Share(RightIs(given, next))))
+    assert RightIs(given, next) == RightIs(given, Share(next.value))
+    lefts = run(left, input)
+    rightIs(next.value, given, lefts, len(lefts))
+
+lemma rightIs(next: Next, right: int, values: List[int], n: int):
+    require 0 <= n <= len(values)
+    ensure onwardAll(RightIs(right, Share(next)), values, n)
+        == onwardAll(next, [max(a, right) for a in values], n)
+    decreases n
+    pass
+
+fn start(mut work: List[Task], move program: Filter, input: int, move next: Share[Next]):
+    ensure meaningOf(work, len(work))
+        == meaning(Run(program, input, next)) + meaningOf(old(work), len(old(work)))
+    match move program:
+        case Identity: startGiven(mut work, Identity, input, input, next)
+        case Constant(given): startGiven(mut work, Constant(given), input, given, next)
+        case Comma(first, second): startComma(mut work, first, second, input, next)
+        case Pipe(first, second): startPipe(mut work, first, second, input, next)
+        case Larger(left, right): startLarger(mut work, left, right, input, next)
+
+fn startGiven(
+    mut work: List[Task], ghost program: Filter, input: int, given: int, move next: Share[Next]
+):
+    require run(program, input) == [given]
+    ensure meaningOf(work, len(work))
+        == meaning(Run(program, input, next)) + meaningOf(old(work), len(old(work)))
+    push(mut work, Give(given, next))
+
+fn startComma(
+    mut work: List[Task],
+    move first: Filter,
+    move second: Filter,
+    input: int,
+    move next: Share[Next]
+):
+    ensure meaningOf(work, len(work))
+        == meaning(Run(Comma(first, second), input, next)) + meaningOf(old(work), len(old(work)))
+    proof:
+        commaMeans(first, second, input, next.value)
+    push(mut work, Run(second, input, next.clone()))
+    push(mut work, Run(first, input, next))
+
+lemma commaMeans(first: Filter, second: Filter, input: int, next: Next):
+    ensure meaning(Run(Comma(first, second), input, Share(next)))
+        == meaning(Run(first, input, Share(next))) + meaning(Run(second, input, Share(next)))
+    onwardJoined(next, run(first, input), run(second, input), len(run(second, input)))
+    assert run(Comma(first, second), input) == run(first, input) + run(second, input)
+
+lemma onwardJoined(next: Next, a: List[int], b: List[int], n: int):
+    require 0 <= n <= len(b)
+    ensure onwardAll(next, a + b, len(a) + n) == onwardAll(next, a, len(a)) + onwardAll(next, b, n)
+    decreases n
+    if n == 0:
+        onwardPrefix(next, a + b, a, len(a))
+    pass
+
+lemma onwardPrefix(next: Next, a: List[int], b: List[int], n: int):
+    require 0 <= n <= len(a) and n <= len(b)
+    require a[:n] == b[:n]
+    ensure onwardAll(next, a, n) == onwardAll(next, b, n)
+    decreases n
+    pass
+
+fn startPipe(
+    mut work: List[Task],
+    move first: Filter,
+    move second: Filter,
+    input: int,
+    move next: Share[Next]
+):
+    ensure meaningOf(work, len(work))
+        == meaning(Run(Pipe(first, second), input, next)) + meaningOf(old(work), len(old(work)))
+    proof:
+        pipeMeans(first, second, input, next)
+    push(mut work, Run(first, input, Share(PipeTo(second, next))))
+
+lemma pipeMeans(first: Filter, second: Filter, input: int, next: Share[Next]):
+    ensure meaning(Run(Pipe(first, second), input, next))
+        == meaning(Run(first, input, Share(PipeTo(second, next))))
+    assert PipeTo(second, next) == PipeTo(second, Share(next.value))
+    found = run(first, input)
+    pipeTo(second, next.value, found, len(found))
+    assert run(Pipe(first, second), input) == through(second, found, len(found))
+
+lemma pipeTo(second: Filter, next: Next, values: List[int], n: int):
+    require 0 <= n <= len(values)
+    ensure onwardAll(PipeTo(second, Share(next)), values, n)
+        == onwardAll(next, through(second, values, n), len(through(second, values, n)))
+    decreases n
+    if n > 0:
+        found = run(second, values[n - 1])
+        pipeTo(second, next, values, n - 1)
+        onwardJoined(next, through(second, values, n - 1), found, len(found))
+
+fn startLarger(
+    mut work: List[Task], move left: Filter, move right: Filter, input: int, move next: Share[Next]
+):
+    ensure meaningOf(work, len(work))
+        == meaning(Run(Larger(left, right), input, next)) + meaningOf(old(work), len(old(work)))
+    proof:
+        largerMeans(left, right, input, next)
+    push(mut work, Run(right, input, Share(LeftOf(left, input, next))))
+
+lemma largerMeans(left: Filter, right: Filter, input: int, next: Share[Next]):
+    ensure meaning(Run(Larger(left, right), input, next))
+        == meaning(Run(right, input, Share(LeftOf(left, input, next))))
+    assert LeftOf(left, input, next) == LeftOf(left, input, Share(next.value))
+    rights = run(right, input)
+    leftOf(left, input, next.value, rights, len(rights))
+    assert run(Larger(left, right), input) == largerOf(run(left, input), rights, len(rights))
+
+lemma leftOf(left: Filter, input: int, next: Next, rights: List[int], n: int):
+    require 0 <= n <= len(rights)
+    ensure onwardAll(LeftOf(left, input, Share(next)), rights, n)
+        == onwardAll(
+            next, largerOf(run(left, input), rights, n), len(largerOf(run(left, input), rights, n))
+        )
+    decreases n
+    if n > 0:
+        found = [max(a, rights[n - 1]) for a in run(left, input)]
+        leftOf(left, input, next, rights, n - 1)
+        onwardJoined(next, largerOf(run(left, input), rights, n - 1), found, len(found))
+        assert largerOf(run(left, input), rights, n)
+            == largerOf(run(left, input), rights, n - 1) + found
+        assert onward(LeftOf(left, input, Share(next)), rights[n - 1])
+            == onwardAll(next, found, len(found))

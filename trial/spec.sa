@@ -1,0 +1,69 @@
+type Filter = Identity
+    | Constant(value: int)
+    | Pipe(first: Filter, second: Filter)
+    | Comma(first: Filter, second: Filter)
+    | Larger(left: Filter, right: Filter)
+
+type Next = End
+    | PipeTo(second: Filter, next: Share[Next])
+    | LeftOf(left: Filter, input: int, next: Share[Next])
+    | RightIs(right: int, next: Share[Next])
+
+type Task = Run(program: Filter, input: int, next: Share[Next])
+    | Give(value: int, next: Share[Next])
+
+fn run(program: Filter, input: int) -> List[int]:
+    decreases size(program), 0, 0
+    match program:
+        case Identity: return [input]
+        case Constant(given): return [given]
+        case Comma(first, second): return run(first, input) + run(second, input)
+        case Pipe(first, second):
+            found = run(first, input)
+            return through(second, found, len(found))
+        case Larger(left, right):
+            rights = run(right, input)
+            return largerOf(run(left, input), rights, len(rights))
+
+fn through(program: Filter, values: List[int], n: int) -> List[int]:
+    decreases size(program), 1, n
+    if n <= 0 or n > len(values):
+        return []
+    return through(program, values, n - 1) + run(program, values[n - 1])
+
+fn largerOf(lefts: List[int], rights: List[int], n: int) -> List[int]:
+    decreases n
+    if n <= 0 or n > len(rights):
+        return []
+    return largerOf(lefts, rights, n - 1) + [max(a, rights[n - 1]) for a in lefts]
+
+fn meaningOf(work: List[Task], n: int) -> List[int]:
+    decreases n
+    if n <= 0 or n > len(work):
+        return []
+    return meaning(work[n - 1]) + meaningOf(work, n - 1)
+
+fn meaning(task: Task) -> List[int]:
+    match task:
+        case Run(program, input, next):
+            found = run(program, input)
+            return onwardAll(next.value, found, len(found))
+        case Give(given, next): return onward(next.value, given)
+
+fn onwardAll(next: Next, values: List[int], n: int) -> List[int]:
+    decreases size(next), 1, n
+    if n <= 0 or n > len(values):
+        return []
+    return onwardAll(next, values, n - 1) + onward(next, values[n - 1])
+
+fn onward(next: Next, given: int) -> List[int]:
+    decreases size(next), 0, 0
+    match next:
+        case End: return [given]
+        case PipeTo(second, more):
+            found = run(second, given)
+            return onwardAll(more.value, found, len(found))
+        case LeftOf(left, input, more):
+            found = [max(a, given) for a in run(left, input)]
+            return onwardAll(more.value, found, len(found))
+        case RightIs(right, more): return onward(more.value, max(given, right))
