@@ -102,7 +102,10 @@ impl indexed(source: Filter, key: Filter) -> Filter:
     row = Variable("*row")
     place = Binary(Index, Identity, Pipe(row.clone(), Unary(ToString, key.clone())))
     return Reduce(
-        source.clone(), "*row", Constant(value.Object(value.Members.of([]))), Update(place, row)
+        source.clone(),
+        "*row",
+        Constant(value.Object(value.Members.of(Map.new()))),
+        Update(place, row)
     )
 
 impl picked(move body: Filter) -> Filter:

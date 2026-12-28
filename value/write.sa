@@ -2,10 +2,7 @@ use std::encoding::json
 
 pub impl write(given: Value, style: Style) -> bytes:
     mut out: bytes = []
-    if style.isSorted:
-        appendWritten(mut out, withSortedNames(given), style, firstLine(style))
-    else:
-        appendWritten(mut out, given, style, firstLine(style))
+    appendWritten(mut out, given, style, firstLine(style))
     return out
 
 fn appendWritten(mut out: bytes, given: Value, style: Style, start: bytes):
@@ -35,12 +32,16 @@ fn appendWritten(mut out: bytes, given: Value, style: Style, start: bytes):
                 out.append(start)
                 out.append("]")
         case Object(members):
-            if len(members.list()) == 0:
+            if len(members.map()) == 0:
                 out.append("{}")
             else:
                 out.append("{")
                 inner = deeper(start, style)
-                appendMembers(mut out, members.list(), len(members.list()), style, inner)
+                if style.isSorted:
+                    names = sortedNames(members.map())
+                    out.append(namesWritten(members.map(), names, len(names), style, inner))
+                else:
+                    appendMembers(mut out, members.map(), len(members.map()), style, inner)
                 out.append(start)
                 out.append("}")
 
@@ -216,11 +217,12 @@ lemma itemsWrittenStep(items: List[Value], i: int, style: Style, start: bytes):
             + written(items[i], style, start)
     pass
 
-fn appendMembers(mut out: bytes, members: List[Member], n: int, style: Style, start: bytes):
+fn appendMembers(mut out: bytes, members: Map[string, Value], n: int, style: Style, start: bytes):
     ensure out == old(out) + membersWritten(members, n, style, start)
     decreases size(members), 0, max(n, 0)
     if n <= 0 or n > len(members):
         return
+    entries = members.entries()
     mut i = 0
     while i < n:
         invariant i <= n and i <= len(members)
@@ -228,31 +230,86 @@ fn appendMembers(mut out: bytes, members: List[Member], n: int, style: Style, st
         decreases n - i
         proof:
             membersWrittenStep(members, i, style, start)
+            assert entries[i] == members[i]
         if i > 0:
             out.append(",")
         out.append(start)
-        appendQuoted(mut out, members[i].name, style.isAscii)
+        appendQuoted(mut out, entries[i].key, style.isAscii)
         if style.indent is None:
             out.append(":")
         else:
             out.append(": ")
-        appendWritten(mut out, members[i].value, style, start)
+        appendWritten(mut out, entries[i].value, style, start)
         i += 1
 
-lemma membersWrittenStep(members: List[Member], i: int, style: Style, start: bytes):
+lemma membersWrittenStep(members: Map[string, Value], i: int, style: Style, start: bytes):
     require 0 <= i and i < len(members)
     ensure membersWritten(members, i + 1, style, start)
         == membersWritten(members, i, style, start)
-            + ("," if i > 0 else "")
-            + start
-            + quoted(members[i].name, style.isAscii)
-            + (":" if style.indent is None else ": ")
+            + memberWritten(members[i].key, i + 1, style, start)
             + written(members[i].value, style, start)
     pass
 
 impl written(given: Value, style: Style, start: bytes) -> bytes:
+    decreases size(given) + 1, 1, 0
     mut out: bytes = []
     appendWritten(mut out, given, style, start)
+    return out
+
+impl namesWritten(
+    members: Map[string, Value], names: List[string], n: int, style: Style, start: bytes
+) -> bytes:
+    decreases size(members), 0, n
+    if n <= 0 or n > len(names):
+        return ""
+    mut out: bytes = []
+    mut i = 0
+    while i < n:
+        invariant i <= n and i <= len(names)
+        invariant out == namesWritten(members, names, i, style, start)
+        decreases n - i
+        last = members.get(names[i])
+        if last is Some:
+            proof:
+                namesWrittenSome(members, names, i, style, start)
+            out.append(memberWritten(names[i], i + 1, style, start))
+            out.append(written(last.value, style, start))
+        else:
+            proof:
+                namesWrittenNone(members, names, i, style, start)
+        i += 1
+    return out
+
+lemma namesWrittenSome(
+    members: Map[string, Value], names: List[string], i: int, style: Style, start: bytes
+):
+    require 0 <= i and i < len(names)
+    require members.get(names[i]) is Some
+    ensure namesWritten(members, names, i + 1, style, start)
+        == namesWritten(members, names, i, style, start)
+            + memberWritten(names[i], i + 1, style, start)
+            + written(members.get(names[i]).value, style, start)
+    pass
+
+lemma namesWrittenNone(
+    members: Map[string, Value], names: List[string], i: int, style: Style, start: bytes
+):
+    require 0 <= i and i < len(names)
+    require members.get(names[i]) is None
+    ensure namesWritten(members, names, i + 1, style, start)
+        == namesWritten(members, names, i, style, start)
+    pass
+
+impl memberWritten(name: string, n: int, style: Style, start: bytes) -> bytes:
+    mut out: bytes = []
+    if n > 1:
+        out.append(",")
+    out.append(start)
+    appendQuoted(mut out, name, style.isAscii)
+    if style.indent is None:
+        out.append(":")
+    else:
+        out.append(": ")
     return out
 
 impl itemsWritten(items: List[Value], n: int, style: Style, start: bytes) -> bytes:
@@ -265,7 +322,7 @@ impl deeper(start: bytes, style: Style) -> bytes:
         return start.clone()
     return f"{start}{style.indent.value}"
 
-impl membersWritten(members: List[Member], n: int, style: Style, start: bytes) -> bytes:
+impl membersWritten(members: Map[string, Value], n: int, style: Style, start: bytes) -> bytes:
     mut out: bytes = []
     appendMembers(mut out, members, n, style, start)
     return out

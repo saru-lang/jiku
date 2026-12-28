@@ -266,13 +266,15 @@ fn placesOfItems(path: List[value.Value], items: List[value.Value], n: int) -> L
     return placesOfItems(path, items, n - 1)
         + placesWithin(path + [value.Number(f64(n - 1))], items[n - 1])
 
-fn placesOfMembers(path: List[value.Value], members: List[value.Member], n: int) -> List[Place]:
+fn placesOfMembers(
+    path: List[value.Value], members: Map[string, value.Value], n: int
+) -> List[Place]:
     decreases size(members), 0, n
     if n <= 0 or n > len(members):
         return []
     last = members[n - 1]
     return placesOfMembers(path, members, n - 1)
-        + placesWithin(path + [value.String(last.name)], last.value)
+        + placesWithin(path + [value.String(last.key)], last.value)
 
 fn eachPlace(from: Places, step: fn(Place) -> Places) -> Places:
     return placesFollowed(
@@ -310,7 +312,7 @@ fn partsOf(at: Place) -> Places:
             return Places(found, None)
         case value.Object(members):
             return Places(
-                [Place(at.path + [value.String(m.name)], m.value, true) for m in members], None
+                [Place(at.path + [value.String(m.key)], m.value, true) for m in members], None
             )
         case _:
             return Places(
@@ -334,11 +336,7 @@ fn placeAlong(at: Place, path: value.Value) -> Places:
 
 fn boundsOf(starts: Outcome, ends: Outcome) -> Outcome:
     return each(
-        starts,
-        fn(start) = each(
-            ends,
-            fn(end) = one(value.Object([value.Member("start", start), value.Member("end", end)]))
-        )
+        starts, fn(start) = each(ends, fn(end) = one(value.pairOf("start", start, "end", end)))
     )
 
 fn placesLimited(count: value.Value, found: Places) -> Places:
@@ -402,7 +400,7 @@ fn descendantsOfItems(items: List[value.Value], n: int) -> List[value.Value]:
         return []
     return descendantsOfItems(items, n - 1) + descendants(items[n - 1])
 
-fn descendantsOfMembers(members: List[value.Member], n: int) -> List[value.Value]:
+fn descendantsOfMembers(members: Map[string, value.Value], n: int) -> List[value.Value]:
     decreases size(members), 0, n
     if n <= 0 or n > len(members):
         return []
@@ -427,7 +425,7 @@ fn withMember(
 ) -> Result[value.Value, value.Value]:
     match (object, key):
         case(value.Object(members), value.String(name)):
-            return Ok(value.Object(value.put(members, name, given)))
+            return Ok(value.Object(members.put(name, given)))
         case _:
             return functions.failure("Cannot use " + functions.described(key) + " as object key")
 

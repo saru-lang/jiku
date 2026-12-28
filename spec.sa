@@ -18,7 +18,7 @@ type Options(
     isJoined: bool,
     hasExitStatus: bool,
     style: value.Style,
-    variables: List[value.Member]
+    variables: evaluation.Variables
 )
 
 type Misuse = UnknownOption(option: bytes)
@@ -74,7 +74,7 @@ fn commandFrom(args: List[bytes], options: Options, before: List[bytes]) -> Resu
         if len(args) < 3:
             return Err(MissingName(args[0]))
         given = try variable(args[0], args[1], args[2])
-        known = withFirst(options.variables, given)
+        known = withFirst(options.variables, given.key, given.value)
         return commandFrom(args[3:], options.with(variables = known), before)
     if args[0] == "--indent":
         if len(args) < 2:
@@ -84,23 +84,27 @@ fn commandFrom(args: List[bytes], options: Options, before: List[bytes]) -> Resu
         return commandFrom(args[1:], try withOption(options, args[0]), before)
     return commandFrom(args[1:], options, before + [args[0]])
 
-fn withFirst(variables: List[value.Member], given: value.Member) -> List[value.Member]:
-    return variables if any(m.name == given.name for m in variables) else variables + [given]
+fn withFirst(
+    variables: evaluation.Variables, name: string, given: value.Value
+) -> evaluation.Variables:
+    return variables if variables.has(name) else variables.put(name, given)
 
 fn isOption(arg: bytes) -> bool:
     return len(arg) > 1
         and arg[0] == '-'
         and (arg[1] == '-' or 'a' <= arg[1] <= 'z' or 'A' <= arg[1] <= 'Z')
 
-fn variable(option: bytes, name: bytes, text: bytes) -> Result[value.Member, Misuse]:
+fn variable(
+    option: bytes, name: bytes, text: bytes
+) -> Result[Map.Entry[string, value.Value], Misuse]:
     if not string.isText(name) or not string.isText(text):
         return Err(NoText(option))
     if option == "--arg":
-        return Ok(value.Member(string.fromValid(name), value.String(string.fromValid(text))))
+        return Ok(Map.Entry(string.fromValid(name), value.String(string.fromValid(text))))
     match value.next(text, 0):
         case value.Found(given, end):
             if value.next(text, end) is value.End:
-                return Ok(value.Member(string.fromValid(name), given))
+                return Ok(Map.Entry(string.fromValid(name), given))
             return Err(NoJson(option))
         case _: return Err(NoJson(option))
 
@@ -237,20 +241,13 @@ fn unreadable(at: int) -> Reply:
     return Reply("", Ending("jiku: parse error at byte " + at.decimal() + "\n", None, Failed))
 
 fn answer(program: filter.Filter, options: Options, input: value.Value) -> Reply:
-    found = evaluation.run(program, input, known(options.variables))
+    found = evaluation.run(program, input, options.variables)
     count = len(found.values)
     last = Some(found.values[count - 1]) if count > 0 else None
     output = written(found.values, count, options)
     if found.failure is None:
         return Reply(output, Ending("", last, Finished))
     return Reply(output, Ending(failureText(found.failure.value), last, Failed))
-
-fn known(variables: List[value.Member]) -> evaluation.Variables:
-    decreases len(variables)
-    n = len(variables)
-    if n == 0:
-        return []
-    return known(variables[:n - 1]).put(variables[n - 1].name, variables[n - 1].value)
 
 fn written(values: List[value.Value], n: int, options: Options) -> bytes:
     decreases n

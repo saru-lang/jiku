@@ -17,19 +17,19 @@ pub impl Items:
         self.shared.value.push(item)
 
 pub impl Members:
-    shared: Shared[List[Member]]
+    shared: Shared[Map[string, Value]]
 
     represents self.shared.value
 
-    pub impl of(move items: List[Member]) -> Members:
-        return Members(Shared.new(items))
+    pub impl of(move members: Map[string, Value]) -> Members:
+        return Members(Shared.new(members))
 
-    pub impl list(self) -> view List[Member]:
+    pub impl map(self) -> view Map[string, Value]:
         return self.shared.value
 
-    pub impl taken(move self) -> List[Member]:
+    pub impl taken(move self) -> Map[string, Value]:
         mut whole = self
-        return whole.shared.value.replace([])
+        return whole.shared.value.replace(Map.new())
 
-    pub impl add(mut self, move member: Member):
-        self.shared.value.push(member)
+    pub impl put(mut self, name: string, move value: Value):
+        self.shared.value.put(name, value)
