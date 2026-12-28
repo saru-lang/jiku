@@ -21,7 +21,7 @@ impl length(given: value.Value) -> Result[value.Value, value.Value]:
             return Ok(given.clone())
         case value.String(text): return Ok(numberOf(text.countChars()))
         case value.Array(items): return Ok(numberOf(len(items.list())))
-        case value.Object(members): return Ok(numberOf(len(members)))
+        case value.Object(members): return Ok(numberOf(len(members.list())))
 
 impl absolute(given: value.Value) -> Result[value.Value, value.Value]:
     if value.order(given, value.Number(0.0)) is value.Before:
@@ -33,7 +33,11 @@ impl times(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
         case value.Object(ms):
             match b:
                 case value.Object(ns):
-                    return Ok(value.Object(mergedFirst(ms, ns, len(ns))))
+                    return Ok(
+                        value.Object(
+                            value.Members.of(mergedFirst(ms.list(), ns.list(), len(ns.list())))
+                        )
+                    )
                 case value.String(text):
                     count = toFloat(a)
                     if count is None:

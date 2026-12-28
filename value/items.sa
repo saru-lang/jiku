@@ -15,3 +15,21 @@ pub impl Items:
 
     pub impl add(mut self, move item: Value):
         self.shared.value.push(item)
+
+pub impl Members:
+    shared: Share[List[Member]]
+
+    represents self.shared.value
+
+    pub impl of(move items: List[Member]) -> Members:
+        return Members(Share(items))
+
+    pub impl list(self) -> view List[Member]:
+        return self.shared.value
+
+    pub impl taken(move self) -> List[Member]:
+        mut whole = self
+        return whole.shared.value.replace([])
+
+    pub impl add(mut self, move member: Member):
+        self.shared.value.push(member)

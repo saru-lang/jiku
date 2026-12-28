@@ -89,8 +89,8 @@ impl orderOfSorted(a: Value, b: Value) -> Order:
         case Object(ms):
             match b:
                 case Object(ns):
-                    names = orderOfNames(ms, ns, 0)
-                    return orderOfMembers(ms, ns, 0) if names is Same else names
+                    names = orderOfNames(ms.list(), ns.list(), 0)
+                    return orderOfMembers(ms.list(), ns.list(), 0) if names is Same else names
                 case _: return orderOfNumbers(a, b)
         case _: return orderOfNumbers(a, b)
 
@@ -119,6 +119,10 @@ impl withSortedNames(given: Value) -> Value:
         case Array(items): return Array(Items.of([withSortedNames(x) for x in items.list()]))
         case Object(members):
             return Object(
-                sorted([Member(m.name.clone(), withSortedNames(m.value)) for m in members])
+                Members.of(
+                    sorted(
+                        [Member(m.name.clone(), withSortedNames(m.value)) for m in members.list()]
+                    )
+                )
             )
         case _: return given.clone()

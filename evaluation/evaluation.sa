@@ -139,7 +139,7 @@ pub impl built(
 ) -> Outcome:
     decreases size(members), 1, n
     if n <= 0 or n > len(members):
-        return one(value.Object([]))
+        return one(value.Object(value.Members.of([])))
     pair: view filter.Pair = members[n - 1]
     proof:
         assert size(pair.key) < size(members)
@@ -169,7 +169,8 @@ pub impl descendants(given: value.Value) -> List[value.Value]:
     mut out: List[value.Value] = [given.clone()]
     match given:
         case value.Array(items): out.append(descendantsOfItems(items.list(), len(items.list())))
-        case value.Object(members): out.append(descendantsOfMembers(members, len(members)))
+        case value.Object(members):
+            out.append(descendantsOfMembers(members.list(), len(members.list())))
         case _: pass
     return out
 
@@ -233,7 +234,13 @@ pub impl withMember(
         case value.Object(members):
             match key:
                 case value.String(name):
-                    return Ok(value.Object(value.put(members.clone(), name.clone(), given.clone())))
+                    return Ok(
+                        value.Object(
+                            value.Members.of(
+                                value.put(members.list().clone(), name.clone(), given.clone())
+                            )
+                        )
+                    )
                 case _:
                     return functions.failure(
                         "Cannot use " + functions.described(key) + " as object key"
@@ -260,7 +267,7 @@ pub impl each(from: Outcome, step: fn(value.Value) -> Outcome) -> Outcome:
 pub impl itemsOf(given: value.Value) -> Outcome:
     match given:
         case value.Array(items): return Outcome(items.list().clone(), None)
-        case value.Object(members): return Outcome([m.value.clone() for m in members], None)
+        case value.Object(members): return Outcome([m.value.clone() for m in members.list()], None)
         case _:
             return outcome(functions.failure("Cannot iterate over " + functions.described(given)))
 

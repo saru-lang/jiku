@@ -1,5 +1,9 @@
 use value
 
+impl fromEntries(given: value.Value) -> Result[value.Value, value.Value]:
+    items = try valuesOf(given)
+    return Ok(value.Object(value.Members.of(value.joined(try membersOfFirst(items, len(items))))))
+
 impl sort(given: value.Value) -> Result[value.Value, value.Value]:
     match given:
         case value.Array(items): return Ok(value.Array(value.Items.of(inOrder(items.list()))))

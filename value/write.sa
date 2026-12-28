@@ -35,12 +35,12 @@ fn appendWritten(mut out: bytes, given: Value, style: Style, start: bytes):
                 out.append(start)
                 out.append("]")
         case Object(members):
-            if len(members) == 0:
+            if len(members.list()) == 0:
                 out.append("{}")
             else:
                 out.append("{")
                 inner = deeper(start, style)
-                appendMembers(mut out, members, len(members), style, inner)
+                appendMembers(mut out, members.list(), len(members.list()), style, inner)
                 out.append(start)
                 out.append("}")
 

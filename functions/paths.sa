@@ -140,7 +140,7 @@ impl withoutParts(
             wrong = firstWrong(keys, 0, true)
             if wrong is Some:
                 return failure("Cannot delete " + typeName(wrong.value) + " field of object")
-            return Ok(value.Object(withoutNames(members, keys)))
+            return Ok(value.Object(value.Members.of(withoutNames(members.taken(), keys))))
         case value.Array(items):
             wrong = firstWrong(keys, 0, false)
             if wrong is Some:
@@ -281,8 +281,8 @@ fn markKey(mut marks: List[bool], key: value.Value, count: int):
     ensure all(marks[i] == (old(marks)[i] or isPlaceOf(key, i, count)) for i in range(len(marks)))
     match key:
         case value.Object(bounds):
-            from = startOf(memberOr(bounds, "start", value.Null), count)
-            to = endOf(memberOr(bounds, "end", value.Null), count)
+            from = startOf(memberOr(bounds.list(), "start", value.Null), count)
+            to = endOf(memberOr(bounds.list(), "end", value.Null), count)
             stop = max(from, to)
             mut i = from
             while i < stop:
@@ -301,21 +301,15 @@ fn markKey(mut marks: List[bool], key: value.Value, count: int):
                 marks[place] = true
 
 impl firstWrong(keys: List[value.Value], i: int, areNames: bool) -> Option[value.Value]:
-    mut at = i
-    while 0 <= at and at < len(keys) and isRightKey(keys[at], areNames):
-        invariant firstWrong(keys, i, areNames) == firstWrong(keys, at, areNames)
-        decreases len(keys) - at
-        at += 1
-    if at < 0 or at >= len(keys):
+    decreases len(keys) - i
+    if i < 0 or i >= len(keys):
         return None
-    return Some(keys[at].clone())
-
-fn isRightKey(key: value.Value, areNames: bool) -> bool:
-    match key:
-        case value.String(_): return areNames
-        case value.Number(_) | value.Literal(_): return not areNames
-        case value.Object(bounds): return not areNames and hasBounds(bounds)
-        case _: return false
+    isRight = match keys[i]:
+        case value.String(_): areNames
+        case value.Number(_) | value.Literal(_): not areNames
+        case value.Object(bounds): not areNames and hasBounds(bounds.list())
+        case _: false
+    return firstWrong(keys, i + 1, areNames) if isRight else Some(keys[i].clone())
 
 impl longest(paths: List[List[value.Value]], n: int) -> int:
     if n <= 0 or n > len(paths):
@@ -354,8 +348,12 @@ impl withPart(
     match key:
         case value.String(name):
             match move given:
-                case value.Null: return Ok(value.Object([value.Member(name.clone(), part)]))
-                case value.Object(members): return Ok(value.Object(putMember(members, name, part)))
+                case value.Null:
+                    return Ok(value.Object(value.Members.of([value.Member(name.clone(), part)])))
+                case value.Object(members):
+                    return Ok(
+                        value.Object(value.Members.of(putMember(members.taken(), name, part)))
+                    )
                 case other:
                     return failure(
                         "Cannot update field at " + typeName(key) + " index of " + typeName(other)
@@ -371,8 +369,8 @@ impl withPart(
                     )
         case value.Object(bounds):
             match move given:
-                case value.Null: return withSlice([], bounds, part)
-                case value.Array(items): return withSlice(items.taken(), bounds, part)
+                case value.Null: return withSlice([], bounds.list(), part)
+                case value.Array(items): return withSlice(items.taken(), bounds.list(), part)
                 case value.String(_): return failure("Cannot update string slices")
                 case other:
                     return failure(

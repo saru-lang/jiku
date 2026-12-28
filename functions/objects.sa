@@ -49,13 +49,15 @@ lemma membersOfFirstPropagates(items: List[value.Value], n: int, i: int):
     pass
 
 impl entry(key: value.Value, given: value.Value) -> value.Value:
-    return value.Object([value.Member("key", key.clone()), value.Member("value", given.clone())])
+    return value.Object(
+        value.Members.of([value.Member("key", key.clone()), value.Member("value", given.clone())])
+    )
 
 impl memberOf(given: value.Value) -> Result[value.Member, value.Value]:
     match given:
         case value.Object(members):
-            name = firstTrue(members, ["key", "Key", "name", "Name"], 0)
-            item = memberOr(members, "value", memberOr(members, "Value", value.Null))
+            name = firstTrue(members.list(), ["key", "Key", "name", "Name"], 0)
+            item = memberOr(members.list(), "value", memberOr(members.list(), "Value", value.Null))
             match name:
                 case value.String(text): return Ok(value.Member(text.clone(), item))
                 case _: return Err(value.String("Cannot use " + described(name) + " as object key"))
@@ -76,7 +78,11 @@ impl mergedFirst(
             match last.value:
                 case value.Object(ns):
                     return value.put(
-                        before, last.name.clone(), value.Object(mergedFirst(ms, ns, len(ns)))
+                        before,
+                        last.name.clone(),
+                        value.Object(
+                            value.Members.of(mergedFirst(ms.list(), ns.list(), len(ns.list())))
+                        )
                     )
                 case _: return value.put(before, last.name.clone(), last.value.clone())
         case _: return value.put(before, last.name.clone(), last.value.clone())

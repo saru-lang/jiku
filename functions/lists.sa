@@ -9,11 +9,16 @@ impl keys(given: value.Value, areSorted: bool) -> Result[value.Value, value.Valu
                 return Ok(
                     value.Array(
                         value.Items.of(
-                            [value.String(m.name.clone()) for m in value.sorted(members.clone())]
+                            [
+                                value.String(m.name.clone())
+                                for m in value.sorted(members.list().clone())
+                            ]
                         )
                     )
                 )
-            return Ok(value.Array(value.Items.of([value.String(m.name.clone()) for m in members])))
+            return Ok(
+                value.Array(value.Items.of([value.String(m.name.clone()) for m in members.list()]))
+            )
         case _: return failure(described(given) + " has no keys")
 
 impl reverse(given: value.Value) -> Result[value.Value, value.Value]:
@@ -31,7 +36,7 @@ impl index(given: value.Value, key: value.Value) -> Result[value.Value, value.Va
     match given:
         case value.Object(members):
             match key:
-                case value.String(name): return Ok(memberOr(members, name, value.Null))
+                case value.String(name): return Ok(memberOr(members.list(), name, value.Null))
                 case _: return indexFailure(given, key)
         case value.Null:
             match key:
@@ -42,13 +47,13 @@ impl index(given: value.Value, key: value.Value) -> Result[value.Value, value.Va
             match key:
                 case value.Number(_) | value.Literal(_):
                     return Ok(itemAt(items.list(), wholeOf(key)))
-                case value.Object(bounds): return sliced(given, bounds)
+                case value.Object(bounds): return sliced(given, bounds.list())
                 case value.Array(part):
                     return Ok(value.Array(value.Items.of(startsOf(items.list(), part.list()))))
                 case _: return indexFailure(given, key)
         case value.String(_):
             match key:
-                case value.Object(bounds): return sliced(given, bounds)
+                case value.Object(bounds): return sliced(given, bounds.list())
                 case _: return indexFailure(given, key)
         case _: return indexFailure(given, key)
 
@@ -89,7 +94,7 @@ impl minus(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
 impl valuesOf(given: value.Value) -> Result[List[value.Value], value.Value]:
     match given:
         case value.Array(items): return Ok(items.list().clone())
-        case value.Object(members): return Ok([m.value.clone() for m in members])
+        case value.Object(members): return Ok([m.value.clone() for m in members.list()])
         case _: return Err(value.String("Cannot iterate over " + described(given)))
 
 impl hasKey(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
@@ -97,7 +102,7 @@ impl hasKey(given: value.Value, key: value.Value) -> Result[value.Value, value.V
         case value.Object(members):
             match key:
                 case value.String(name):
-                    return Ok(value.Bool(value.member(members, name) is Some))
+                    return Ok(value.Bool(value.member(members.list(), name) is Some))
                 case _: return keyFailure(given, key)
         case value.Array(items):
             match key:
@@ -137,7 +142,8 @@ impl isIn(b: value.Value, a: value.Value) -> bool:
             match b:
                 case value.Object(ns):
                     return all(
-                        any(m.name == n.name and isIn(n.value, m.value) for m in ms) for n in ns
+                        any(m.name == n.name and isIn(n.value, m.value) for m in ms.list())
+                        for n in ns.list()
                     )
                 case _: return value.order(a, b) is value.Same
         case _: return value.order(a, b) is value.Same
