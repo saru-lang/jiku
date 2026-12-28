@@ -1,0 +1,53 @@
+use value
+
+lemma eachFirstSame(
+    values: List[value.Value],
+    n: int,
+    f: fn(value.Value) -> Outcome,
+    g: fn(value.Value) -> Outcome
+):
+    require 0 <= n and n <= len(values)
+    require all(f(values[i]) == g(values[i]) for i in range(n))
+    ensure eachFirst(values, n, f) == eachFirst(values, n, g)
+    decreases n
+    pass
+
+lemma eachSame(
+    from: Outcome, f: fn(value.Value) -> Outcome, g: fn(value.Value) -> Outcome
+):
+    require all(f(from.values[i]) == g(from.values[i]) for i in range(len(from.values)))
+    ensure each(from, f) == each(from, g)
+    pass
+
+lemma eachPlaceFirstSame(
+    found: List[Place], n: int, f: fn(Place) -> Places, g: fn(Place) -> Places
+):
+    require 0 <= n and n <= len(found)
+    require all(f(found[i]) == g(found[i]) for i in range(n))
+    ensure eachPlaceFirst(found, n, f) == eachPlaceFirst(found, n, g)
+    decreases n
+    pass
+
+lemma eachPlaceSame(from: Places, f: fn(Place) -> Places, g: fn(Place) -> Places):
+    require all(f(from.found[i]) == g(from.found[i]) for i in range(len(from.found)))
+    ensure eachPlace(from, f) == eachPlace(from, g)
+    pass
+
+lemma placesForFirstSame(
+    values: List[value.Value],
+    n: int,
+    f: fn(value.Value) -> Places,
+    g: fn(value.Value) -> Places
+):
+    require 0 <= n and n <= len(values)
+    require all(f(values[i]) == g(values[i]) for i in range(n))
+    ensure placesForFirst(values, n, f) == placesForFirst(values, n, g)
+    decreases n
+    pass
+
+lemma placesForSame(
+    from: Outcome, f: fn(value.Value) -> Places, g: fn(value.Value) -> Places
+):
+    require all(f(from.values[i]) == g(from.values[i]) for i in range(len(from.values)))
+    ensure placesFor(from, f) == placesFor(from, g)
+    pass
