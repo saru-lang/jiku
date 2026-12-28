@@ -75,14 +75,12 @@ pub impl run(program: filter.Filter, move input: value.Value, variables: Variabl
         case filter.Reduce(source, _, start, _):
             found = run(source, input.clone(), variables)
             return each(
-                run(start, input, variables),
-                fn(state) = reduced(program, found, state, variables)
+                run(start, input, variables), fn(state) = reduced(program, found, state, variables)
             )
         case filter.Foreach(source, _, start, _, _):
             found = run(source, input.clone(), variables)
             return each(
-                run(start, input, variables),
-                fn(state) = traced(program, found, state, variables)
+                run(start, input, variables), fn(state) = traced(program, found, state, variables)
             )
         case filter.PathsOf(body):
             found = places(body, Place([], input), variables)
@@ -98,7 +96,9 @@ pub impl run(program: filter.Filter, move input: value.Value, variables: Variabl
             match updatedFirst(program, found.found, len(found.found), input, variables):
                 case Err(why): return Outcome([], Some(why))
                 case Ok(Changed(whole, dropped)):
-                    return outcome(functions.binary(filter.DeletePaths, whole, value.Array(dropped)))
+                    return outcome(
+                        functions.binary(filter.DeletePaths, whole, value.Array(dropped))
+                    )
         case filter.Pipe(first, _):
             match run(first, input, variables):
                 case Outcome(values, failure):

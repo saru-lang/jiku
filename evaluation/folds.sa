@@ -1,16 +1,16 @@
 use filter
 use value
 
-impl lastOf(values: List[value.Value]) -> value.Value:
-    if len(values) == 0:
-        return value.Null
-    return values[len(values) - 1].clone()
-
-fn foldName(program: filter.Filter) -> string:
-    match program:
-        case filter.Reduce(_, name, _, _): return name.clone()
-        case filter.Foreach(_, name, _, _, _): return name.clone()
-        case _: return ""
+impl reduced(
+    program: filter.Filter, found: Outcome, start: value.Value, variables: Variables
+) -> Outcome:
+    decreases size(program), 1, 0
+    ended = steps(program, found.values, len(found.values), start, variables)
+    match move ended:
+        case Steps(outcome, state):
+            if outcome.failure is Some:
+                return outcome
+            return one(state) if found.failure is None else Outcome([], found.failure.clone())
 
 impl steps(
     program: filter.Filter,
@@ -63,19 +63,11 @@ impl steps(
         assert Steps(acc, state) == steps(program, items, n, start, variables)
     return Steps(acc, state)
 
-lemma stepsStopsAfterFailure(
-    program: filter.Filter,
-    items: List[value.Value],
-    n: int,
-    i: int,
-    start: value.Value,
-    variables: Variables
-):
-    require 0 <= i and i <= n and n <= len(items)
-    require steps(program, items, i, start, variables).outcome.failure is Some
-    ensure steps(program, items, n, start, variables) == steps(program, items, i, start, variables)
-    decreases n - i
-    pass
+fn foldName(program: filter.Filter) -> string:
+    match program:
+        case filter.Reduce(_, name, _, _): return name.clone()
+        case filter.Foreach(_, name, _, _, _): return name.clone()
+        case _: return ""
 
 lemma stepsOfOther(
     program: filter.Filter,
@@ -91,16 +83,24 @@ lemma stepsOfOther(
     decreases n - i
     pass
 
-impl reduced(
-    program: filter.Filter, found: Outcome, start: value.Value, variables: Variables
-) -> Outcome:
-    decreases size(program), 1, 0
-    ended = steps(program, found.values, len(found.values), start, variables)
-    match move ended:
-        case Steps(outcome, state):
-            if outcome.failure is Some:
-                return outcome
-            return one(state) if found.failure is None else Outcome([], found.failure.clone())
+lemma stepsStopsAfterFailure(
+    program: filter.Filter,
+    items: List[value.Value],
+    n: int,
+    i: int,
+    start: value.Value,
+    variables: Variables
+):
+    require 0 <= i and i <= n and n <= len(items)
+    require steps(program, items, i, start, variables).outcome.failure is Some
+    ensure steps(program, items, n, start, variables) == steps(program, items, i, start, variables)
+    decreases n - i
+    pass
+
+impl lastOf(values: List[value.Value]) -> value.Value:
+    if len(values) == 0:
+        return value.Null
+    return values[len(values) - 1].clone()
 
 impl traced(
     program: filter.Filter, found: Outcome, start: value.Value, variables: Variables
