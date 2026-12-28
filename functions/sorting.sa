@@ -408,8 +408,6 @@ impl groupBy(given: value.Value, by: value.Value) -> Result[value.Value, value.V
                         ]
                         assert [entries[p] for p in places] == sortedByKey(entries)
                         assert sortedEntries(values, keys) == sortedByKey(entries)
-                        assert [[entries[p] for p in g] for g in grouped]
-                            == groups(sortedByKey(entries))
                         entryGroups = [[entries[p] for p in g] for g in grouped]
                         assert entryGroups == groups(sortedByKey(entries))
                         assert all(
