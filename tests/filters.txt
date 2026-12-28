@@ -488,3 +488,12 @@ any(repeat(1);.==1),isempty(repeat(1)),(2|IN(repeat(1,2)))
 [limit(3;def f: 1,2,f; f//9)]
 [limit(0;repeat(1))],[limit(2;empty)],[limit(1,2;repeat(3))]
 [nth(5;1|recurse(.+1))],[limit(3;skip(2;1|recurse(.+1)))]
+{"b":1,"a":2,"b":3}
+{"b":1,"a":2}+{"c":0,"b":5}
+{"b":{"x":1},"a":2}*{"b":{"y":2,"x":3},"c":0}
+{"b":1,"a":2,"c":3}|del(.b),del(.b,.c),(.b=5),(.d=6)
+[{"b":1,"a":2},{"a":2,"b":1},{"a":2},{"a":1,"b":9},{"b":1}]|sort,unique
+[{"a":{"d":1,"c":2}},{"a":{"c":2,"d":1}}]|.[0]==.[1]
+[{"key":"b","value":1},{"key":"a","value":2},{"key":"b","value":3}]|from_entries
+reduce range(200) as $i ({};.["k\($i*7%50)"]+=$i)
+[range(100)|{"k\(.)":.}]|add|keys_unsorted,(to_entries|length)

@@ -301,7 +301,7 @@ impl withValue(scope: Scope, name: string, given: value.Value) -> Scope:
 pub impl built(members: List[filter.Pair], n: int, input: value.Value, scope: Scope) -> Outcome:
     decreases scope.calls, size(members), 1, n
     if n <= 0 or n > len(members):
-        return one(value.Object(value.Members.of([])))
+        return one(value.Object(value.Members.of(Map.new())))
     return extended(
         built(members, n - 1, input, scope),
         run(members[n - 1].key.clone(), input.clone(), scope),
@@ -317,7 +317,7 @@ pub impl descendants(given: value.Value) -> List[value.Value]:
     match given:
         case value.Array(items): out.append(descendantsOfItems(items.list(), len(items.list())))
         case value.Object(members):
-            out.append(descendantsOfMembers(members.list(), len(members.list())))
+            out.append(descendantsOfMembers(members.map(), len(members.map())))
         case _: pass
     return out
 
@@ -337,19 +337,22 @@ pub impl descendantsOfItems(items: List[value.Value], n: int) -> List[value.Valu
         i += 1
     return out
 
-pub impl descendantsOfMembers(members: List[value.Member], n: int) -> List[value.Value]:
+pub impl descendantsOfMembers(members: Map[string, value.Value], n: int) -> List[value.Value]:
     decreases size(members), 0, n
     if n <= 0 or n > len(members):
         return []
+    entries = members.entries()
     mut out: List[value.Value] = []
     mut i = 0
     while i < n:
         invariant 0 <= i <= n
         invariant out == descendantsOfMembers(members, i)
         decreases n - i
-        out.append(descendants(members[i].value))
+        proof:
+            assert entries[i] == members[i]
+        out.append(descendants(entries[i].value))
         assert descendantsOfMembers(members, i + 1)
-            == descendantsOfMembers(members, i) + descendants(members[i].value)
+            == descendantsOfMembers(members, i) + descendants(entries[i].value)
         i += 1
     return out
 
@@ -419,13 +422,9 @@ pub impl withMember(
         case value.Object(members):
             match key:
                 case value.String(name):
-                    return Ok(
-                        value.Object(
-                            value.Members.of(
-                                value.put(members.list().clone(), name.clone(), given.clone())
-                            )
-                        )
-                    )
+                    mut more = members.clone()
+                    more.put(name.clone(), given.clone())
+                    return Ok(value.Object(more))
                 case _:
                     return functions.failure(
                         "Cannot use " + functions.described(key) + " as object key"
@@ -449,7 +448,7 @@ pub impl each(move from: Outcome, step: fn(move value.Value) -> Outcome) -> Outc
 pub impl itemsOf(given: value.Value) -> Outcome:
     match given:
         case value.Array(items): return Outcome(items.list().clone(), None)
-        case value.Object(members): return Outcome([m.value.clone() for m in members.list()], None)
+        case value.Object(members): return Outcome(members.map().values(), None)
         case _:
             return outcome(functions.failure("Cannot iterate over " + functions.described(given)))
 

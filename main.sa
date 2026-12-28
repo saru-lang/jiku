@@ -42,7 +42,7 @@ fn filterTextOf(options: Options, arguments: List[bytes]) -> Result[bytes, int]:
             return Err(2)
 
 fn execute(options: Options, filterText: bytes, move input: Input) -> int:
-    names = [m.name.clone() for m in options.variables]
+    names = options.variables.keys()
     match filter.parse(filterText, names):
         case Err(why):
             _ = os.stderr().write(f"jiku: error: {problemText(why, filterText)}\n")

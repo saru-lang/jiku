@@ -1,19 +1,21 @@
 use value
 
-impl membersOfFirst(items: List[value.Value], n: int) -> Result[List[value.Member], value.Value]:
+impl membersOfFirst(items: List[value.Value], n: int) -> Result[
+    Map[string, value.Value], value.Value
+]:
     if n <= 0 or n > len(items):
-        return Ok([])
-    mut out: List[value.Member] = []
+        return Ok(Map.new())
+    mut out: Map[string, value.Value] = Map.new()
     mut i = 0
     while i < n:
-        invariant i <= n
+        invariant 0 <= i and i <= n
         invariant membersOfFirst(items, i) == Ok(out)
         decreases n - i
         match memberOf(items[i]):
             case Ok(found):
                 proof:
                     membersOfFirstStepOk(items, i, out, found)
-                out.push(found)
+                out.put(found.key, found.value)
                 i += 1
             case Err(why):
                 proof:
@@ -24,16 +26,19 @@ impl membersOfFirst(items: List[value.Value], n: int) -> Result[List[value.Membe
     return Ok(out)
 
 lemma membersOfFirstStepOk(
-    items: List[value.Value], i: int, out: List[value.Member], found: value.Member
+    items: List[value.Value],
+    i: int,
+    out: Map[string, value.Value],
+    found: Map.Entry[string, value.Value]
 ):
     require 0 <= i and i < len(items)
     require membersOfFirst(items, i) == Ok(out)
     require memberOf(items[i]) == Ok(found)
-    ensure membersOfFirst(items, i + 1) == Ok(out + [found])
+    ensure membersOfFirst(items, i + 1) == Ok(out.put(found.key, found.value))
     pass
 
 lemma membersOfFirstStepErr(
-    items: List[value.Value], i: int, out: List[value.Member], why: value.Value
+    items: List[value.Value], i: int, out: Map[string, value.Value], why: value.Value
 ):
     require 0 <= i and i < len(items)
     require membersOfFirst(items, i) == Ok(out)
@@ -48,41 +53,48 @@ lemma membersOfFirstPropagates(items: List[value.Value], n: int, i: int):
     decreases n - i
     pass
 
-impl entry(key: value.Value, given: value.Value) -> value.Value:
-    return value.Object(
-        value.Members.of([value.Member("key", key.clone()), value.Member("value", given.clone())])
-    )
-
-impl memberOf(given: value.Value) -> Result[value.Member, value.Value]:
+impl memberOf(given: value.Value) -> Result[Map.Entry[string, value.Value], value.Value]:
     match given:
         case value.Object(members):
-            name = firstTrue(members.list(), ["key", "Key", "name", "Name"], 0)
-            item = memberOr(members.list(), "value", memberOr(members.list(), "Value", value.Null))
+            found = members.map().clone()
+            missing = value.Null
+            name = firstTrue(found, ["key", "Key", "name", "Name"], 0)
+            item = found.getOr("value", found.getOr("Value", missing))
             match name:
-                case value.String(text): return Ok(value.Member(text.clone(), item))
+                case value.String(text): return Ok(Map.Entry(text.clone(), item.clone()))
                 case _: return Err(value.String("Cannot use " + described(name) + " as object key"))
         case value.Null: return Err(value.String("Cannot use null (null) as object key"))
         case _:
             return Err(value.String("Cannot index " + typeName(given) + " with string (\"key\")"))
 
+impl firstTrue(members: Map[string, value.Value], names: List[string], i: int) -> value.Value:
+    decreases len(names) - i
+    if i < 0 or i >= len(names):
+        return value.Null
+    missing = value.Null
+    found = members.getOr(names[i], missing)
+    if isTrue(found):
+        return found.clone()
+    return firstTrue(members, names, i + 1)
+
 impl mergedFirst(
-    members: List[value.Member], more: List[value.Member], n: int
-) -> List[value.Member]:
+    members: Map[string, value.Value], more: Map[string, value.Value], n: int
+) -> Map[string, value.Value]:
     decreases size(more), n
     if n <= 0 or n > len(more):
         return members.clone()
-    before = mergedFirst(members, more, n - 1)
-    last: view value.Member = more[n - 1]
-    match memberOr(before, last.name, value.Null):
+    mut before = mergedFirst(members, more, n - 1)
+    entries = more.entries()
+    last: view Map.Entry[string, value.Value] = entries[n - 1]
+    missing = value.Null
+    match before.getOr(last.key, missing):
         case value.Object(ms):
             match last.value:
                 case value.Object(ns):
-                    return value.put(
-                        before,
-                        last.name.clone(),
-                        value.Object(
-                            value.Members.of(mergedFirst(ms.list(), ns.list(), len(ns.list())))
-                        )
-                    )
-                case _: return value.put(before, last.name.clone(), last.value.clone())
-        case _: return value.put(before, last.name.clone(), last.value.clone())
+                    proof:
+                        assert size(ns.map()) < size(more)
+                    inner = mergedFirst(ms.map(), ns.map(), len(ns.map()))
+                    before.put(last.key.clone(), value.Object(value.Members.of(inner)))
+                case _: before.put(last.key.clone(), last.value.clone())
+        case _: before.put(last.key.clone(), last.value.clone())
+    return before

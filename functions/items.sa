@@ -2,7 +2,7 @@ use value
 
 impl fromEntries(given: value.Value) -> Result[value.Value, value.Value]:
     items = try valuesOf(given)
-    return Ok(value.Object(value.Members.of(value.joined(try membersOfFirst(items, len(items))))))
+    return Ok(value.Object(value.Members.of(try membersOfFirst(items, len(items)))))
 
 impl sort(given: value.Value) -> Result[value.Value, value.Value]:
     match given:

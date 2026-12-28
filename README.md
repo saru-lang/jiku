@@ -68,7 +68,7 @@ Milliseconds and megabytes for 200,000 records in 32 MB, on an Apple silicon Mac
 | `group_by(.owner.login) \| map({login: .[0].owner.login, count: length})` | 303 ms, 315 MB | 854 ms, 367 MB | 412 ms, 452 MB |
 | `sort_by(.name) \| .[0]` | 285 ms, 316 MB | 813 ms, 365 MB | 403 ms, 443 MB |
 
-jiku loses where an object serves as a table with thousands of members, since [it looks for a name one by one](https://github.com/saru-lang/jiku/issues/4). To fill one with 5,000 members takes 60 ms and jq 5 ms, and the gap grows with the size. A long text that grows by a few letters at each step of a `reduce` is copied each time.
+jiku loses where a long text grows by a few letters at each step of a `reduce`, since each step copies it: to add three letters 30,000 times takes 30 ms, and jq less than 5 ms.
 
 ## Development
 
