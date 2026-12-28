@@ -38,6 +38,38 @@ pub impl unary(function: filter.Unary, given: value.Value) -> Result[value.Value
         case filter.Implode: return implode(given)
         case filter.ToEntries: return toEntries(given)
         case filter.FromEntries: return fromEntries(given)
+        case filter.ToBoolean: return toBoolean(given)
+        case filter.IsNan: return Ok(value.Bool(isFloat(given, fn(x) = f64.isNan(x))))
+        case filter.IsInfinite: return Ok(value.Bool(isFloat(given, fn(x) = math.isInf(x))))
+        case filter.IsNormal: return Ok(value.Bool(isFloat(given, fn(x) = isNormal(x))))
+        case filter.Sine: return rounded(given, fn(x) = math.sin(x))
+        case filter.Cosine: return rounded(given, fn(x) = math.cos(x))
+        case filter.Tangent: return rounded(given, fn(x) = math.tan(x))
+        case filter.ArcSine: return rounded(given, fn(x) = math.asin(x))
+        case filter.ArcCosine: return rounded(given, fn(x) = math.acos(x))
+        case filter.ArcTangent: return rounded(given, fn(x) = math.atan(x))
+        case filter.HyperbolicSine: return rounded(given, fn(x) = math.sinh(x))
+        case filter.HyperbolicCosine: return rounded(given, fn(x) = math.cosh(x))
+        case filter.HyperbolicTangent: return rounded(given, fn(x) = math.tanh(x))
+        case filter.Exponential: return rounded(given, fn(x) = math.exp(x))
+        case filter.PowerOfTwo: return rounded(given, fn(x) = math.exp2(x))
+        case filter.PowerOfTen: return rounded(given, fn(x) = math.pow(10.0, x))
+        case filter.Logarithm: return rounded(given, fn(x) = math.log(x))
+        case filter.BinaryLogarithm: return rounded(given, fn(x) = math.log2(x))
+        case filter.DecimalLogarithm: return rounded(given, fn(x) = math.log10(x))
+        case filter.CubeRoot: return rounded(given, fn(x) = math.cbrt(x))
+        case filter.Truncate: return rounded(given, fn(x) = math.trunc(x))
+        case filter.RoundToEven: return rounded(given, fn(x) = math.roundToEven(x))
+        case filter.Magnitude: return rounded(given, fn(x) = f64.abs(x))
+        case filter.Csv: return row(given, "csv", ",", fn(x) = csvField(x))
+        case filter.Tsv: return row(given, "tsv", "\t", fn(x) = tsvField(x))
+        case filter.Html: return Ok(value.String(html(toText(given))))
+        case filter.Uri: return Ok(value.String(uri(toText(given))))
+        case filter.FromUri: return fromUri(toText(given))
+        case filter.Shell: return shell(given)
+        case filter.Base64:
+            return Ok(value.String(base64.encode(toText(given).bytes, base64.Standard, true)))
+        case filter.FromBase64: return fromBase64(toText(given))
         case filter.Fail: return Err(given.clone())
 
 impl textOf(s: bytes) -> string:
@@ -332,6 +364,13 @@ pub impl binary(
         case filter.MaxBy: return mostBy(a, b)
         case filter.GetPath: return getPath(a, b)
         case filter.DeletePaths: return deletePaths(a.clone(), b)
+        case filter.Indices: return indices(a, b)
+        case filter.Search: return search(a, b)
+        case filter.Power: return ofNumbers(a, b, fn(x, y) = math.pow(x, y))
+        case filter.AngleOf: return ofNumbers(a, b, fn(x, y) = math.atan2(x, y))
+        case filter.Smaller: return ofNumbers(a, b, fn(x, y) = y if f64.isNan(x) or y < x else x)
+        case filter.Larger: return ofNumbers(a, b, fn(x, y) = y if f64.isNan(x) or y > x else x)
+        case filter.FloatRemainder: return ofNumbers(a, b, fn(x, y) = math.mod(x, y))
 
 pub impl isTrue(given: value.Value) -> bool:
     match given:
@@ -357,6 +396,8 @@ impl shortened(text: string) -> string:
     content: view bytes = text.bytes
     if len(content) <= mostShown:
         return text.clone()
+    if not content[len(content) - 1] in closing:
+        return f"{textOf(content[:characterStart(content, mostShown - 3)])}..."
     return f"{textOf(content[:characterStart(content, mostShown - 4)])}...{textOf(content[len(content) - 1:])}"
 
 pub impl slice(

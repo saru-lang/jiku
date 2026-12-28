@@ -1,4 +1,5 @@
 use std::encoding::json
+use std::math
 use value
 
 pub const deepest = 1000
@@ -116,6 +117,37 @@ pub type Unary = Negate
     | Implode
     | ToEntries
     | FromEntries
+    | ToBoolean
+    | IsNan
+    | IsInfinite
+    | IsNormal
+    | Sine
+    | Cosine
+    | Tangent
+    | ArcSine
+    | ArcCosine
+    | ArcTangent
+    | HyperbolicSine
+    | HyperbolicCosine
+    | HyperbolicTangent
+    | Exponential
+    | PowerOfTwo
+    | PowerOfTen
+    | Logarithm
+    | BinaryLogarithm
+    | DecimalLogarithm
+    | CubeRoot
+    | Truncate
+    | RoundToEven
+    | Magnitude
+    | Csv
+    | Tsv
+    | Html
+    | Uri
+    | FromUri
+    | Shell
+    | Base64
+    | FromBase64
     | Fail
 
 pub type Binary = Plus
@@ -146,6 +178,13 @@ pub type Binary = Plus
     | MaxBy
     | GetPath
     | DeletePaths
+    | Indices
+    | Search
+    | Power
+    | AngleOf
+    | Smaller
+    | Larger
+    | FloatRemainder
 
 pub type Problem = Unexpected(at: int)
     | Undefined(at: int, name: string, count: int)
@@ -399,12 +438,43 @@ fn primaryAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem
                     Constant(value.number(textOf(source.text, token.start, token.end))), token.end
                 )
             )
-        case Quote: return textFrom(source, token.end, textConstant(""), depth - 1)
+        case Quote: return textFrom(source, token.end, textConstant(""), "text", depth - 1)
+        case Format: return formatAt(source, token, depth - 1)
         case Binding: return variableAt(source, token)
         case Word: return wordAt(source, token, depth)
         case _: return signAt(source, token, depth)
 
-fn textFrom(source: Source, at: int, before: Filter, depth: int) -> Result[Parsed, Problem]:
+fn formatAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 11
+    format = textOf(source.text, token.start + 1, token.end)
+    text = tokenAt(source.text, token.end)
+    if text.kind is Quote:
+        return textFrom(source, text.end, textConstant(""), format, depth)
+    return Ok(Parsed(formatted(format, Identity), token.end))
+
+fn formatted(format: string, given: Filter) -> Filter:
+    function = formatNamed(format)
+    if function is None:
+        return Unary(Fail, textConstant(format + " is not a valid format"))
+    return Unary(function.value, given)
+
+fn formatNamed(name: string) -> Option[Unary]:
+    match name:
+        case "text": return Some(ToString)
+        case "json": return Some(ToJson)
+        case "csv": return Some(Csv)
+        case "tsv": return Some(Tsv)
+        case "html": return Some(Html)
+        case "uri": return Some(Uri)
+        case "urid": return Some(FromUri)
+        case "sh": return Some(Shell)
+        case "base64": return Some(Base64)
+        case "base64d": return Some(FromBase64)
+        case _: return None
+
+fn textFrom(
+    source: Source, at: int, before: Filter, format: string, depth: int
+) -> Result[Parsed, Problem]:
     decreases depth, 10
     if depth <= 0:
         return Err(TooDeep(at))
@@ -418,8 +488,8 @@ fn textFrom(source: Source, at: int, before: Filter, depth: int) -> Result[Parse
     if source.text[end] == '"':
         return Ok(Parsed(left, end + 1))
     inner = try pipeAt(source, end + 2, depth - 1)
-    whole = Binary(Plus, left, Unary(ToString, inner.filter))
-    return textFrom(source, try expect(source, inner.end, ")"), whole, depth - 1)
+    whole = Binary(Plus, left, formatted(format, inner.filter))
+    return textFrom(source, try expect(source, inner.end, ")"), whole, format, depth - 1)
 
 fn plainEnd(s: bytes, at: int) -> end: int:
     decreases len(s) - at
@@ -612,6 +682,10 @@ fn definitionOfNone(name: string) -> Option[Filter]:
         case "last": return Some(Binary(Index, Identity, numberConstant(-1.0)))
         case "any" | "all": return definitionOfOne(name, Identity)
         case "flatten": return Some(Binary(Flatten, Identity, numberConstant(1e9)))
+        case "infinite": return Some(numberConstant(math.inf()))
+        case "nan": return Some(numberConstant(math.inf() - math.inf()))
+        case "have_literal_numbers" | "have_decnum": return Some(Constant(value.Bool(true)))
+        case "transpose": return Some(transposed())
         case "values": return Some(select(Binary(NotEqual, Identity, Constant(value.Null))))
         case "nulls": return Some(ofType("null"))
         case "booleans": return Some(ofType("boolean"))
@@ -657,7 +731,38 @@ fn unaryNamed(name: string) -> Option[Unary]:
         case "to_entries": return Some(ToEntries)
         case "from_entries": return Some(FromEntries)
         case "error": return Some(Fail)
+        case "toboolean": return Some(ToBoolean)
+        case "isnan": return Some(IsNan)
+        case "isinfinite": return Some(IsInfinite)
+        case "isnormal": return Some(IsNormal)
+        case "sin": return Some(Sine)
+        case "cos": return Some(Cosine)
+        case "tan": return Some(Tangent)
+        case "asin": return Some(ArcSine)
+        case "acos": return Some(ArcCosine)
+        case "atan": return Some(ArcTangent)
+        case "sinh": return Some(HyperbolicSine)
+        case "cosh": return Some(HyperbolicCosine)
+        case "tanh": return Some(HyperbolicTangent)
+        case "exp": return Some(Exponential)
+        case "exp2": return Some(PowerOfTwo)
+        case "exp10": return Some(PowerOfTen)
+        case "log": return Some(Logarithm)
+        case "log2": return Some(BinaryLogarithm)
+        case "log10": return Some(DecimalLogarithm)
+        case "cbrt": return Some(CubeRoot)
+        case "trunc": return Some(Truncate)
+        case "rint": return Some(RoundToEven)
+        case "fabs": return Some(Magnitude)
+        case "nearbyint": return Some(RoundToEven)
         case _: return None
+
+fn transposed() -> Filter:
+    lengths = Unary(Max, map(Unary(Length, Identity)))
+    width = Alternative(lengths, numberConstant(0.0))
+    column = Collect(Binary(Index, Iterate(Identity), Variable("*column")))
+    places = Range(numberConstant(0.0), Variable("*width"), numberConstant(1.0))
+    return Bind(width, "*width", Collect(Bind(places, "*column", column)))
 
 fn ofType(name: string) -> Filter:
     return select(isOfType(name))
@@ -693,6 +798,14 @@ fn definitionOfOne(name: string, argument: Filter) -> Option[Filter]:
         case "range": return Some(Range(numberConstant(0.0), argument, numberConstant(1.0)))
         case "with_entries":
             return Some(Pipe(Unary(ToEntries, Identity), Unary(FromEntries, map(argument))))
+        case "last": return Some(lastOf(argument))
+        case "index":
+            return Some(Binary(Index, Binary(Indices, Identity, argument), numberConstant(0.0)))
+        case "rindex":
+            return Some(Binary(Index, Binary(Indices, Identity, argument), numberConstant(-1.0)))
+        case "trimstr": return Some(trimmed(argument))
+        case "IN": return Some(anyOf(Binary(Equal, argument, Identity), Identity))
+        case "INDEX": return Some(indexed(Iterate(Identity), argument))
         case "in": return Some(asArgument(Has, argument))
         case "inside": return Some(asArgument(Contains, argument))
         case "sort_by": return Some(Binary(SortBy, Identity, map(Collect(argument))))
@@ -715,7 +828,27 @@ fn binaryNamed(name: string) -> Option[Binary]:
         case "rtrimstr": return Some(TrimSuffix)
         case "getpath": return Some(GetPath)
         case "delpaths": return Some(DeletePaths)
+        case "indices": return Some(Indices)
+        case "bsearch": return Some(Search)
         case _: return None
+
+fn lastOf(body: Filter) -> Filter:
+    isNone = Binary(Equal, Unary(Length, Identity), numberConstant(0.0))
+    last = Binary(Index, Identity, numberConstant(-1.0))
+    return Pipe(Collect(body), If(isNone, Nothing, last))
+
+fn trimmed(text: Filter) -> Filter:
+    start = Binary(TrimPrefix, Identity, Variable("*text"))
+    return Bind(text, "*text", Pipe(start, Binary(TrimSuffix, Identity, Variable("*text"))))
+
+fn anyOf(source: Filter, condition: Filter) -> Filter:
+    yes = Constant(value.Bool(true))
+    return First(Comma(Pipe(source, If(condition, yes, Nothing)), Constant(value.Bool(false))))
+
+fn indexed(source: Filter, key: Filter) -> Filter:
+    row = Variable("*row")
+    place = Binary(Index, Identity, Pipe(row, Unary(ToString, key)))
+    return Reduce(source, "*row", Constant(value.Object([])), Update(place, row))
 
 fn picked(body: Filter) -> Filter:
     part = Pipe(Variable("*input"), Binary(GetPath, Identity, Variable("*path")))
@@ -738,9 +871,33 @@ fn definitionOfTwo(name: string, first: Filter, second: Filter) -> Option[Filter
         case "range": return Some(Range(first, second, numberConstant(1.0)))
         case "limit": return Some(Limit(first, second))
         case "setpath": return Some(SetPath(first, second))
-        case "any": return Some(First(Comma(Pipe(first, If(second, yes, Nothing)), no)))
+        case "skip": return Some(skipping(first, second))
+        case "nth": return Some(nthOf(first, second))
+        case "IN": return Some(anyOf(Binary(Equal, first, second), Identity))
+        case "INDEX": return Some(indexed(first, second))
+        case "pow": return Some(Binary(Power, first, second))
+        case "atan2": return Some(Binary(AngleOf, first, second))
+        case "fmin": return Some(Binary(Smaller, first, second))
+        case "fmax": return Some(Binary(Larger, first, second))
+        case "fmod": return Some(Binary(FloatRemainder, first, second))
+        case "any": return Some(anyOf(first, second))
         case "all": return Some(First(Comma(Pipe(first, If(second, Nothing, no)), yes)))
         case _: return None
+
+fn skipping(count: Filter, body: Filter) -> Filter:
+    zero = numberConstant(0.0)
+    left = Binary(Minus, Identity, numberConstant(1.0))
+    shown = If(Binary(Less, Identity, zero), Variable("*item"), Nothing)
+    rest = Foreach(body, "*item", Variable("*count"), left, shown)
+    refused = Unary(Fail, textConstant("skip doesn't support negative count"))
+    others = If(Binary(Equal, Variable("*count"), zero), body, refused)
+    return Bind(count, "*count", If(Binary(Greater, Variable("*count"), zero), rest, others))
+
+fn nthOf(place: Filter, body: Filter) -> Filter:
+    isNegative = Binary(Less, Variable("*place"), numberConstant(0.0))
+    refused = Unary(Fail, textConstant("nth doesn't support negative indices"))
+    found = First(skipping(Variable("*place"), body))
+    return Bind(place, "*place", If(isNegative, refused, found))
 
 fn signAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 4
@@ -788,7 +945,12 @@ fn keyAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
             return Ok(
                 Parsed(textConstant(textOf(source.text, token.start + 1, token.end)), token.end)
             )
-        case Quote: return textFrom(source, token.end, textConstant(""), depth - 1)
+        case Quote: return textFrom(source, token.end, textConstant(""), "text", depth - 1)
+        case Format:
+            text = tokenAt(source.text, token.end)
+            return formatAt(source, token, depth - 1)
+                if text.kind is Quote
+                else Err(Unexpected(text.start))
         case _:
             if not isSign(source, token, "("):
                 return Err(Unexpected(token.start))
@@ -801,7 +963,7 @@ fn valueOfKey(source: Source, token: Token, key: Parsed, depth: int) -> Result[P
         return pairValueAt(source, tokenAt(source.text, key.end).end, depth)
     if token.kind is Binding:
         return variableAt(source, token)
-    if token.kind is Word or token.kind is Quote:
+    if token.kind is Word or token.kind is Quote or token.kind is Format:
         return Ok(Parsed(Binary(Index, Identity, key.filter), key.end))
     return Err(Unexpected(tokenAt(source.text, key.end).start))
 
@@ -835,7 +997,7 @@ fn afterTerm(source: Source, left: Parsed, depth: int) -> Result[Parsed, Problem
             source, try bracketAt(source, left.filter, after.end, depth - 1), depth - 1
         )
     if isSign(source, token, ".") and after.kind is Quote:
-        name = try textFrom(source, after.end, textConstant(""), depth - 1)
+        name = try textFrom(source, after.end, textConstant(""), "text", depth - 1)
         return afterTerm(source, access(source, left.filter, name.filter, name.end), depth - 1)
     return Ok(left)
 

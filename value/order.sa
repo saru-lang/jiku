@@ -110,6 +110,17 @@ impl orderOfNumbers(a: Value, b: Value) -> Order:
         case Literal(first):
             match b:
                 case Literal(second): return orderOfDecimals(decimal(first), decimal(second))
+                case Number(size):
+                    if -firstRounded < size < firstRounded:
+                        return orderOfDecimals(decimal(first), decimal(floatText(size)))
+                    return orderOfFloats(floatOf(a), size)
+                case _: return orderOfFloats(floatOf(a), floatOf(b))
+        case Number(size):
+            match b:
+                case Literal(second):
+                    if -firstRounded < size < firstRounded:
+                        return orderOfDecimals(decimal(floatText(size)), decimal(second))
+                    return orderOfFloats(size, floatOf(b))
                 case _: return orderOfFloats(floatOf(a), floatOf(b))
         case _: return orderOfFloats(floatOf(a), floatOf(b))
 

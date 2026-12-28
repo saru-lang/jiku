@@ -105,7 +105,7 @@ fn limited(count: value.Value, found: Outcome) -> Outcome:
     size = functions.toFloat(count)
     if size is None:
         return outcome(functions.failure("Invalid arguments to limit"))
-    if size.value < 0.0:
+    if not size.value >= 0.0:
         return outcome(functions.failure("limit doesn't support negative count"))
     wanted = f64.ceil(size.value)
     if wanted > f64(len(found.values)):

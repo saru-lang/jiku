@@ -4,7 +4,8 @@ pub impl number(digits: bytes) -> Value:
     canonical = canonicalText(decimal(digits))
     size = f64.parse(digits)
     if size is Ok:
-        if floatText(size.value) == canonical:
+        isSame = floatText(size.value) == canonical
+        if isSame and f64.abs(size.value) < firstRounded:
             return Number(size.value)
     if string.isText(canonical):
         return Literal(string.fromValid(canonical))
