@@ -114,7 +114,33 @@ impl fromBase64(text: string) -> Result[value.Value, value.Value]:
     if len(content) % 4 == 1:
         return failure(described(value.String(text.clone())) + " trailing base64 byte found")
     plain: bytes = [plainByte(content, i) for i in range(len(content) * 3 // 4)]
-    return Ok(value.String(string.fromValid(plain.toUtf8())))
+    return Ok(value.String(repaired(plain)))
+
+impl repaired(move s: bytes) -> string:
+    if string.isText(s):
+        return string.fromValid(s)
+    return string.join(repairedFrom(s, 0), "")
+
+impl repairedFrom(s: bytes, at: int) -> List[string]:
+    if at < 0 or at >= len(s):
+        return []
+    mut out: List[string] = []
+    mut i = at
+    while i < len(s):
+        invariant at <= i <= len(s)
+        invariant repairedFrom(s, at) == out + repairedFrom(s, i)
+        decreases len(s) - i
+        end = characterEnd(s, i)
+        part = s[i:end].clone()
+        if string.isText(part):
+            out.push(string.fromValid(part))
+        else:
+            out.push(char.fromValid(0xfffd).text())
+        i = end
+    return out
+
+proof brokenTextIsRepaired():
+    pass
 
 impl beforePadding(s: bytes, at: int) -> bytes:
     if at < 0 or at >= len(s):

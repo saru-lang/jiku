@@ -8,6 +8,7 @@ const longestText = 1_000_000_000
 const largestPlace = 536_870_911
 const largestInt = 0x7fffffffffffffff
 const mostShown = 29
+const closing: bytes = "\"]}"
 const smallestNormal = 2.2250738585072014e-308
 
 type Entry(key: value.Value, item: value.Value)
@@ -264,7 +265,7 @@ fn fromBase64(text: string) -> Result[value.Value, value.Value]:
     if len(content) % 4 == 1:
         return failure(described(value.String(text)) + " trailing base64 byte found")
     plain: bytes = [plainByte(content, i) for i in range(len(content) * 3 // 4)]
-    return Ok(value.String(string.fromValid(plain.toUtf8())))
+    return Ok(value.String(repaired(plain)))
 
 fn sixBits(byte: int) -> Option[int]:
     if 'A' <= byte <= 'Z':
@@ -276,6 +277,45 @@ fn sixBits(byte: int) -> Option[int]:
     if byte == '+':
         return Some(62)
     return Some(63) if byte == '/' else None
+
+fn repaired(s: bytes) -> string:
+    return string.fromValid(s) if string.isText(s) else string.join(repairedFrom(s, 0), "")
+
+fn repairedFrom(s: bytes, at: int) -> List[string]:
+    decreases len(s) - at
+    if at < 0 or at >= len(s):
+        return []
+    end = characterEnd(s, at)
+    part = s[at:end]
+    first = string.fromValid(part) if string.isText(part) else char.fromValid(0xfffd).text()
+    return [first] + repairedFrom(s, end)
+
+fn characterEnd(s: bytes, at: int) -> end: int:
+    require 0 <= at < len(s)
+    ensure at < end <= len(s)
+    size = characterSize(s[at])
+    return len(s) if len(s) - at < size else continuationsEnd(s, at + 1, at + size)
+
+law brokenTextIsRepaired():
+    ensure characterEnd([0xe2, 0x82, 'a'], 0) == 2
+    ensure characterEnd([0xe9, 'a'], 0) == 2
+    ensure characterEnd([0xf4, 0x90, 0x80, 0x80], 0) == 4
+
+fn characterSize(byte: int) -> size: int:
+    ensure 1 <= size <= 4
+    if byte < 0xc2 or byte >= 0xf5:
+        return 1
+    if byte < 0xe0:
+        return 2
+    return 3 if byte < 0xf0 else 4
+
+fn continuationsEnd(s: bytes, at: int, end: int) -> stop: int:
+    decreases end - at
+    require 0 <= at <= end <= len(s)
+    ensure at <= stop <= end
+    if at < 0 or at >= end or at >= len(s) or not 0x80 <= s[at] < 0xc0:
+        return at
+    return continuationsEnd(s, at + 1, end)
 
 fn beforePadding(s: bytes, at: int) -> bytes:
     decreases len(s) - at
@@ -454,7 +494,9 @@ fn index(given: value.Value, key: value.Value) -> Result[value.Value, value.Valu
 fn wholeOf(given: value.Value) -> n: int:
     ensure -largestInt - 1 <= n <= largestInt
     size = toFloat(given)
-    return 0 if size is None else whole(size.value)
+    if size is None:
+        return 0
+    return largestInt if f64.isNan(size.value) else whole(size.value)
 
 fn startsOf(items: List[value.Value], part: List[value.Value]) -> List[value.Value]:
     return [value.Number(f64(i)) for i in range(len(items)) if isPartAt(items, part, i)]
@@ -797,7 +839,9 @@ fn startOf(given: value.Value, count: int) -> at: int:
 fn endOf(given: value.Value, count: int) -> at: int:
     ensure 0 <= count implies 0 <= at <= count
     size = toFloat(given)
-    return max(count, 0) if size is None else within(whole(f64.ceil(size.value)), count)
+    if size is None or f64.isNan(size.value):
+        return max(count, 0)
+    return within(whole(f64.ceil(size.value)), count)
 
 fn firstWrong(keys: List[value.Value], i: int, areNames: bool) -> Option[value.Value]:
     decreases len(keys) - i
@@ -838,10 +882,10 @@ fn withPart(
             return Ok(value.Object([value.Member(name, part)]))
         case(value.Object(members), value.String(name)):
             return Ok(value.Object(value.put(members, name, part)))
-        case(value.Null, value.Number(_) | value.Literal(_)):
-            return withItem([], wholeOf(key), part)
-        case(value.Array(items), value.Number(_) | value.Literal(_)):
-            return withItem(items, wholeOf(key), part)
+        case(value.Null | value.Array(_), value.Number(_) | value.Literal(_)):
+            if isFloat(key, fn(x) = f64.isNan(x)):
+                return failure("Cannot set array element at NaN index")
+            return withItem(given.items if given is value.Array else [], wholeOf(key), part)
         case(value.Null, value.Object(bounds)): return withSlice([], bounds, part)
         case(value.Array(items), value.Object(bounds)): return withSlice(items, bounds, part)
         case(value.String(_), value.Object(_)): return failure("Cannot update string slices")
@@ -910,7 +954,7 @@ fn remainder(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]
     if x is None or y is None:
         return refused(a, b, "divided (remainder)")
     if f64.isNan(x.value) or f64.isNan(y.value):
-        return Ok(value.Null)
+        return Ok(value.Number(x.value + y.value))
     n = whole(x.value)
     by = distance(whole(y.value))
     if by <= 0:
@@ -1060,6 +1104,8 @@ fn shortened(text: string) -> string:
     content = text.bytes
     if len(content) <= mostShown:
         return text
+    if not content[len(content) - 1] in closing:
+        return textOf(content[:characterStart(content, mostShown - 3)]) + "..."
     return textOf(content[:characterStart(content, mostShown - 4)])
         + "..."
         + textOf(content[len(content) - 1:])

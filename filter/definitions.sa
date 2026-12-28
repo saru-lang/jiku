@@ -36,14 +36,6 @@ impl definition(name: string, move arguments: List[Filter]) -> Option[Filter]:
             return None
         case _: return None
 
-impl transposed() -> Filter:
-    width = Unary(Max, map(Unary(Length, Identity)))
-    column = Collect(Binary(Index, Iterate(Identity), Variable("*column")))
-    places = Range(numberConstant(0.0), Variable("*width"), numberConstant(1.0))
-    columns = Bind(width, "*width", Collect(Bind(places, "*column", column)))
-    nothing = Constant(value.Array([]))
-    return If(Binary(Equal, Identity, nothing.clone()), nothing, columns)
-
 impl pathsWhere(move body: Filter) -> Filter:
     isDeep = Binary(Greater, Unary(Length, Identity), numberConstant(0.0))
     return Pipe(PathsOf(body), select(isDeep))

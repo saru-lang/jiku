@@ -5,6 +5,7 @@ const furthest = 0x200000000000000
 const largest = 1.7976931348623157e308
 const largestExponent = 999_999_999
 const mostExact = 1e15
+const firstRounded = 9007199254740992.0
 
 pub type Value = Null
         | Bool(isTrue: bool)
@@ -131,7 +132,7 @@ fn number(digits: bytes) -> Value:
         return Number(toFloat(digits))
     canonical = canonicalText(decimal(digits))
     size = f64.parse(digits)
-    if size is Ok and floatText(size.value) == canonical:
+    if size is Ok and f64.abs(size.value) < firstRounded and floatText(size.value) == canonical:
         return Number(size.value)
     return Literal(string.fromValid(canonical)) if string.isText(canonical) else Null
 
@@ -325,6 +326,14 @@ fn orderOfNumbers(a: Value, b: Value) -> Order:
     match (a, b):
         case(Literal(first), Literal(second)):
             return orderOfDecimals(decimal(first), decimal(second))
+        case(Literal(first), Number(size)):
+            if -firstRounded < size < firstRounded:
+                return orderOfDecimals(decimal(first), decimal(floatText(size)))
+            return orderOfFloats(floatOf(a), size)
+        case(Number(size), Literal(second)):
+            if -firstRounded < size < firstRounded:
+                return orderOfDecimals(decimal(floatText(size)), decimal(second))
+            return orderOfFloats(size, floatOf(b))
         case _: return orderOfFloats(floatOf(a), floatOf(b))
 
 fn orderOfDecimals(a: Decimal, b: Decimal) -> Order:

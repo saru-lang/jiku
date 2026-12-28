@@ -367,9 +367,16 @@ impl withPart(
                     )
         case value.Number(_) | value.Literal(_):
             at = wholeOf(key)
+            isNan = isFloat(key, fn(x) = f64.isNan(x))
             match move given:
-                case value.Null: return withItem([], at, part)
-                case value.Array(items): return withItem(items, at, part)
+                case value.Null:
+                    if isNan:
+                        return failure("Cannot set array element at NaN index")
+                    return withItem([], at, part)
+                case value.Array(items):
+                    if isNan:
+                        return failure("Cannot set array element at NaN index")
+                    return withItem(items, at, part)
                 case other:
                     return failure(
                         "Cannot update field at " + typeName(key) + " index of " + typeName(other)
