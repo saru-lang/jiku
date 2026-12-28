@@ -12,7 +12,7 @@ pub type Value = Null
         | Literal(digits: string)
         | String(text: string)
         | Array(items: Items)
-        | Object(members: List[Member]) implements json.Parsed:
+        | Object(members: Members) implements json.Parsed:
     fn fromNull() -> Value:
         return Null
 
@@ -52,6 +52,19 @@ type Items = List[Value]:
 
     fn add(mut self, item: Value):
         ensure self == old(self) + [item]
+
+type Members = List[Member]:
+    fn of(items: List[Member]) -> Members:
+        ensure result == items
+
+    fn list(self) -> List[Member]:
+        ensure result == self
+
+    fn taken(self) -> List[Member]:
+        ensure result == self
+
+    fn add(mut self, member: Member):
+        ensure self == old(self) + [member]
 
 pub type Member(name: string, value: Value)
 
