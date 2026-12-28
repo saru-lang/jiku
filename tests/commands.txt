@@ -46,3 +46,37 @@ $x
 if 1 then 2
 1 == 1 == 1
 reduce
+-nc $ARGS
+-nc $ARGS --args a b
+-nc --args $ARGS a -r b
+-nc --jsonargs $ARGS 1 {"a":[2]} null
+-nc $ARGS --args a --jsonargs 2 --args b
+-nc --args -- $ARGS x -- y --z
+-nc --args $ARGS x -- y --z
+-nc --jsonargs $ARGS {
+-nc --jsonargs $ARGS 1 [
+-nc $ARGS --arg x 1 --argjson y [2] --args z
+-nc --arg ARGS 5 $ARGS
+-nc --arg x 1 --slurpfile x tests/inputs.json $x
+-nc --slurpfile x tests/inputs.json --arg x 1 $x|length
+-nc --slurpfile s tests/inputs.json $s
+-nc --rawfile r tests/filters.txt $r|length
+-nc --rawfile r tests/filters.txt $ARGS.named|map_values(length)
+-nc --slurpfile s tests/nothing.json $s
+-nc --slurpfile s tests/filters.txt $s
+-nc --rawfile s
+-nc --slurpfile s
+-c [$ARGS.positional[],.]|length --args a
+-n [env,$ENV]|.[0]==.[1]
+-n (env|type),($ENV|has("PATH")),(env.HOME==$ENV.HOME),env.NOTHING
+-n --arg ENV 5 $ENV|type
+--raw-output0 .
+--raw-output0 -n "a","b",[1,2]
+--raw-output0 -nj "a",1
+-j --raw-output0 -n "a",1
+--raw-output0 -n 1,"a\u0000",2
+--raw-output0 -nac "é"
+-n 1,"a\u0000b",2
+-b .
+--unbuffered -c .
+--binary -c .
