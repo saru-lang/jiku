@@ -367,7 +367,12 @@ pub impl outcome(move found: Result[value.Value, value.Value]) -> Outcome:
         case Ok(given): return Outcome([given], None)
         case Err(why): return Outcome([], Some(why))
 
-pub impl pairs(function: filter.Binary, lefts: Outcome, move rights: Outcome) -> Outcome:
+pub impl pairs(function: filter.Binary, move lefts: Outcome, move rights: Outcome) -> Outcome:
+    if function is filter.Plus and len(rights.values) == 1 and rights.failure is None:
+        single = rights.values[0].clone()
+        proof:
+            pairsOfPlus(function, lefts, rights, single)
+        return each(lefts, fn(a) = outcome(functions.plus(a, single)))
     proof:
         assert all(
             each(lefts.clone(), fn(a) = outcome(functions.binary(function, a, b)))
@@ -383,6 +388,75 @@ pub impl pairs(function: filter.Binary, lefts: Outcome, move rights: Outcome) ->
     return each(
         rights, fn(b) = each(lefts.clone(), fn(a) = outcome(functions.binary(function, a, b)))
     )
+
+lemma pairsOfPlus(function: filter.Binary, lefts: Outcome, rights: Outcome, single: value.Value):
+    require function is filter.Plus and len(rights.values) == 1 and rights.failure is None
+    require single == rights.values[0]
+    ensure each(lefts, fn(a) = outcome(functions.plus(a, single)))
+        == each(rights, fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b))))
+    pairsSpecAt(function, lefts, rights)
+    eachOfOneStep(rights, fn(b) = pairsStep(function, lefts, b))
+    pairsStepIsBinary(function, lefts, single)
+    eachFollowedIsItself(lefts, fn(a) = outcome(functions.binary(function, a, single)))
+    assert all(
+        outcome(functions.plus(a, single)) == outcome(functions.binary(function, a, single))
+        for a in lefts.values
+    ):
+        plusIsBinary(function, a, single)
+    eachSame(
+        lefts,
+        fn(a) = outcome(functions.plus(a, single)),
+        fn(a) = outcome(functions.binary(function, a, single))
+    )
+
+lemma pairsSpecAt(function: filter.Binary, lefts: Outcome, rights: Outcome):
+    ensure each(rights, fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b))))
+        == each(rights, fn(b) = pairsStep(function, lefts, b))
+    assert all(
+        each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
+            == pairsStep(function, lefts, b)
+        for b in rights.values
+    ):
+        pairsStepIsBinary(function, lefts, b)
+    eachSame(
+        rights,
+        fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b))),
+        fn(b) = pairsStep(function, lefts, b)
+    )
+
+lemma eachOfOneStep(from: Outcome, step: fn(move value.Value) -> Outcome):
+    require len(from.values) == 1 and from.failure is None
+    ensure each(from, step) == followed(step(from.values[0]), Outcome([], None))
+    unfoldEachFirst(from.values, step)
+    zeroEachFirst(from.values, step)
+    pass
+
+lemma unfoldEachFirst(values: List[value.Value], step: fn(move value.Value) -> Outcome):
+    require len(values) == 1
+    ensure eachFirst(values, 1, step) == followed(eachFirst(values, 0, step), step(values[0]))
+    pass
+
+lemma zeroEachFirst(values: List[value.Value], step: fn(move value.Value) -> Outcome):
+    require len(values) == 1
+    ensure eachFirst(values, 0, step) == Outcome([], None)
+    pass
+
+fn pairsStep(function: filter.Binary, lefts: Outcome, other: value.Value) -> Outcome:
+    return each(lefts, fn(a) = outcome(functions.binary(function, a, other)))
+
+lemma pairsStepIsBinary(function: filter.Binary, lefts: Outcome, other: value.Value):
+    ensure pairsStep(function, lefts, other)
+        == each(lefts, fn(a) = outcome(functions.binary(function, a, other)))
+    pass
+
+lemma eachFollowedIsItself(from: Outcome, step: fn(move value.Value) -> Outcome):
+    ensure followed(each(from, step), Outcome([], None)) == each(from, step)
+    pass
+
+lemma plusIsBinary(function: filter.Binary, a: value.Value, b: value.Value):
+    require function is filter.Plus
+    ensure outcome(functions.plus(a, b)) == outcome(functions.binary(function, a, b))
+    pass
 
 pub impl ranges(froms: Outcome, tos: Outcome, steps: Outcome) -> Outcome:
     proof:
