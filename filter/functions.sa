@@ -13,7 +13,12 @@ impl definedAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
         case Parsed(whole, stop):
             return Ok(
                 Parsed(
-                    Define(found.name.clone(), found.parameters.clone(), found.body.clone(), whole),
+                    Define(
+                        found.name.clone(),
+                        found.parameters.clone(),
+                        Part.of(found.body.clone()),
+                        Part.of(whole)
+                    ),
                     stop
                 )
             )
@@ -73,7 +78,7 @@ impl withValues(parameters: List[Parameter], move body: Filter) -> Filter:
     last = parameters[len(parameters) - 1].clone()
     if not last.isValue:
         return withValues(parameters[:len(parameters) - 1], body)
-    bound = Bind(Call(titleOf(last.name.clone(), 0), []), last.name.clone(), body)
+    bound = Bind(Call(titleOf(last.name.clone(), 0), []), last.name.clone(), Part.of(body))
     return withValues(parameters[:len(parameters) - 1], bound)
 
 proof functionsAreDefined():
@@ -84,31 +89,34 @@ impl called(
 ) -> Result[Parsed, Problem]:
     decreases depth, 13
     name = textOf(source.text, token.start, token.end)
-    title = titleOf(name.clone(), len(arguments))
+    title = titleOf(name, len(arguments))
+    parts = partsOf(arguments)
     if title in source.functions:
-        return Ok(Parsed(Call(title, arguments.clone()), end))
-    found = definition(name.clone(), arguments.clone())
+        return Ok(Parsed(Call(title, parts), end))
+    found = definition(name, arguments.clone())
     match move found:
         case Some(whole): return Ok(Parsed(whole, end))
         case None: pass
-    text = libraryText(title.clone())
+    text = libraryText(title)
     if text is None:
         return Err(Undefined(token.start, name, len(arguments)))
     if depth <= 0:
         return Err(TooDeep(token.start))
     library = Source(text.value.clone(), [], [])
     function = try functionAt(library, tokenAt(library.text, 0).end, depth - 1)
+    rest = Call(title.clone(), parts)
     return Ok(
         Parsed(
             Define(
-                title.clone(),
-                function.parameters.clone(),
-                function.body.clone(),
-                Call(title, arguments.clone())
+                title, function.parameters.clone(), Part.of(function.body.clone()), Part.of(rest)
             ),
             end
         )
     )
+
+fn partsOf(filters: List[Filter]) -> List[Part]:
+    ensure result == filters
+    return [Part.of(whole.clone()) for whole in filters]
 
 impl libraryText(title: string) -> Option[string]:
     match title:

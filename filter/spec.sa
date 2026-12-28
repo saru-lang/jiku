@@ -889,18 +889,18 @@ fn unaryNamed(name: string) -> Option[Unary]:
         case "nearbyint": return Some(RoundToEven)
         case _: return None
 
+fn ofType(name: string) -> Filter:
+    return select(isOfType(name))
+
+fn isOfType(name: string) -> Filter:
+    return Binary(Equal, Unary(TypeName, Identity), textConstant(name))
+
 fn transposed() -> Filter:
     lengths = Unary(Max, map(Unary(Length, Identity)))
     width = Alternative(lengths, numberConstant(0.0))
     column = Collect(Binary(Index, Iterate(Identity), Variable("*column")))
     places = Range(numberConstant(0.0), Variable("*width"), numberConstant(1.0))
     return Bind(width, "*width", Collect(Bind(places, "*column", column)))
-
-fn ofType(name: string) -> Filter:
-    return select(isOfType(name))
-
-fn isOfType(name: string) -> Filter:
-    return Binary(Equal, Unary(TypeName, Identity), textConstant(name))
 
 fn pathsWhere(body: Filter) -> Filter:
     isDeep = Binary(Greater, Unary(Length, Identity), numberConstant(0.0))

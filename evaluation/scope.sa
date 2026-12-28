@@ -9,6 +9,10 @@ pub impl Values:
     pub impl map(self) -> view Map[string, value.Value]:
         return self.shared.value
 
+    fn put(mut self, name: string, move given: value.Value):
+        ensure self == old(self).put(name, given)
+        self.shared.value.put(name, given)
+
 pub impl Functions:
     shared: Share[List[Function]]
 
@@ -39,4 +43,4 @@ pub impl Functions:
         return whole.shared.value.replace([])
 
 pub impl scopeOf(move values: Variables) -> Scope:
-    return Scope(values, Functions.of([]), mostCalls, deepestRuns)
+    return Scope(Values.of(values), Functions.of([]), mostCalls, deepestRuns)

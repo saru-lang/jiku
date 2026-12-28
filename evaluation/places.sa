@@ -31,19 +31,22 @@ impl places(program: filter.Filter, at: Place, scope: Scope) -> Places:
         case filter.Descendants: return placesUnder(at)
         case filter.Nothing: return Places([], None)
         case filter.Pipe(first, second):
-            return eachPlace(places(first, at, inner), fn(p) = places(second, p, inner))
+            return eachPlace(places(first, at, inner), fn(p) = places(second.whole(), p, inner))
         case filter.Comma(first, second):
-            return placesFollowed(places(first, at, inner), places(second, at, inner))
+            return placesFollowed(places(first, at, inner), places(second.whole(), at, inner))
         case filter.If(condition, then, otherwise):
             found = run(condition, at.given.clone(), inner)
             proof:
-                branchSame(found, then, otherwise, at, inner)
+                branchSame(found, then.whole(), otherwise.whole(), at, inner)
             return placesFor(
-                found, fn(v) = places(branchOf(then, otherwise, functions.isTrue(v)), at, inner)
+                found,
+                fn(v) = places(
+                    branchOf(then.whole(), otherwise.whole(), functions.isTrue(v)), at, inner
+                )
             )
         case filter.Bind(source, name, body):
             found = run(source, at.given.clone(), inner)
-            return placesFor(found, fn(v) = places(body, at, withValue(inner, name, v)))
+            return placesFor(found, fn(v) = places(body.whole(), at, withValue(inner, name, v)))
         case filter.Iterate(from):
             return eachPlace(places(from, at, inner), fn(p) = partsOf(p))
         case filter.Binary(filter.Index, from, key):
@@ -67,7 +70,7 @@ impl places(program: filter.Filter, at: Place, scope: Scope) -> Places:
             before = places(left, at, inner)
             found = [p.clone() for p in before.found if functions.isTrue(p.given)]
             if len(found) == 0 and before.failure is None:
-                return places(right, at, inner)
+                return places(right.whole(), at, inner)
             return Places(found, before.failure.clone())
         case filter.First(body):
             found = places(body, at, inner)
@@ -87,7 +90,7 @@ impl places(program: filter.Filter, at: Place, scope: Scope) -> Places:
             )
             mut functions = inner.functions.clone()
             functions.add(added)
-            return places(rest, at, inner.with(functions = functions))
+            return places(rest.whole(), at, inner.with(functions = functions))
         case filter.Call(name, arguments):
             found = functionNamed(scope.functions.list(), name, len(scope.functions.list()))
             if found is None or scope.calls <= 0 or scope.depth <= 0:
@@ -95,7 +98,7 @@ impl places(program: filter.Filter, at: Place, scope: Scope) -> Places:
             match move found:
                 case Some(function):
                     body = function.body.clone()
-                    return places(body, at, called(function, arguments, inner))
+                    return places(body.whole(), at, called(function, filtersOf(arguments), inner))
                 case None: return Places([], Some(value.String("Too many nested calls")))
         case _:
             found = run(program, at.given.clone(), inner)
