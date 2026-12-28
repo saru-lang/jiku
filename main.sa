@@ -87,38 +87,44 @@ fn withClock(options: Options, filterText: bytes) -> Options:
     mut variables = options.variables.clone()
     variables.put("*now", value.Number(seconds))
     if filterText.contains("localtime"):
-        variables.put("*zone", zoneShown(localZone()))
+        zone = localZone()
+        variables.put("*zone", zoneShown(zone))
     return options.clone().with(variables = variables)
-
-fn zoneShown(zone: time.Zone) -> value.Value:
-    require zone.isInOrder()
-    mut rows: List[value.Value] = []
-    for change in zone.changes:
-        rows.push(rowShown(change))
-    mut last = zone.changes[len(zone.changes) - 1].at if len(zone.changes) > 0 else time.first
-    if last < time.epoch:
-        last = time.epoch
-    for _ in range(monthsShown):
-        last = last + 30 * time.day
-        change = zone.changeAt(last)
-        if len(rows) == 0 or rows[len(rows) - 1] != rowShown(change):
-            rows.push(rowShown(change))
-    return value.Array(value.Items.of(rows))
-
-fn rowShown(change: time.Change) -> value.Value:
-    name = string.fromValid(change.abbreviation) if string.isText(change.abbreviation) else ""
-    row = [
-        value.Number(f64(change.at.seconds // 60)),
-        value.Number(f64(change.offset // time.minute)),
-        value.String(name)
-    ]
-    return value.Array(value.Items.of(row))
 
 fn localZone() -> time.Zone:
     ensure result.isInOrder()
     match time.local():
         case Ok(zone): return zone
         case Err(_): return time.utc()
+
+fn zoneShown(zone: time.Zone) -> value.Value:
+    require zone.isInOrder()
+    mut rows: List[value.Value] = []
+    mut known = time.first
+    for change in zone.changes:
+        rows.push(rowShown(change))
+        known = change.at
+    if len(rows) == 0:
+        rows.push(rowShown(zone.changeAt(time.first)))
+    mut now = known if time.epoch < known else time.epoch
+    for _ in range(monthsShown):
+        now = now + 30 * time.day
+        change = zone.changeAt(now)
+        if known < change.at:
+            rows.push(rowShown(change))
+            known = change.at
+    return value.Array(value.Items.of(rows))
+
+fn rowShown(change: time.Change) -> value.Value:
+    mut name: string = ""
+    if string.isText(change.abbreviation):
+        name = string.fromValid(change.abbreviation.clone())
+    row = [
+        value.Number(f64(change.at.seconds // 60)),
+        value.Number(f64(change.offset // time.minute)),
+        value.String(name)
+    ]
+    return value.Array(value.Items.of(row))
 
 fn inputTextOf(options: Options, files: List[bytes]) -> Input:
     if options.isInputNull:

@@ -1,0 +1,10 @@
+(0, 1425599621.5, -86400, 4102444800) | localtime
+range(0; 366) | 1704067200 + 86400 * . + 25200 | localtime
+(1710053999, 1710054000, 1730609999, 1730610000, 1730613600, 1712412000, 1728142200) | localtime
+(1710053999, 1710054000, 1730609999, 1730617200, 1712412000, 1728142200) | strflocaltime("%F %T %Z %z")
+(1425599621, 1720000000) | strflocaltime("%a %b %e %H:%M:%S %Z %z %s %j")
+([2024, 2, 10, 2, 30, 0], [2024, 6, 1], [2024, 11, 25, 12, 0, 0.5, 0, 0]) | strflocaltime("%F %T %Z %z %s")
+1720000000 | localtime | mktime, todate, strflocaltime("%c")
+"x", null | try localtime catch ., try strflocaltime("%Y") catch .
+1, [2001], ["a"] | try strflocaltime(1) catch ., try strflocaltime("%Y", "%m") catch .
+0 | [strflocaltime("%H", "%Z")]

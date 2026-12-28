@@ -18,6 +18,7 @@ from pathlib import Path
 HERE = Path(__file__).parent
 GROWTH = 5.5
 LIMIT = 20
+RUNS = 3
 
 
 def instructions(program, arguments, limit=None):
@@ -43,13 +44,19 @@ def instructions(program, arguments, limit=None):
     return int(found[1].replace(",", ""))
 
 
+def least(program, arguments):
+    """A busy machine adds some to a run, so the least of several counts."""
+    counts = [instructions(program, arguments) for _ in range(RUNS)]
+    return None if None in counts else min(counts)
+
+
 def cost(options, directory, case, program, size):
     number, (_, source, text, _) = case
     arguments = ["-nc", text.replace("N", str(size))]
     if source != "-":
         path = directory / f"{number}-{size}.json"
         arguments = ["-c", arguments[1], str(path)]
-    return instructions(program, arguments, None if program == options.jiku else LIMIT)
+    return least(program, arguments) if program == options.jiku else instructions(program, arguments, LIMIT)
 
 
 def prepare(options, directory, case):
@@ -83,7 +90,7 @@ def main():
     lines = [line.split("\t") for line in (HERE / "costs.txt").read_text().splitlines() if line]
     cases = list(enumerate((int(size), source, text, "".join(known)) for size, source, text, *known in lines))
     programs = [name for name in (options.jiku, options.jq, options.jaq) if name]
-    idle = {name: instructions(name, ["-n", "1"]) for name in programs}
+    idle = {name: least(name, ["-n", "1"]) for name in programs}
     with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(4) as pool:
         results = list(pool.map(lambda case: measure(options, Path(directory), idle, case), cases))
     print("Millions of instructions, and how many times those of a quarter of the size\n")

@@ -44,7 +44,15 @@ impl shiftOf(row: value.Value) -> Shift:
         name = parts[2].text.clone()
     if not -1440 < minutes < 1440:
         return Shift(time.zero, name)
+    proof:
+        minutesAreOffsets(minutes)
     return Shift(minutes * time.minute, name)
+
+lemma minutesAreOffsets(minutes: int):
+    require -1440 < minutes < 1440
+    ensure (minutes * time.minute).isOffset()
+    assert (minutes * time.minute).nanos == minutes * 60_000_000_000
+    assert minutes * 60_000_000_000 % 60_000_000_000 == 0
 
 impl makeTime(given: value.Value) -> Result[value.Value, value.Value]:
     if given is not value.Array:
@@ -91,9 +99,6 @@ impl formatLocalTime(given: value.Value, how: value.Value) -> Result[value.Value
         return failure("error converting number of seconds since epoch to datetime")
     return shownLocal(f64.trunc(size), parts[1], parts[0].text)
 
-proof clocksAreChanged():
-    pass
-
 impl shownFrom(moment: time.Moment, zone: string, layout: bytes, at: int) -> bytes:
     mut out: bytes = ""
     mut i = at
@@ -108,12 +113,12 @@ impl shownFrom(moment: time.Moment, zone: string, layout: bytes, at: int) -> byt
         elif layout[i + 1] == '-' and i + 2 < len(layout):
             proof:
                 shownFromPadded(moment, zone, layout, i)
-            out.append(unpadded(piece(moment, zone, layout[i + 2])).bytes)
+            out.append(unpadded(pieceIn(moment, zone, layout[i + 2])).bytes)
             i += 3
         else:
             proof:
                 shownFromPiece(moment, zone, layout, i)
-            out.append(piece(moment, zone, layout[i + 1]).bytes)
+            out.append(pieceIn(moment, zone, layout[i + 1]).bytes)
             i += 2
     return out
 
@@ -131,7 +136,7 @@ lemma shownFromPadded(moment: time.Moment, zone: string, layout: bytes, i: int):
     require moment.isValid() and 0 <= i and i + 2 < len(layout)
     require layout[i] == '%' and layout[i + 1] == '-'
     ensure shownFrom(moment, zone, layout, i)
-        == unpadded(piece(moment, zone, layout[i + 2])).bytes
+        == unpadded(pieceIn(moment, zone, layout[i + 2])).bytes
             + shownFrom(moment, zone, layout, i + 3)
     pass
 
@@ -139,8 +144,13 @@ lemma shownFromPiece(moment: time.Moment, zone: string, layout: bytes, i: int):
     require moment.isValid() and 0 <= i and i + 1 < len(layout) and layout[i] == '%'
     require not (layout[i + 1] == '-' and i + 2 < len(layout))
     ensure shownFrom(moment, zone, layout, i)
-        == piece(moment, zone, layout[i + 1]).bytes + shownFrom(moment, zone, layout, i + 2)
+        == pieceIn(moment, zone, layout[i + 1]).bytes + shownFrom(moment, zone, layout, i + 2)
     pass
+
+impl pieceIn(moment: time.Moment, zone: string, letter: int) -> string:
+    if letter == 'Z':
+        return zone.clone()
+    return piece(moment, letter)
 
 proof weeksAreThoseOfTheStandard():
     pass
