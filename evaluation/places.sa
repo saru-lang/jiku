@@ -173,7 +173,7 @@ impl placesWithin(path: List[value.Value], given: value.Value) -> List[Place]:
     match given:
         case value.Array(items):
             mut i = 0
-            while i < len(items):
+            while i < len(items.list()):
                 invariant 0 <= i and i <= len(items)
                 invariant out == [Place(path, given, true)] + placesOfItems(path, items, i)
                 decreases len(items) - i
@@ -181,19 +181,19 @@ impl placesWithin(path: List[value.Value], given: value.Value) -> List[Place]:
                     placesOfItemsStep(path, items, i + 1)
                 mut next = path.clone()
                 next.push(value.Number(f64(i)))
-                out.append(placesWithin(next, items[i]))
+                out.append(placesWithin(next, items.list()[i]))
                 i += 1
         case value.Object(members):
             mut i = 0
-            while i < len(members):
+            while i < len(members.list()):
                 invariant 0 <= i and i <= len(members)
                 invariant out == [Place(path, given, true)] + placesOfMembers(path, members, i)
                 decreases len(members) - i
                 proof:
                     placesOfMembersStep(path, members, i + 1)
                 mut next = path.clone()
-                next.push(value.String(members[i].name.clone()))
-                out.append(placesWithin(next, members[i].value))
+                next.push(value.String(members.list()[i].name.clone()))
+                out.append(placesWithin(next, members.list()[i].value))
                 i += 1
         case _: pass
     return out
@@ -270,10 +270,13 @@ impl partsOf(at: Place) -> Places:
         case value.Array(items):
             mut out: List[Place] = []
             mut i = 0
-            while i < len(items):
+            while i < len(items.list()):
                 invariant 0 <= i and i <= len(items)
                 invariant out
-                    == [Place(at.path + [value.Number(f64(j))], items[j], true) for j in range(i)]
+                    == [
+                        Place(at.path + [value.Number(f64(j))], items.list()[j], true)
+                        for j in range(i)
+                    ]
                 decreases len(items) - i
                 proof:
                     assert [
@@ -287,16 +290,19 @@ impl partsOf(at: Place) -> Places:
                             + [Place(at.path + [value.Number(f64(i))], items[i], true)]
                 mut next = at.path.clone()
                 next.push(value.Number(f64(i)))
-                out.push(Place(next, items[i].clone(), true))
+                out.push(Place(next, items.list()[i].clone(), true))
                 i += 1
             return Places(out, None)
         case value.Object(members):
             mut seen: List[Place] = []
             mut i = 0
-            while i < len(members):
+            while i < len(members.list()):
                 invariant 0 <= i and i <= len(members)
                 invariant seen
-                    == [Place(at.path + [value.String(m.name)], m.value, true) for m in members[:i]]
+                    == [
+                        Place(at.path + [value.String(m.name)], m.value, true)
+                        for m in members.list()[:i]
+                    ]
                 decreases len(members) - i
                 proof:
                     assert [
@@ -315,8 +321,8 @@ impl partsOf(at: Place) -> Places:
                                 )
                             ]
                 mut next = at.path.clone()
-                next.push(value.String(members[i].name.clone()))
-                seen.push(Place(next, members[i].value.clone(), true))
+                next.push(value.String(members.list()[i].name.clone()))
+                seen.push(Place(next, members.list()[i].value.clone(), true))
                 i += 1
             return Places(seen, None)
         case _:
@@ -326,7 +332,7 @@ impl partsOf(at: Place) -> Places:
 
 impl partAt(at: Place, key: value.Value) -> Places:
     if at.isPath:
-        return placeAlong(at, value.Array([key.clone()]))
+        return placeAlong(at, value.Array(value.Items.of([key.clone()])))
     text = "Invalid path expression near attempt to access element " + functions.shown(key)
     return Places([], Some(value.String(text + " of " + functions.shown(at.given))))
 
@@ -337,17 +343,41 @@ impl placeAlong(at: Place, path: value.Value) -> Places:
             if part is Err:
                 return Places([], Some(part.why.clone()))
             mut next = at.path.clone()
-            next.append(keys.clone())
+            next.append(keys.list().clone())
             return Places([Place(next, part.value.clone(), at.isPath)], None)
         case _: return Places([], Some(value.String("Path must be specified as an array")))
 
-impl boundsOf(starts: Outcome, ends: Outcome) -> Outcome:
+impl boundsOf(move starts: Outcome, ends: Outcome) -> Outcome:
     proof:
         boundsOfClosure(starts, ends)
-    return each(starts, fn(start) = each(ends, fn(end) = boundsPair(start, end)))
+    return each(
+        starts,
+        fn(start) = each(
+            ends.clone(),
+            fn(end) = one(
+                value.Object(
+                    value.Members.of(
+                        [value.Member("start", start.clone()), value.Member("end", end.clone())]
+                    )
+                )
+            )
+        )
+    )
 
 lemma boundsOfClosure(starts: Outcome, ends: Outcome):
-    ensure each(starts, fn(start) = each(ends, fn(end) = boundsPair(start, end)))
+    ensure each(
+        starts,
+        fn(start) = each(
+            ends.clone(),
+            fn(end) = one(
+                value.Object(
+                    value.Members.of(
+                        [value.Member("start", start.clone()), value.Member("end", end.clone()),]
+                    )
+                )
+            )
+        )
+    )
         == each(
             starts,
             fn(start) = each(
@@ -361,7 +391,20 @@ lemma boundsOfClosure(starts: Outcome, ends: Outcome):
 
 lemma boundsOfFirstSame(values: List[value.Value], n: int, ends: Outcome):
     require 0 <= n and n <= len(values)
-    ensure eachFirst(values, n, fn(start) = each(ends, fn(end) = boundsPair(start, end)))
+    ensure eachFirst(
+        values,
+        n,
+        fn(start) = each(
+            ends.clone(),
+            fn(end) = one(
+                value.Object(
+                    value.Members.of(
+                        [value.Member("start", start.clone()), value.Member("end", end.clone()),]
+                    )
+                )
+            )
+        )
+    )
         == eachFirst(
             values,
             n,
@@ -378,16 +421,45 @@ lemma boundsOfFirstSame(values: List[value.Value], n: int, ends: Outcome):
     pass
 
 lemma boundsPairSame(given: value.Value, ends: Outcome):
-    ensure each(ends, fn(end) = boundsPair(given, end))
+    ensure each(
+        ends.clone(),
+        fn(end) = one(
+            value.Object(
+                value.Members.of(
+                    [value.Member("start", given.clone()), value.Member("end", end.clone())]
+                )
+            )
+        )
+    )
         == each(
             ends,
             fn(end) = one(value.Object([value.Member("start", given), value.Member("end", end)]))
         )
+    eachClone(
+        ends,
+        fn(end) = one(
+            value.Object(
+                value.Members.of(
+                    [value.Member("start", given.clone()), value.Member("end", end.clone())]
+                )
+            )
+        )
+    )
     boundsPairFirstSame(given, ends.values, len(ends.values))
 
 lemma boundsPairFirstSame(given: value.Value, values: List[value.Value], n: int):
     require 0 <= n and n <= len(values)
-    ensure eachFirst(values, n, fn(end) = boundsPair(given, end))
+    ensure eachFirst(
+        values,
+        n,
+        fn(end) = one(
+            value.Object(
+                value.Members.of(
+                    [value.Member("start", given.clone()), value.Member("end", end.clone())]
+                )
+            )
+        )
+    )
         == eachFirst(
             values,
             n,
@@ -395,13 +467,6 @@ lemma boundsPairFirstSame(given: value.Value, values: List[value.Value], n: int)
         )
     decreases n
     pass
-
-fn boundsPair(start: value.Value, end: value.Value) -> Outcome:
-    ensure result == one(value.Object([value.Member("start", start), value.Member("end", end)]))
-    return Outcome(
-        [value.Object([value.Member("start", start.clone()), value.Member("end", end.clone())])],
-        None
-    )
 
 impl placesLimited(count: value.Value, found: Places) -> Places:
     size = limited(count, Outcome([p.given.clone() for p in found.found], found.failure.clone()))

@@ -331,7 +331,12 @@ impl signAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]
                 case Parsed(whole, _): return Ok(Parsed(whole, end))
         case "[":
             if isNext(source, token.end, "]"):
-                return Ok(Parsed(Constant(value.Array([])), tokenAt(source.text, token.end).end))
+                return Ok(
+                    Parsed(
+                        Constant(value.Array(value.Items.of([]))),
+                        tokenAt(source.text, token.end).end
+                    )
+                )
             inner = try pipeAt(source, token.end, depth - 1)
             end = try expect(source, inner.end, "]")
             match move inner:

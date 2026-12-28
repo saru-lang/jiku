@@ -61,14 +61,14 @@ Milliseconds and megabytes for 200,000 records in 32 MB, on an Apple silicon Mac
 
 | Filter | jiku | jq | jaq |
 | --- | --- | --- | --- |
-| `.` | 309 ms, 470 MB | 946 ms, 353 MB | 348 ms, 411 MB |
-| `.[].owner.login` | 348 ms, 542 MB | 472 ms, 338 MB | 270 ms, 411 MB |
-| `map(select(.active)) \| length` | 359 ms, 542 MB | 494 ms, 347 MB | 258 ms, 414 MB |
-| `map(.price) \| add` | 297 ms, 542 MB | 492 ms, 350 MB | 246 ms, 418 MB |
-| `group_by(.owner.login) \| map({login: .[0].owner.login, count: length})` | 1034 ms, 850 MB | 853 ms, 362 MB | 418 ms, 452 MB |
-| `sort_by(.name) \| .[0]` | 807 ms, 748 MB | 829 ms, 374 MB | 427 ms, 443 MB |
+| `.` | 172 ms, 330 MB | 1111 ms, 353 MB | 349 ms, 411 MB |
+| `.[].owner.login` | 154 ms, 257 MB | 471 ms, 340 MB | 267 ms, 411 MB |
+| `map(select(.active)) \| length` | 147 ms, 251 MB | 503 ms, 342 MB | 256 ms, 414 MB |
+| `map(.price) \| add` | 137 ms, 257 MB | 492 ms, 350 MB | 247 ms, 418 MB |
+| `group_by(.owner.login) \| map({login: .[0].owner.login, count: length})` | 303 ms, 315 MB | 854 ms, 367 MB | 412 ms, 452 MB |
+| `sort_by(.name) \| .[0]` | 285 ms, 316 MB | 813 ms, 365 MB | 403 ms, 443 MB |
 
-Objects that serve as tables with thousands of members are [much slower than in jq](https://github.com/saru-lang/jiku/issues/4). So is a `reduce` that adds to an array or an object one step at a time, since [each step copies it](https://github.com/saru-lang/jiku/issues/1): 10,000 steps take about a second, and 100,000 more than a minute.
+jiku loses where an object serves as a table with thousands of members, since [it looks for a name one by one](https://github.com/saru-lang/jiku/issues/4). To fill one with 5,000 members takes 60 ms and jq 5 ms, and the gap grows with the size. A long text that grows by a few letters at each step of a `reduce` is copied each time.
 
 ## Development
 

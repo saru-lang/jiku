@@ -9,11 +9,17 @@ impl Value:
     impl fromString(move s: string) -> Value:
         return String(s)
 
+    impl newArray() -> Value:
+        return Array(Items.of([]))
+
+    impl newObject() -> Value:
+        return Object(Members.of([]))
+
     impl withItem(move self, move item: Value) -> Value:
         match move self:
             case Array(items):
                 mut more = items
-                more.push(item)
+                more.add(item)
                 return Array(more)
             case other: return other
 
@@ -21,13 +27,13 @@ impl Value:
         match move self:
             case Object(members):
                 mut more = members
-                more.push(Member(name, value))
+                more.add(Member(name, value))
                 return Object(more)
             case other: return other
 
     impl finished(move self) -> Value:
         match move self:
-            case Object(members): return Object(joined(members))
+            case Object(members): return Object(Members.of(joined(members.taken())))
             case other: return other
 
 pub impl next(s: bytes, at: int) -> n: Next:

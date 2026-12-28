@@ -9,7 +9,7 @@ impl hasBounds(bounds: List[value.Member]) -> bool:
 
 pub impl getPath(given: value.Value, path: value.Value) -> Result[value.Value, value.Value]:
     match path:
-        case value.Array(keys): return valueAt(given, keys, 0)
+        case value.Array(keys): return valueAt(given, keys.list(), 0)
         case _: return failure("Path must be specified as an array")
 
 impl valueAt(
@@ -25,7 +25,7 @@ pub impl deletePaths(
 ) -> Result[value.Value, value.Value]:
     match paths:
         case value.Array(found):
-            ordered = inOrder(found)
+            ordered = inOrder(found.list())
             keys = try keysOfFirst(ordered, len(ordered))
             if len(keys) > 0 and len(keys[0]) == 0:
                 return Ok(value.Null)
@@ -43,7 +43,7 @@ impl keysOfFirst(paths: List[value.Value], n: int) -> Result[List[List[value.Val
         invariant keysOfFirst(paths, i) == Ok(out)
         decreases n - i
         match paths[i]:
-            case value.Array(keys): out.push(keys.clone())
+            case value.Array(keys): out.push(keys.list().clone())
             case _:
                 proof:
                     keysOfFirstBad(paths, n, i)
@@ -69,11 +69,6 @@ lemma keysOfFirstGood(paths: List[value.Value], n: int):
     require all(paths[j] is value.Array for j in range(n))
     ensure keysOfFirst(paths, n) == Ok([keysAt(paths[j]) for j in range(n)])
     decreases n
-
-fn keysAt(given: value.Value) -> List[value.Value]:
-    match given:
-        case value.Array(keys): return keys
-        case _: return []
 
 impl withoutPaths(
     move given: value.Value, paths: List[List[value.Value]], depth: int, left: int
@@ -145,12 +140,12 @@ impl withoutParts(
             wrong = firstWrong(keys, 0, true)
             if wrong is Some:
                 return failure("Cannot delete " + typeName(wrong.value) + " field of object")
-            return Ok(value.Object(withoutNames(members, keys)))
+            return Ok(value.Object(value.Members.of(withoutNames(members.taken(), keys))))
         case value.Array(items):
             wrong = firstWrong(keys, 0, false)
             if wrong is Some:
                 return failure("Cannot delete " + typeName(wrong.value) + " element of array")
-            return Ok(value.Array(withoutPlaces(items, keys)))
+            return Ok(value.Array(value.Items.of(withoutPlaces(items.taken(), keys))))
         case other: return failure("Cannot delete fields from " + typeName(other))
 
 proof siblingsGoAtOnce():
@@ -286,8 +281,8 @@ fn markKey(mut marks: List[bool], key: value.Value, count: int):
     ensure all(marks[i] == (old(marks)[i] or isPlaceOf(key, i, count)) for i in range(len(marks)))
     match key:
         case value.Object(bounds):
-            from = startOf(memberOr(bounds, "start", value.Null), count)
-            to = endOf(memberOr(bounds, "end", value.Null), count)
+            from = startOf(memberOr(bounds.list(), "start", value.Null), count)
+            to = endOf(memberOr(bounds.list(), "end", value.Null), count)
             stop = max(from, to)
             mut i = from
             while i < stop:
@@ -306,21 +301,15 @@ fn markKey(mut marks: List[bool], key: value.Value, count: int):
                 marks[place] = true
 
 impl firstWrong(keys: List[value.Value], i: int, areNames: bool) -> Option[value.Value]:
-    mut at = i
-    while 0 <= at and at < len(keys) and isRightKey(keys[at], areNames):
-        invariant firstWrong(keys, i, areNames) == firstWrong(keys, at, areNames)
-        decreases len(keys) - at
-        at += 1
-    if at < 0 or at >= len(keys):
+    decreases len(keys) - i
+    if i < 0 or i >= len(keys):
         return None
-    return Some(keys[at].clone())
-
-fn isRightKey(key: value.Value, areNames: bool) -> bool:
-    match key:
-        case value.String(_): return areNames
-        case value.Number(_) | value.Literal(_): return not areNames
-        case value.Object(bounds): return not areNames and hasBounds(bounds)
-        case _: return false
+    isRight = match keys[i]:
+        case value.String(_): areNames
+        case value.Number(_) | value.Literal(_): not areNames
+        case value.Object(bounds): not areNames and hasBounds(bounds.list())
+        case _: false
+    return firstWrong(keys, i + 1, areNames) if isRight else Some(keys[i].clone())
 
 impl longest(paths: List[List[value.Value]], n: int) -> int:
     if n <= 0 or n > len(paths):
@@ -349,8 +338,8 @@ impl withSlice(
     match move part:
         case value.Array(new):
             mut out = items
-            out.replaceRange(from, to, new)
-            return Ok(value.Array(out))
+            out.replaceRange(from, to, new.taken())
+            return Ok(value.Array(value.Items.of(out)))
         case _: return failure("A slice of an array can only be assigned another array")
 
 impl withPart(
@@ -359,8 +348,12 @@ impl withPart(
     match key:
         case value.String(name):
             match move given:
-                case value.Null: return Ok(value.Object([value.Member(name.clone(), part)]))
-                case value.Object(members): return Ok(value.Object(putMember(members, name, part)))
+                case value.Null:
+                    return Ok(value.Object(value.Members.of([value.Member(name.clone(), part)])))
+                case value.Object(members):
+                    return Ok(
+                        value.Object(value.Members.of(putMember(members.taken(), name, part)))
+                    )
                 case other:
                     return failure(
                         "Cannot update field at " + typeName(key) + " index of " + typeName(other)
@@ -376,15 +369,15 @@ impl withPart(
                 case value.Array(items):
                     if isNan:
                         return failure("Cannot set array element at NaN index")
-                    return withItem(items, at, part)
+                    return withItem(items.taken(), at, part)
                 case other:
                     return failure(
                         "Cannot update field at " + typeName(key) + " index of " + typeName(other)
                     )
         case value.Object(bounds):
             match move given:
-                case value.Null: return withSlice([], bounds, part)
-                case value.Array(items): return withSlice(items, bounds, part)
+                case value.Null: return withSlice([], bounds.list(), part)
+                case value.Array(items): return withSlice(items.taken(), bounds.list(), part)
                 case value.String(_): return failure("Cannot update string slices")
                 case other:
                     return failure(
@@ -442,7 +435,7 @@ impl withItem(
     if at < len(items):
         mut out = items
         _ = out[at].replace(part)
-        return Ok(value.Array(out))
+        return Ok(value.Array(value.Items.of(out)))
     count = at - len(items)
     proof:
         was = items
@@ -451,30 +444,32 @@ impl withItem(
         invariant out == was + [value.Null for _ in range(j)]
         out.push(value.Null)
     out.push(part)
-    return Ok(value.Array(out))
+    return Ok(value.Array(value.Items.of(out)))
 
 pub impl setPath(
     move given: value.Value, path: value.Value, move new: value.Value
 ) -> Result[value.Value, value.Value]:
     match path:
-        case value.Array(keys): return withValueAt(given, keys, 0, new)
+        case value.Array(keys): return withValueAt(given, keys.list(), 0, new)
         case _: return failure("Path must be specified as an array")
 
 impl withValueAt(
     move given: value.Value, keys: List[value.Value], i: int, move new: value.Value
 ) -> Result[value.Value, value.Value]:
-    decreases len(keys) - i
+    decreases len(keys) - i, 1
     if i < 0 or i >= len(keys):
         return Ok(new)
+    proof:
+        original = given
     match move given:
         case value.Array(items):
             if keys[i] is value.Number or keys[i] is value.Literal:
                 i0 = wholeOf(keys[i])
-                at = i0 + len(items) if i0 < 0 else i0
-                if 0 <= at and at < len(items) and at <= largestPlace:
+                at = i0 + len(items.list()) if i0 < 0 else i0
+                if 0 <= at and at < len(items.list()) and at <= largestPlace:
                     proof:
                         was = items
-                    mut out = items
+                    mut out = items.taken()
                     part = out[at].replace(value.Null)
                     inner = try withValueAt(part, keys, i + 1, new)
                     proof:
@@ -486,15 +481,15 @@ impl withValueAt(
                         assert withValueAt(was[at], keys, i + 1, new) == Ok(kept)
                         partInArray(was, keys[i], at, kept)
                         assert withPart(value.Array(was), keys[i], kept) == Ok(value.Array(out))
-                    return Ok(value.Array(out))
-            whole = value.Array(items)
-            part = try index(whole, keys[i])
-            inner = try withValueAt(part, keys, i + 1, new)
-            return withPart(whole, keys[i], inner)
+                    return Ok(value.Array(value.Items.of(out)))
+            whole = value.Array(value.Items.of(items.taken()))
+            proof:
+                assert whole == original
+            return withPartChanged(whole, keys, i, new)
         case other:
-            part = try index(other, keys[i])
-            inner = try withValueAt(part, keys, i + 1, new)
-            return withPart(other, keys[i], inner)
+            proof:
+                assert other == original
+            return withPartChanged(other, keys, i, new)
 
 lemma partInArray(items: List[value.Value], key: value.Value, at: int, part: value.Value):
     require key is value.Number or key is value.Literal
@@ -506,6 +501,21 @@ lemma partInArray(items: List[value.Value], key: value.Value, at: int, part: val
         == Ok(value.Array(items[:at] + [part] + items[at + 1:]))
     assert withPart(value.Array(items), key, part) == withItem(items, wholeOf(key), part)
     pass
+
+fn withPartChanged(
+    move given: value.Value, keys: List[value.Value], i: int, move new: value.Value
+) -> Result[value.Value, value.Value]:
+    require 0 <= i < len(keys)
+    ensure result == withValueAt(given, keys, i, new)
+    decreases len(keys) - i, 0
+    part = try index(given, keys[i])
+    inner = try withValueAt(part, keys, i + 1, new)
+    return withPart(given, keys[i], inner)
+
+impl keysAt(given: value.Value) -> List[value.Value]:
+    match given:
+        case value.Array(keys): return keys.list().clone()
+        case _: return []
 
 lemma anyPlaceStep(keys: List[value.Value], j: int, i: int, count: int):
     require 0 <= j and j < len(keys)

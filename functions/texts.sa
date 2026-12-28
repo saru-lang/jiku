@@ -186,7 +186,7 @@ fn joinedStepFrom(
     require (not by is value.String and not by is value.Null) or not word is value.String
     ensure result == joinedFirst(items, by, n)
     inner = plus(value.String(out.clone()), by)
-    match inner:
+    match move inner:
         case Ok(grown):
             proof:
                 joinedFirstStepOk(items, by, i, out)
@@ -269,10 +269,18 @@ impl split(given: value.Value, by: value.Value) -> Result[value.Value, value.Val
             match by:
                 case value.String(gap):
                     if text == "":
-                        return Ok(value.Array([]))
+                        return Ok(value.Array(value.Items.of([])))
                     if gap == "":
-                        return Ok(value.Array([value.String(c.text()) for c in text.chars()]))
-                    return Ok(value.Array([value.String(part.clone()) for part in text.split(gap)]))
+                        return Ok(
+                            value.Array(
+                                value.Items.of([value.String(c.text()) for c in text.chars()])
+                            )
+                        )
+                    return Ok(
+                        value.Array(
+                            value.Items.of([value.String(part.clone()) for part in text.split(gap)])
+                        )
+                    )
                 case _: return failure("split input and separator must be strings")
         case _: return failure("split input and separator must be strings")
 

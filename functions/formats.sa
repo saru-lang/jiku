@@ -1,6 +1,18 @@
 use std::encoding::hex
 use value
 
+impl row(
+    given: value.Value, name: string, by: string, field: fn(value.Value) -> string
+) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Array(shared):
+            items: view List[value.Value] = shared.list()
+            wrong = firstNested(items, 0)
+            if wrong is Some:
+                return failure(described(wrong.value) + " is not valid in a csv row")
+            return Ok(value.String(string.join([field(item) for item in items], by)))
+        case _: return failure(described(given) + " cannot be " + name + "-formatted, only array")
+
 impl firstNested(items: List[value.Value], i: int) -> Option[value.Value]:
     if i < 0 or i >= len(items):
         return None
@@ -100,7 +112,7 @@ lemma appendedOneMore(before: bytes, unit: bytes, after: Option[bytes]):
 impl shell(given: value.Value) -> Result[value.Value, value.Value]:
     mut items: List[value.Value] = []
     match given:
-        case value.Array(found): items = found.clone()
+        case value.Array(found): items = found.list().clone()
         case _: items = [given.clone()]
     wrong = firstNested(items, 0)
     if wrong is Some:

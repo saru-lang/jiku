@@ -118,7 +118,7 @@ fn sumArraysFrom(items: List[value.Value], n: int, start: int) -> Result[value.V
     mut collected: List[value.Value] = []
     match items[start]:
         case value.Array(more):
-            collected.append(more)
+            collected.append(more.list())
             assert sumOfFirst(items, start + 1) == Ok(value.Array(collected))
         case _: pass
     mut i = start + 1
@@ -127,7 +127,7 @@ fn sumArraysFrom(items: List[value.Value], n: int, start: int) -> Result[value.V
         invariant i <= n
         decreases n - i
         match items[i]:
-            case value.Array(more): collected.append(more)
+            case value.Array(more): collected.append(more.list())
             case value.Null: pass
             case _:
                 proof:
@@ -135,9 +135,9 @@ fn sumArraysFrom(items: List[value.Value], n: int, start: int) -> Result[value.V
                 if i + 1 < n:
                     proof:
                         sumOfFirstPropagates(items, n, i + 1)
-                return plus(value.Array(collected.clone()), items[i])
+                return plus(value.Array(value.Items.of(collected.clone())), items[i])
         i += 1
-    return Ok(value.Array(collected))
+    return Ok(value.Array(value.Items.of(collected)))
 
 lemma plusOfArrayAndOther(a: value.Value, b: value.Value):
     require a is value.Array and not b is value.Array and not b is value.Null
@@ -202,34 +202,41 @@ fn sumObjectsFrom(items: List[value.Value], n: int, start: int) -> Result[value.
         case value.Object(more):
             mut collected: List[value.Member] = []
             match items[start]:
-                case value.Object(members): collected = members.clone()
+                case value.Object(members): collected = members.list().clone()
                 case _: pass
-            collected.append(more)
+            collected.append(more.list())
             proof:
                 sumOfNulls(items, start)
                 sumOfFirstNullsAfter(items, second, start + 1)
                 assert sumOfFirst(items, start + 1) == Ok(items[start])
                 assert sumOfFirst(items, second) == Ok(items[start])
-                assert sumOfFirst(items, second + 1) == Ok(value.Object(value.joined(collected)))
+                assert sumOfFirst(items, second + 1)
+                    == Ok(value.Object(value.Members.of(value.joined(collected))))
             mut i = second + 1
             while i < n:
                 invariant second < i and i <= n
-                invariant sumOfFirst(items, i) == Ok(value.Object(value.joined(collected)))
+                invariant sumOfFirst(items, i)
+                    == Ok(value.Object(value.Members.of(value.joined(collected))))
                 decreases n - i
                 match items[i]:
                     case value.Object(again):
                         proof:
                             value.joinedInSteps(collected, again)
-                        collected.append(again)
+                        collected.append(again.list())
                     case value.Null: pass
                     case _:
                         proof:
-                            plusOfObjectAndOther(value.Object(value.joined(collected)), items[i])
+                            plusOfObjectAndOther(
+                                value.Object(value.Members.of(value.joined(collected))), items[i]
+                            )
                             if i + 1 < n:
                                 sumOfFirstPropagates(items, n, i + 1)
-                        return plus(value.Object(value.joined(collected.clone())), items[i].clone())
+                        return plus(
+                            value.Object(value.Members.of(value.joined(collected.clone()))),
+                            items[i].clone()
+                        )
                 i += 1
-            return Ok(value.Object(value.joined(collected)))
+            return Ok(value.Object(value.Members.of(value.joined(collected))))
         case _:
             proof:
                 sumOfNulls(items, start)
@@ -273,7 +280,7 @@ fn sumRestFrom(items: List[value.Value], n: int, start: int) -> Result[value.Val
         invariant sumOfFirst(items, i) == Ok(total)
         invariant i <= n
         decreases n - i
-        step = plus(total, items[i])
+        step = plus(total.clone(), items[i])
         match step:
             case Ok(grown):
                 proof:
@@ -285,7 +292,7 @@ fn sumRestFrom(items: List[value.Value], n: int, start: int) -> Result[value.Val
                 if i + 1 < n:
                     proof:
                         sumOfFirstPropagates(items, n, i + 1)
-                return plus(total, items[i])
+                return plus(total.clone(), items[i])
         i += 1
     return Ok(total)
 
@@ -303,40 +310,54 @@ lemma sumOfFirstStepErr(items: List[value.Value], i: int, total: value.Value):
     ensure sumOfFirst(items, i + 1) == plus(total, items[i])
     pass
 
-impl plus(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
-    match a:
+pub impl plus(move a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
+    match move a:
         case value.Null: return Ok(b.clone())
-        case _:
+        case value.String(first):
             match b:
-                case value.Null: return Ok(a.clone())
+                case value.Null: return Ok(value.String(first))
+                case value.String(second):
+                    mut out = first
+                    out.append(second.clone())
+                    return Ok(value.String(out))
                 case _:
-                    match a:
-                        case value.String(first):
-                            match b:
-                                case value.String(second):
-                                    return Ok(value.String(f"{first}{second}"))
-                                case _: return calculated(a, b, "added", fn(x, y) = x + y)
-                        case value.Array(xs):
-                            match b:
-                                case value.Array(ys):
-                                    mut out = xs.clone()
-                                    out.append(ys)
-                                    return Ok(value.Array(out))
-                                case _: return calculated(a, b, "added", fn(x, y) = x + y)
-                        case value.Object(ms):
-                            match b:
-                                case value.Object(ns):
-                                    mut together = ms.clone()
-                                    together.append(ns)
-                                    return Ok(value.Object(value.joined(together)))
-                                case _: return calculated(a, b, "added", fn(x, y) = x + y)
-                        case _: return calculated(a, b, "added", fn(x, y) = x + y)
+                    proof:
+                        assert value.String(first) == a
+                    return calculated(value.String(first), b, "added", fn(x, y) = x + y)
+        case value.Array(xs):
+            match b:
+                case value.Null: return Ok(value.Array(xs))
+                case value.Array(ys):
+                    mut out = xs.taken()
+                    out.append(ys.list())
+                    return Ok(value.Array(value.Items.of(out)))
+                case _:
+                    proof:
+                        assert value.Array(xs) == a
+                    return calculated(value.Array(xs), b, "added", fn(x, y) = x + y)
+        case value.Object(ms):
+            match b:
+                case value.Null: return Ok(value.Object(ms))
+                case value.Object(ns):
+                    mut together = ms.taken()
+                    together.append(ns.list())
+                    return Ok(value.Object(value.Members.of(value.joined(together))))
+                case _:
+                    proof:
+                        assert value.Object(ms) == a
+                    return calculated(value.Object(ms), b, "added", fn(x, y) = x + y)
+        case other:
+            proof:
+                assert other == a
+            match b:
+                case value.Null: return Ok(other)
+                case _: return calculated(other, b, "added", fn(x, y) = x + y)
 
 pub impl binary(
     function: filter.Binary, a: value.Value, b: value.Value
 ) -> Result[value.Value, value.Value]:
     match function:
-        case filter.Plus: return plus(a, b)
+        case filter.Plus: return plus(a.clone(), b)
         case filter.Minus: return minus(a, b)
         case filter.Times: return times(a, b)
         case filter.Divide: return divide(a, b)
@@ -408,8 +429,14 @@ pub impl slice(
         case value.Array(items):
             if not (isBound(start) and isBound(end)):
                 return failure("Array/string slice indices must be integers")
-            from = startOf(start, len(items))
-            return Ok(value.Array(items[from:max(from, endOf(end, len(items)))].clone()))
+            from = startOf(start, len(items.list()))
+            return Ok(
+                value.Array(
+                    value.Items.of(
+                        items.list()[from:max(from, endOf(end, len(items.list())))].clone()
+                    )
+                )
+            )
         case value.String(text):
             if not (isBound(start) and isBound(end)):
                 return failure("Array/string slice indices must be integers")
@@ -418,7 +445,9 @@ pub impl slice(
             return Ok(value.String(joined(cs[from:max(from, endOf(end, len(cs)))])))
         case _:
             bounds = value.Object(
-                [value.Member("start", start.clone()), value.Member("end", end.clone())]
+                value.Members.of(
+                    [value.Member("start", start.clone()), value.Member("end", end.clone())]
+                )
             )
             return failure("Cannot index " + typeName(given) + " with " + described(bounds))
 

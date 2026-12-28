@@ -19,7 +19,7 @@ pub impl order(a: Value, b: Value) -> Order:
         case Array(xs):
             match b:
                 case Array(ys):
-                    if len(xs) == 1 and len(ys) == 1:
+                    if len(xs.list()) == 1 and len(ys.list()) == 1:
                         proof:
                             assert withSortedNames(Array(xs)) == Array([withSortedNames(xs[0])])
                             assert withSortedNames(Array(ys)) == Array([withSortedNames(ys[0])])
@@ -27,8 +27,8 @@ pub impl order(a: Value, b: Value) -> Order:
                                 [withSortedNames(xs[0])], [withSortedNames(ys[0])], 0
                             )
                                 == orderOfSorted(withSortedNames(xs[0]), withSortedNames(ys[0]))
-                        return order(xs[0], ys[0])
-                    return orderOfItemsAsTheyAre(xs, ys, 0)
+                        return order(xs.list()[0], ys.list()[0])
+                    return orderOfItemsAsTheyAre(xs.list(), ys.list(), 0)
                 case _: return orderOfKinds(a, b)
         case Object(_):
             match b:
@@ -84,13 +84,13 @@ impl orderOfSorted(a: Value, b: Value) -> Order:
                 case _: return orderOfNumbers(a, b)
         case Array(xs):
             match b:
-                case Array(ys): return orderOfItems(xs, ys, 0)
+                case Array(ys): return orderOfItems(xs.list(), ys.list(), 0)
                 case _: return orderOfNumbers(a, b)
         case Object(ms):
             match b:
                 case Object(ns):
-                    names = orderOfNames(ms, ns, 0)
-                    return orderOfMembers(ms, ns, 0) if names is Same else names
+                    names = orderOfNames(ms.list(), ns.list(), 0)
+                    return orderOfMembers(ms.list(), ns.list(), 0) if names is Same else names
                 case _: return orderOfNumbers(a, b)
         case _: return orderOfNumbers(a, b)
 
@@ -127,9 +127,13 @@ impl orderOfNumbers(a: Value, b: Value) -> Order:
 impl withSortedNames(given: Value) -> Value:
     decreases size(given)
     match given:
-        case Array(items): return Array([withSortedNames(x) for x in items])
+        case Array(items): return Array(Items.of([withSortedNames(x) for x in items.list()]))
         case Object(members):
             return Object(
-                sorted([Member(m.name.clone(), withSortedNames(m.value)) for m in members])
+                Members.of(
+                    sorted(
+                        [Member(m.name.clone(), withSortedNames(m.value)) for m in members.list()]
+                    )
+                )
             )
         case _: return given.clone()

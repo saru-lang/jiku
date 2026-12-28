@@ -440,7 +440,7 @@ fn writeSlurp[W: io.Writer](
             case value.Found(input, end):
                 items.push(input)
                 i = end
-    found = answer(program, options, value.Array(items))
+    found = answer(program, options, value.Array(value.Items.of(items)))
     proof:
         assert replyToWhole(program, options, text, at, []) == found
         before = out
@@ -533,7 +533,7 @@ impl replyToWhole(
             case value.Found(input, end):
                 items.push(input)
                 i = end
-    return answer(program, options, value.Array(items))
+    return answer(program, options, value.Array(value.Items.of(items)))
 
 impl lineEnd(s: bytes, at: int) -> int:
     if at < 0 or at >= len(s):

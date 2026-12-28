@@ -12,8 +12,8 @@ pub type Value = Null
         | Number(size: f64)
         | Literal(digits: string)
         | String(text: string)
-        | Array(items: List[Value])
-        | Object(members: List[Member]) implements json.Parsed:
+        | Array(items: Items)
+        | Object(members: Members) implements json.Parsed:
     fn fromNull() -> Value:
         return Null
 
@@ -40,6 +40,32 @@ pub type Value = Null
 
     fn finished(self) -> Value:
         return Object(joined(self.members)) if self is Object else self
+
+type Items = List[Value]:
+    fn of(items: List[Value]) -> Items:
+        ensure result == items
+
+    fn list(self) -> List[Value]:
+        ensure result == self
+
+    fn taken(self) -> List[Value]:
+        ensure result == self
+
+    fn add(mut self, item: Value):
+        ensure self == old(self) + [item]
+
+type Members = List[Member]:
+    fn of(items: List[Member]) -> Members:
+        ensure result == items
+
+    fn list(self) -> List[Member]:
+        ensure result == self
+
+    fn taken(self) -> List[Member]:
+        ensure result == self
+
+    fn add(mut self, member: Member):
+        ensure self == old(self) + [member]
 
 pub type Member(name: string, value: Value)
 

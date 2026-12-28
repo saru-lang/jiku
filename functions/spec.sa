@@ -103,11 +103,6 @@ fn fromJson(given: value.Value) -> Result[value.Value, value.Value]:
         case value.String(text): return parsed(text)
         case _: return failure(described(given) + " only strings can be parsed")
 
-fn sort(given: value.Value) -> Result[value.Value, value.Value]:
-    match given:
-        case value.Array(items): return Ok(value.Array(inOrder(items)))
-        case _: return failure(described(given) + " cannot be sorted, as it is not an array")
-
 fn least(given: value.Value) -> Result[value.Value, value.Value]:
     return leastBy(given, given)
 
@@ -131,53 +126,12 @@ fn changedText(
         case value.String(text): return Ok(value.String(change(text)))
         case _: return failure(message)
 
-fn explode(given: value.Value) -> Result[value.Value, value.Value]:
-    match given:
-        case value.String(text): return Ok(value.Array([numberOf(c.code) for c in text.chars()]))
-        case _: return failure("explode input must be a string")
-
-fn numberOf(n: int) -> value.Value:
-    return value.Number(f64(n))
-
-fn implode(given: value.Value) -> Result[value.Value, value.Value]:
-    match given:
-        case value.Array(items): return implodedFirst(items, len(items))
-        case _: return failure("implode input must be an array")
-
-fn toEntries(given: value.Value) -> Result[value.Value, value.Value]:
-    names = try keys(given, false)
-    items = try valuesOf(given)
-    match names:
-        case value.Array(found):
-            return Ok(value.Array([entry(found[i], items[i]) for i in range(len(items))]))
-        case _: return Ok(value.Null)
-
-fn fromEntries(given: value.Value) -> Result[value.Value, value.Value]:
-    items = try valuesOf(given)
-    return Ok(value.Object(value.joined(try membersOfFirst(items, len(items)))))
-
-law entriesComeBack():
-    pair = value.Object([value.Member("a", value.Null), value.Member("b", value.Bool(true))])
-    entries = toEntries(pair)
-    ensure entries is Ok and fromEntries(entries.value) == Ok(pair)
-
 fn isFloat(given: value.Value, condition: fn(f64) -> bool) -> bool:
     size = toFloat(given)
     return size is Some and condition(size.value)
 
 fn isNormal(size: f64) -> bool:
     return math.isFinite(size) and f64.abs(size) >= smallestNormal
-
-fn row(
-    given: value.Value, name: string, by: string, field: fn(value.Value) -> string
-) -> Result[value.Value, value.Value]:
-    match given:
-        case value.Array(items):
-            wrong = firstNested(items, 0)
-            if wrong is Some:
-                return failure(described(wrong.value) + " is not valid in a csv row")
-            return Ok(value.String(string.join([field(item) for item in items], by)))
-        case _: return failure(described(given) + " cannot be " + name + "-formatted, only array")
 
 fn csvField(given: value.Value) -> string:
     match given:
@@ -199,6 +153,52 @@ fn tsvField(given: value.Value) -> string:
 fn html(text: string) -> string:
     tags = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     return tags.replace("'", "&apos;").replace("\"", "&quot;")
+
+fn fromEntries(given: value.Value) -> Result[value.Value, value.Value]:
+    items = try valuesOf(given)
+    return Ok(value.Object(value.joined(try membersOfFirst(items, len(items)))))
+
+fn sort(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Array(items): return Ok(value.Array(inOrder(items)))
+        case _: return failure(described(given) + " cannot be sorted, as it is not an array")
+
+fn explode(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.String(text): return Ok(value.Array([numberOf(c.code) for c in text.chars()]))
+        case _: return failure("explode input must be a string")
+
+fn numberOf(n: int) -> value.Value:
+    return value.Number(f64(n))
+
+fn implode(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Array(items): return implodedFirst(items, len(items))
+        case _: return failure("implode input must be an array")
+
+fn toEntries(given: value.Value) -> Result[value.Value, value.Value]:
+    names = try keys(given, false)
+    items = try valuesOf(given)
+    match names:
+        case value.Array(found):
+            return Ok(value.Array([entry(found[i], items[i]) for i in range(len(items))]))
+        case _: return Ok(value.Null)
+
+law entriesComeBack():
+    pair = value.Object([value.Member("a", value.Null), value.Member("b", value.Bool(true))])
+    entries = toEntries(pair)
+    ensure entries is Ok and fromEntries(entries.value) == Ok(pair)
+
+fn row(
+    given: value.Value, name: string, by: string, field: fn(value.Value) -> string
+) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Array(items):
+            wrong = firstNested(items, 0)
+            if wrong is Some:
+                return failure(described(wrong.value) + " is not valid in a csv row")
+            return Ok(value.String(string.join([field(item) for item in items], by)))
+        case _: return failure(described(given) + " cannot be " + name + "-formatted, only array")
 
 fn toBoolean(given: value.Value) -> Result[value.Value, value.Value]:
     match given:
@@ -677,6 +677,17 @@ fn binary(
         case filter.Larger: return ofNumbers(a, b, fn(x, y) = y if f64.isNan(x) or y > x else x)
         case filter.FloatRemainder: return ofNumbers(a, b, fn(x, y) = math.mod(x, y))
 
+fn ofNumbers(
+    a: value.Value, b: value.Value, of: fn(f64, f64) -> f64
+) -> Result[value.Value, value.Value]:
+    x = toFloat(a)
+    y = toFloat(b)
+    if x is None:
+        return failure(described(a) + " number required")
+    if y is None:
+        return failure(described(b) + " number required")
+    return Ok(value.Number(of(x.value, y.value)))
+
 fn flatten(given: value.Value, depth: value.Value) -> Result[value.Value, value.Value]:
     if value.order(depth, value.Number(0.0)) is value.Before:
         return failure("flatten depth must not be negative")
@@ -699,17 +710,6 @@ fn searched(items: List[value.Value], sought: value.Value, from: int, to: int) -
         case value.Same: return middle
         case value.Before: return searched(items, sought, middle + 1, to)
         case value.After: return searched(items, sought, from, middle)
-
-fn ofNumbers(
-    a: value.Value, b: value.Value, of: fn(f64, f64) -> f64
-) -> Result[value.Value, value.Value]:
-    x = toFloat(a)
-    y = toFloat(b)
-    if x is None:
-        return failure(described(a) + " number required")
-    if y is None:
-        return failure(described(b) + " number required")
-    return Ok(value.Number(of(x.value, y.value)))
 
 fn indices(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
     match (given, sought):
@@ -1176,3 +1176,8 @@ fn withValueAt(
         return Ok(new)
     part = try index(given, keys[i])
     return withPart(given, keys[i], try withValueAt(part, keys, i + 1, new))
+
+fn keysAt(given: value.Value) -> List[value.Value]:
+    match given:
+        case value.Array(keys): return keys
+        case _: return []

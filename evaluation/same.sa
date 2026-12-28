@@ -9,6 +9,10 @@ lemma eachFirstSame(
     decreases n
     pass
 
+lemma eachClone(from: Outcome, step: fn(move value.Value) -> Outcome):
+    ensure each(from.clone(), step) == each(from, step)
+    pass
+
 lemma eachSame(from: Outcome, f: fn(value.Value) -> Outcome, g: fn(value.Value) -> Outcome):
     require all(f(from.values[i]) == g(from.values[i]) for i in range(len(from.values)))
     ensure each(from, f) == each(from, g)
