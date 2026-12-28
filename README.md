@@ -8,7 +8,7 @@ It is written in [Saru](https://github.com/saru-lang/saru), whose compiler prove
 - each filter ends,
 - nothing outside of the data is read, and no number overflows unnoticed.
 
-That jq gives the same is no proof but [a comparison](tests/jq.sa), of 614 commands on 73 inputs each and of jq's own tests.
+That jq gives the same is no proof but [a comparison](tests/jq.sa), of 648 commands on 73 inputs each and of jq's own tests.
 
 ## Install
 
@@ -38,18 +38,19 @@ salt, tea
 - `.a`, `.[0]`, `.[1:3]`, `.[]`, `..`, `?`, `,`, `|`, `( )`, `[ ]`, `{ }`, texts with `\( )`
 - `+ - * / %`, comparisons, `and`, `or`, `not`, `//`
 - `=`, `|=`, `+=`, `-=`, `*=`, `/=`, `%=`, `//=`
-- `if`, `try`, `catch`, `error`, `. as $x`, `. as [$a, {b: $c}]`, `?//`, `reduce`, `foreach`, `$x` from `--arg` and `--argjson`
+- `if`, `try`, `catch`, `error`, `. as $x`, `. as [$a, {b: $c}]`, `?//`, `reduce`, `foreach`, `$x` from `--arg`, `--argjson`, `--slurpfile` and `--rawfile`, `$ARGS` from `--args` and `--jsonargs`, `$ENV` and `env`
 - `def`, also within another one, with filters or `$values` as arguments, and calling itself
 - `abs acos add all any arrays ascii_downcase ascii_upcase asin atan atan2 booleans bsearch capture cbrt ceil combinations contains cos cosh del delpaths empty endswith exp exp10 exp2 explode fabs finites first flatten floor fmax fmin fmod from_entries fromdate fromdateiso8601 fromjson fromstream getpath gmtime group_by gsub has implode IN in INDEX index indices infinite inside isempty isinfinite isnan isnormal iterables join keys keys_unsorted last length limit localtime log log10 log2 ltrim ltrimstr map map_values match max max_by min min_by mktime nan nearbyint normals now nth nulls numbers objects path paths pick pow range recurse repeat reverse rindex rint round rtrim rtrimstr scalars scan select setpath sin sinh skip sort sort_by split splits sqrt startswith strflocaltime strftime strings strptime sub tan tanh test to_entries toboolean todate todateiso8601 tojson tonumber tostream tostring transpose trim trimstr trunc truncate_stream type unique unique_by until utf8bytelength values walk while with_entries`
 - `@text @json @csv @tsv @html @uri @urid @sh @base64 @base64d`, also before a text
 
-`label` and `break`, `input`, `debug`, `env` and `halt` are not there yet. A filter that uses them is refused.
+`label` and `break`, `input`, `debug` and `halt` are not there yet. A filter that uses them is refused.
 
 ## Where it differs on purpose
 
 - `NaN` in an input is refused, since it is no JSON.
 - The message for a text that is no JSON is another one.
-- The whole input is read before the first result is written, so jiku cannot follow a stream that goes on.
+- The whole input is read before the first result is written, so jiku cannot follow a stream that goes on, and `--unbuffered` changes nothing.
+- An argument that is no UTF-8 is refused. jq puts `�` in place of what it cannot read.
 - jq stops with an error at values that nest 10,000 levels deep, and jiku goes on.
 - `path(. as [$a] | .b)` and an assignment to such a filter work. jq refuses them.
 - A whole number of more than 15 digits is compared by all its digits, as in jq, but one that was computed is not.

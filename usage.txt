@@ -14,7 +14,7 @@ Reads JSON from the files or the standard input, and writes what the filter give
   -S, --sort-keys            sort the keys of each object
       --tab                  indent with tabs
       --indent N             indent with N spaces, 0 to 7
-      --unbuffered           write each result as it is made, which jiku always does
+      --unbuffered           for scripts written for jq, and changes nothing
   -e, --exit-status          exit with 1 if the last result is false or null, with 4 if there is none
   -f, --from-file            the first argument is a file with the filter
       --arg NAME TEXT        set $NAME to a string
@@ -24,6 +24,6 @@ Reads JSON from the files or the standard input, and writes what the filter give
       --args                 take the remaining arguments as strings
       --jsonargs             take the remaining arguments as JSON values
   -M, --monochrome-output    write no colors, which jiku never does
-  -b, --binary               write the bytes as they are, which jiku always does
+  -b, --binary               the same
   -h, --help                 show this text
   -V, --version              show the version
