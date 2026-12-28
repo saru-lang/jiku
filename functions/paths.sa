@@ -79,86 +79,57 @@ impl withoutPaths(
     move given: value.Value, paths: List[List[value.Value]], depth: int, left: int
 ) -> Result[value.Value, value.Value]:
     decreases left, 2, 0
-    trimmed = try withoutGroups(given, paths, len(paths), depth, left)
+    trimmed = try withoutGroups(Trimmed(given, []), paths, 0, depth, left)
     match move trimmed:
         case Trimmed(whole, dropped): return withoutParts(whole, dropped)
 
 impl withoutGroups(
-    move given: value.Value, paths: List[List[value.Value]], n: int, depth: int, left: int
+    move before: Trimmed, paths: List[List[value.Value]], start: int, depth: int, left: int
 ) -> Result[Trimmed, value.Value]:
-    decreases left, 1, n
+    decreases left, 1, len(paths) - start
+    if start < 0 or start >= len(paths) or left <= 0:
+        return Ok(before)
     proof:
-        was = given
-    mut whole = given
-    mut dropped: List[value.Value] = []
-    mut at = n
-    while at > 0 and at <= len(paths) and left > 0:
-        invariant at <= n
-        invariant withoutGroups(was, paths, n, depth, left)
-            == prefixed(withoutGroups(whole, paths, at, depth, left), dropped)
-        decreases at
-        key = keyAt(paths[at - 1], depth)
-        start = groupStart(paths, at, depth)
-        if len(paths[start]) - 1 <= depth:
+        was = before
+    match move before:
+        case Trimmed(given, names):
             proof:
-                assert len(paths[start]) <= depth + 1
-                assert withoutGroups(whole, paths, at, depth, left)
-                    == consed(withoutGroups(whole, paths, start, depth, left), key)
-                consedEqualsPrefixed(withoutGroups(whole, paths, start, depth, left), key)
-                prefixedTwice(withoutGroups(whole, paths, start, depth, left), [key], dropped)
-            dropped.push(key)
-        else:
-            part = try index(whole, key)
-            if part is not value.Null:
-                inner = try withoutPaths(part, paths[start:at], depth + 1, left - 1)
-                whole = try withPart(whole, key, inner)
-        at = start
-    proof:
-        assert not (at > 0 and at <= len(paths) and left > 0)
-        assert withoutGroups(whole, paths, at, depth, left) == Ok(Trimmed(whole, []))
-        assert prefixed(Ok(Trimmed(whole, [])), dropped)
-            == Ok(Trimmed(whole, dropped.clone().reverse()))
-    return Ok(Trimmed(whole, dropped.clone().reverse()))
-
-fn prefixed(
-    given: Result[Trimmed, value.Value], dropped: List[value.Value]
-) -> Result[Trimmed, value.Value]:
-    match given:
-        case Ok(Trimmed(whole, inner)):
-            return Ok(Trimmed(whole, inner + dropped.clone().reverse()))
-        case Err(why): return Err(why)
-
-fn consed(before: Result[Trimmed, value.Value], key: value.Value) -> Result[Trimmed, value.Value]:
-    match before:
-        case Ok(Trimmed(whole, dropped)): return Ok(Trimmed(whole, dropped + [key]))
-        case Err(why): return Err(why)
-
-lemma consedEqualsPrefixed(given: Result[Trimmed, value.Value], key: value.Value):
-    ensure consed(given, key) == prefixed(given, [key])
-    pass
-
-lemma prefixedTwice(
-    given: Result[Trimmed, value.Value], added: List[value.Value], before: List[value.Value]
-):
-    ensure prefixed(prefixed(given, added), before) == prefixed(given, before + added)
-    pass
+                assert was == Trimmed(given, names)
+            mut whole = given
+            mut dropped = names
+            mut at = start
+            while at < len(paths):
+                invariant start <= at and at <= len(paths)
+                invariant withoutGroups(was, paths, start, depth, left)
+                    == withoutGroups(Trimmed(whole, dropped), paths, at, depth, left)
+                decreases len(paths) - at
+                end = groupEnd(paths, at + 1, depth)
+                key = keyAt(paths[at], depth)
+                if len(paths[at]) - 1 <= depth:
+                    dropped.push(key)
+                else:
+                    part = try index(whole, key)
+                    if part is not value.Null:
+                        new = try withoutPaths(part, paths[at:end], depth + 1, left - 1)
+                        whole = try withPart(whole, key, new)
+                at = end
+            return Ok(Trimmed(whole, dropped))
 
 impl keyAt(keys: List[value.Value], depth: int) -> value.Value:
     if 0 <= depth and depth < len(keys):
         return keys[depth].clone()
     return value.Null
 
-impl groupStart(paths: List[List[value.Value]], n: int, depth: int) -> int:
-    if n <= 1 or n > len(paths):
-        return 0
-    mut at = n
-    while at > 1 and at <= len(paths) and sameKey(paths[at - 2], paths[at - 1], depth):
-        invariant groupStart(paths, n, depth) == groupStart(paths, at, depth)
-        decreases at
-        at -= 1
-    if at <= 1 or at > len(paths):
-        return 0
-    return at - 1
+impl groupEnd(paths: List[List[value.Value]], n: int, depth: int) -> int:
+    if n <= 0 or n >= len(paths):
+        return n
+    mut end = n
+    while end < len(paths) and sameKey(paths[end - 1], paths[end], depth):
+        invariant n <= end and end <= len(paths)
+        invariant groupEnd(paths, n, depth) == groupEnd(paths, end, depth)
+        decreases len(paths) - end
+        end += 1
+    return end
 
 fn sameKey(left: List[value.Value], right: List[value.Value], depth: int) -> bool:
     return value.order(keyAt(left, depth), keyAt(right, depth)) is value.Same
@@ -407,6 +378,7 @@ impl withPart(
             match move given:
                 case value.Null: return withSlice([], bounds, part)
                 case value.Array(items): return withSlice(items, bounds, part)
+                case value.String(_): return failure("Cannot update string slices")
                 case other:
                     return failure(
                         "Cannot update field at " + typeName(key) + " index of " + typeName(other)
@@ -527,14 +499,6 @@ lemma partInArray(items: List[value.Value], key: value.Value, at: int, part: val
         == Ok(value.Array(items[:at] + [part] + items[at + 1:]))
     assert withPart(value.Array(items), key, part) == withItem(items, wholeOf(key), part)
     pass
-
-lemma reverseSnoc[T](items: List[T], last: T):
-    ensure (items + [last]).clone().reverse() == [last] + items.clone().reverse()
-    decreases len(items)
-
-lemma reverseAppend[T](first: List[T], second: List[T]):
-    ensure (first + second).clone().reverse() == second.clone().reverse() + first.clone().reverse()
-    decreases len(first)
 
 lemma anyPlaceStep(keys: List[value.Value], j: int, i: int, count: int):
     require 0 <= j and j < len(keys)

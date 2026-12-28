@@ -50,10 +50,11 @@ impl places(program: filter.Filter, at: Place, variables: Variables) -> Places:
                 keyedSame(bounds, found)
             return placesFor(bounds, fn(k) = eachPlace(found, fn(p) = partAt(p, keyList(k))))
         case filter.Alternative(left, right):
-            found = [
-                p.clone() for p in places(left, at, variables).found if functions.isTrue(p.given)
-            ]
-            return Places(found, None) if len(found) > 0 else places(right, at, variables)
+            before = places(left, at, variables)
+            found = [p.clone() for p in before.found if functions.isTrue(p.given)]
+            if len(found) == 0 and before.failure is None:
+                return places(right, at, variables)
+            return Places(found, before.failure.clone())
         case filter.First(body):
             return placesFirst(places(body, at, variables))
         case filter.Limit(count, body):
@@ -68,11 +69,7 @@ impl places(program: filter.Filter, at: Place, variables: Variables) -> Places:
             failure = Place(at.path.clone(), found.failure.value.clone())
             return placesFollowed(Places(found.found, None), places(handler, failure, variables))
         case _:
-            found = run(program, at.given.clone(), variables)
-            if len(found.values) == 0:
-                return Places([], found.failure)
-            text = "Invalid path expression with result " + functions.shown(found.values[0])
-            return Places([], Some(value.String(text)))
+            return placesOfNone(run(program, at.given.clone(), variables))
 
 lemma chosenSame(
     from: Outcome, then: filter.Filter, otherwise: filter.Filter, at: Place, variables: Variables
@@ -165,6 +162,12 @@ fn placesFirst(move found: Places) -> Places:
     if len(found.found) == 0:
         return found
     return Places([found.found[0].clone()], None)
+
+impl placesOfNone(found: Outcome) -> Places:
+    if len(found.values) == 0:
+        return Places([], found.failure.clone())
+    text = "Invalid path expression with result " + functions.shown(found.values[0])
+    return Places([], Some(value.String(text)))
 
 impl placesWithin(path: List[value.Value], given: value.Value) -> List[Place]:
     decreases size(given), 1, 0

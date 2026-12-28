@@ -10,7 +10,7 @@ pub type Variables = Map[string, value.Value]
 
 type Steps(outcome: Outcome, state: value.Value)
 
-type Place(path: List[value.Value], given: value.Value)
+type Place(path: List[value.Value], given: value.Value, isPath: bool)
 
 type Places(found: List[Place], failure: Option[value.Value])
 
@@ -43,10 +43,11 @@ fn run(program: filter.Filter, input: value.Value, variables: Variables) -> Outc
         case filter.Binary(function, left, right):
             return pairs(function, run(left, input, variables), run(right, input, variables))
         case filter.Alternative(left, right):
-            found = [
-                given for given in run(left, input, variables).values if functions.isTrue(given)
-            ]
-            return Outcome(found, None) if len(found) > 0 else run(right, input, variables)
+            before = run(left, input, variables)
+            found = [given for given in before.values if functions.isTrue(given)]
+            if len(found) == 0 and before.failure is None:
+                return run(right, input, variables)
+            return Outcome(found, before.failure)
         case filter.Try(body, handler):
             found = run(body, input, variables)
             if found.failure is None:
@@ -76,21 +77,15 @@ fn run(program: filter.Filter, input: value.Value, variables: Variables) -> Outc
                 run(start, input, variables), fn(state) = traced(program, found, state, variables)
             )
         case filter.PathsOf(body):
-            found = places(body, Place([], input), variables)
+            found = pathsOnly(places(body, Place([], input, true), variables))
             return Outcome([value.Array(p.path) for p in found.found], found.failure)
         case filter.SetPath(path, new):
             return replacements(input, run(path, input, variables), run(new, input, variables))
         case filter.Update(target, _):
-            found = places(target, Place([], input), variables)
+            found = pathsOnly(places(target, Place([], input, true), variables))
             if found.failure is Some:
                 return Outcome([], found.failure)
-            changed = updatedFirst(program, found.found, len(found.found), input, variables)
-            match changed:
-                case Err(why): return Outcome([], Some(why))
-                case Ok(Changed(whole, dropped)):
-                    return outcome(
-                        functions.deletePaths(whole, value.Array(dropped))
-                    )
+            return trimmedOf(updatedFirst(program, found.found, len(found.found), input, variables))
         case filter.Pipe(first, _)
                 | filter.And(first, _)
                 | filter.Or(first, _)
@@ -99,6 +94,12 @@ fn run(program: filter.Filter, input: value.Value, variables: Variables) -> Outc
             found = run(first, input, variables)
             rest = restFirst(program, found.values, len(found.values), input, variables)
             return followed(rest, Outcome([], found.failure))
+
+fn trimmedOf(updated: Result[Changed, value.Value]) -> Outcome:
+    match updated:
+        case Err(why): return Outcome([], Some(why))
+        case Ok(Changed(whole, dropped)):
+            return outcome(functions.deletePaths(whole, value.Array(dropped)))
 
 fn limited(count: value.Value, found: Outcome) -> Outcome:
     size = functions.toFloat(count)
@@ -158,7 +159,7 @@ fn places(program: filter.Filter, at: Place, variables: Variables) -> Places:
     decreases size(program), 3, 0
     match program:
         case filter.Identity: return Places([at], None)
-        case filter.Descendants: return Places(placesWithin(at.path, at.given), None)
+        case filter.Descendants: return placesUnder(at)
         case filter.Nothing: return Places([], None)
         case filter.Pipe(first, second):
             return eachPlace(places(first, at, variables), fn(p) = places(second, p, variables))
@@ -177,7 +178,7 @@ fn places(program: filter.Filter, at: Place, variables: Variables) -> Places:
         case filter.Binary(filter.Index, from, key):
             found = places(from, at, variables)
             return placesFor(
-                run(key, at.given, variables), fn(k) = eachPlace(found, fn(p) = partAt(p, [k]))
+                run(key, at.given, variables), fn(k) = eachPlace(found, fn(p) = partAt(p, k))
             )
         case filter.Binary(filter.GetPath, from, path):
             found = places(from, at, variables)
@@ -187,10 +188,13 @@ fn places(program: filter.Filter, at: Place, variables: Variables) -> Places:
         case filter.Slice(from, start, end):
             found = places(from, at, variables)
             bounds = boundsOf(run(start, at.given, variables), run(end, at.given, variables))
-            return placesFor(bounds, fn(k) = eachPlace(found, fn(p) = partAt(p, [k])))
+            return placesFor(bounds, fn(k) = eachPlace(found, fn(p) = partAt(p, k)))
         case filter.Alternative(left, right):
-            found = [p for p in places(left, at, variables).found if functions.isTrue(p.given)]
-            return Places(found, None) if len(found) > 0 else places(right, at, variables)
+            before = places(left, at, variables)
+            found = [p for p in before.found if functions.isTrue(p.given)]
+            if len(found) == 0 and before.failure is None:
+                return places(right, at, variables)
+            return Places(found, before.failure)
         case filter.First(body):
             found = places(body, at, variables)
             return found if len(found.found) == 0 else Places([found.found[0]], None)
@@ -201,23 +205,59 @@ fn places(program: filter.Filter, at: Place, variables: Variables) -> Places:
             found = places(body, at, variables)
             if found.failure is None:
                 return found
-            failure = Place(at.path, found.failure.value)
+            failure = placeOf(at, found.failure.value)
             return placesFollowed(Places(found.found, None), places(handler, failure, variables))
         case _:
             found = run(program, at.given, variables)
-            if len(found.values) == 0:
-                return Places([], found.failure)
-            text = "Invalid path expression with result " + functions.shown(found.values[0])
-            return Places([], Some(value.String(text)))
+            return Places([placeOf(at, given) for given in found.values], found.failure)
+
+fn placeOf(at: Place, given: value.Value) -> Place:
+    isSame = match (at.given, given):
+        case(value.Null, value.Null): true
+        case(value.Bool(first), value.Bool(second)): first == second
+        case _: false
+    return Place(at.path, given, at.isPath and isSame)
+
+fn pathsOnly(found: Places) -> Places:
+    count = firstWithoutPath(found.found, 0)
+    if count >= len(found.found):
+        return found
+    text = "Invalid path expression with result " + functions.shown(found.found[count].given)
+    return Places(found.found[:count], Some(value.String(text)))
+
+fn firstWithoutPath(found: List[Place], i: int) -> n: int:
+    decreases len(found) - i
+    ensure i <= n and (i <= len(found) implies n <= len(found))
+    if i < 0 or i >= len(found) or not found[i].isPath:
+        return i
+    return firstWithoutPath(found, i + 1)
+
+law aPathIsAskedForAtTheEnd():
+    root = Place([], value.Bool(true), true)
+    one = filter.Constant(value.Number(1.0))
+    ensure places(filter.Pipe(one, filter.Nothing), root, []) == Places([], None)
+    ensure places(one, root, []) == Places([Place([], value.Number(1.0), false)], None)
+    ensure firstWithoutPath([Place([], value.Null, false)], 0) == 0
+
+fn placesUnder(at: Place) -> Places:
+    if at.isPath:
+        return Places(placesWithin(at.path, at.given), None)
+    match at.given:
+        case value.Array(_) | value.Object(_): return Places([at], Some(withoutPath(at)))
+        case _: return Places([at], None)
+
+fn withoutPath(at: Place) -> value.Value:
+    text = "Invalid path expression near attempt to iterate through "
+    return value.String(text + functions.shown(at.given))
 
 fn placesWithin(path: List[value.Value], given: value.Value) -> List[Place]:
     decreases size(given), 1, 0
     match given:
         case value.Array(items):
-            return [Place(path, given)] + placesOfItems(path, items, len(items))
+            return [Place(path, given, true)] + placesOfItems(path, items, len(items))
         case value.Object(members):
-            return [Place(path, given)] + placesOfMembers(path, members, len(members))
-        case _: return [Place(path, given)]
+            return [Place(path, given, true)] + placesOfMembers(path, members, len(members))
+        case _: return [Place(path, given, true)]
 
 fn placesOfItems(path: List[value.Value], items: List[value.Value], n: int) -> List[Place]:
     decreases size(items), 0, n
@@ -260,25 +300,32 @@ fn placesForFirst(values: List[value.Value], n: int, step: fn(value.Value) -> Pl
     return placesFollowed(placesForFirst(values, n - 1, step), step(values[n - 1]))
 
 fn partsOf(at: Place) -> Places:
+    if not at.isPath:
+        return Places([], Some(withoutPath(at)))
     match at.given:
         case value.Array(items):
-            found = [Place(at.path + [value.Number(f64(i))], items[i]) for i in range(len(items))]
+            found = [Place(at.path + [value.Number(f64(i))], items[i], true) for i in range(len(items))]
             return Places(found, None)
         case value.Object(members):
-            return Places([Place(at.path + [value.String(m.name)], m.value) for m in members], None)
+            return Places([Place(at.path + [value.String(m.name)], m.value, true) for m in members], None)
         case _:
             return Places(
                 [], Some(value.String("Cannot iterate over " + functions.described(at.given)))
             )
 
-fn partAt(at: Place, keys: List[value.Value]) -> Places:
-    match functions.binary(filter.GetPath, at.given, value.Array(keys)):
-        case Ok(part): return Places([Place(at.path + keys, part)], None)
-        case Err(why): return Places([], Some(why))
+fn partAt(at: Place, key: value.Value) -> Places:
+    if at.isPath:
+        return placeAlong(at, value.Array([key]))
+    text = "Invalid path expression near attempt to access element " + functions.shown(key)
+    return Places([], Some(value.String(text + " of " + functions.shown(at.given))))
 
 fn placeAlong(at: Place, path: value.Value) -> Places:
     match path:
-        case value.Array(keys): return partAt(at, keys)
+        case value.Array(keys):
+            part = functions.binary(filter.GetPath, at.given, path)
+            if part is Err:
+                return Places([], Some(part.why))
+            return Places([Place(at.path + keys, part.value, at.isPath)], None)
         case _: return Places([], Some(value.String("Path must be specified as an array")))
 
 fn boundsOf(starts: Outcome, ends: Outcome) -> Outcome:

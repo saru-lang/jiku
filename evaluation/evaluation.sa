@@ -36,27 +36,18 @@ pub impl run(program: filter.Filter, move input: value.Value, variables: Variabl
                         function, run(left, input.clone(), variables), run(right, input, variables)
                     )
         case filter.Alternative(left, right):
-            found = [
-                given.clone()
-                for given in run(left, input.clone(), variables).values
-                if functions.isTrue(given)
-            ]
-            if len(found) > 0:
-                return Outcome(found, None)
-            return run(right, input, variables)
+            before = run(left, input.clone(), variables)
+            found = [given.clone() for given in before.values if functions.isTrue(given)]
+            if len(found) == 0 and before.failure is None:
+                return run(right, input, variables)
+            return Outcome(found, before.failure.clone())
         case filter.Try(body, handler):
             match run(body, input, variables):
                 case Outcome(values, None): return Outcome(values, None)
                 case Outcome(values, Some(why)):
                     return followed(Outcome(values, None), run(handler, why, variables))
         case filter.First(body):
-            match run(body, input, variables):
-                case Outcome(values, failure):
-                    if len(values) == 0:
-                        return Outcome(values, failure)
-                    mut rest = values
-                    moved = rest[0].replace(value.Null)
-                    return Outcome([moved], None)
+            return firstOf(run(body, input, variables))
         case filter.Range(from, to, step):
             return ranges(
                 run(from, input.clone(), variables),
@@ -93,12 +84,7 @@ pub impl run(program: filter.Filter, move input: value.Value, variables: Variabl
             found = places(target, Place([], input.clone()), variables)
             if found.failure is Some:
                 return Outcome([], found.failure)
-            match updatedFirst(program, found.found, len(found.found), input, variables):
-                case Err(why): return Outcome([], Some(why))
-                case Ok(Changed(whole, dropped)):
-                    return outcome(
-                        functions.binary(filter.DeletePaths, whole, value.Array(dropped))
-                    )
+            return trimmedOf(updatedFirst(program, found.found, len(found.found), input, variables))
         case filter.Pipe(first, _):
             match run(first, input, variables):
                 case Outcome(values, failure):
@@ -117,6 +103,16 @@ pub impl run(program: filter.Filter, move input: value.Value, variables: Variabl
                     rest = restFirst(program, values, count, input, variables)
                     return followed(rest, Outcome([], failure))
 
+fn firstOf(move found: Outcome) -> Outcome:
+    ensure result == (found if len(found.values) == 0 else one(found.values[0]))
+    match move found:
+        case Outcome(values, failure):
+            if len(values) == 0:
+                return Outcome(values, failure)
+            mut rest = values
+            moved = rest[0].replace(value.Null)
+            return one(moved)
+
 lemma restFirstIgnoresInput(
     program: filter.Filter,
     values: List[value.Value],
@@ -129,6 +125,12 @@ lemma restFirstIgnoresInput(
         == restFirst(program, values, n, input, variables)
     decreases n
     pass
+
+impl trimmedOf(move updated: Result[Changed, value.Value]) -> Outcome:
+    match move updated:
+        case Err(why): return Outcome([], Some(why))
+        case Ok(Changed(whole, dropped)):
+            return outcome(functions.deletePaths(whole, value.Array(dropped)))
 
 pub impl built(
     members: List[filter.Pair], n: int, input: value.Value, variables: Variables
