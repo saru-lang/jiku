@@ -1,0 +1,315 @@
+use std::time
+
+impl gmTime(given: value.Value) -> Result[value.Value, value.Value]:
+    size = toFloat(given)
+    if size is None:
+        return failure("gmtime() requires numeric inputs")
+    moment = momentOf(size.value)
+    if moment is None:
+        return failure("error converting number of seconds since epoch to datetime")
+    date = moment.value.date
+    second = f64(moment.value.second) + (size.value - f64.floor(size.value))
+    return Ok(
+        value.Array(
+            value.Items.of(
+                [
+                    numberOf(date.year),
+                    numberOf(date.month - 1),
+                    numberOf(date.day),
+                    numberOf(moment.value.hour),
+                    numberOf(moment.value.minute),
+                    value.Number(second),
+                    numberOf(date.weekday()),
+                    numberOf(date.yearDay() - 1)
+                ]
+            )
+        )
+    )
+
+impl makeTime(given: value.Value) -> Result[value.Value, value.Value]:
+    if given is not value.Array:
+        return failure("mktime requires array inputs")
+    items = given.items.list()
+    if not areParts(items):
+        return failure("mktime requires parsed datetime inputs")
+    seconds = secondsOf(items)
+    return failure("invalid gmtime representation")
+        if seconds is None
+        else Ok(numberOf(seconds.value))
+
+impl formatTime(given: value.Value, layout: value.Value) -> Result[value.Value, value.Value]:
+    if given is not value.Array and toFloat(given) is None:
+        return failure("strftime/1 requires parsed datetime inputs")
+    if layout is not value.String:
+        return failure("strftime/1 requires a string format")
+    if given is value.Array:
+        items = given.items.list()
+        if not areParts(items):
+            return failure("strftime/1 requires parsed datetime inputs")
+        seconds = secondsOf(items)
+        if seconds is None:
+            return failure("error converting number of seconds since epoch to datetime")
+        return shownMoment(momentAt(seconds.value), layout.text)
+    return shownMoment(momentOf(toFloat(given).value), layout.text)
+
+impl shownFrom(moment: time.Moment, layout: bytes, at: int) -> bytes:
+    mut out: bytes = ""
+    mut i = at
+    while 0 <= i and i < len(layout):
+        invariant out + shownFrom(moment, layout, i) == shownFrom(moment, layout, at)
+        decreases len(layout) - i
+        if layout[i] != '%' or i + 1 >= len(layout):
+            proof:
+                shownFromPlain(moment, layout, i)
+            out.append([layout[i]])
+            i += 1
+        elif layout[i + 1] == '-' and i + 2 < len(layout):
+            proof:
+                shownFromPadded(moment, layout, i)
+            out.append(unpadded(piece(moment, layout[i + 2])).bytes)
+            i += 3
+        else:
+            proof:
+                shownFromPiece(moment, layout, i)
+            out.append(piece(moment, layout[i + 1]).bytes)
+            i += 2
+    return out
+
+proof momentsAreShown():
+    pass
+
+lemma shownFromPlain(moment: time.Moment, layout: bytes, i: int):
+    require moment.isValid() and 0 <= i and i < len(layout)
+    require layout[i] != '%' or i + 1 >= len(layout)
+    ensure shownFrom(moment, layout, i) == [layout[i]] + shownFrom(moment, layout, i + 1)
+    pass
+
+lemma shownFromPadded(moment: time.Moment, layout: bytes, i: int):
+    require moment.isValid() and 0 <= i and i + 2 < len(layout)
+    require layout[i] == '%' and layout[i + 1] == '-'
+    ensure shownFrom(moment, layout, i)
+        == unpadded(piece(moment, layout[i + 2])).bytes + shownFrom(moment, layout, i + 3)
+    pass
+
+lemma shownFromPiece(moment: time.Moment, layout: bytes, i: int):
+    require moment.isValid() and 0 <= i and i + 1 < len(layout) and layout[i] == '%'
+    require not (layout[i + 1] == '-' and i + 2 < len(layout))
+    ensure shownFrom(moment, layout, i)
+        == piece(moment, layout[i + 1]).bytes + shownFrom(moment, layout, i + 2)
+    pass
+
+impl unpadded(text: string) -> string:
+    mut out = text.clone()
+    while len(out.bytes) > 1 and (out.bytes[0] == '0' or out.bytes[0] == ' '):
+        invariant unpadded(text) == unpadded(out)
+        decreases len(out.bytes)
+        proof:
+            unpaddedStep(out)
+        rest = textOf(out.bytes[1:])
+        out = rest
+    return out
+
+lemma unpaddedStep(text: string):
+    require len(text.bytes) > 1 and (text.bytes[0] == '0' or text.bytes[0] == ' ')
+    ensure unpadded(text) == unpadded(textOf(text.bytes[1:]))
+    pass
+
+impl piece(moment: time.Moment, letter: int) -> string:
+    match letter:
+        case 'a': return moment.format("%a")
+        case 'A': return moment.format("%A")
+        case 'b' | 'h': return moment.format("%b")
+        case 'B': return moment.format("%B")
+        case 'c': return moment.format("%a %b %e %H:%M:%S %Y")
+        case 'C': return padded(moment.date.year // 100, "0")
+        case 'd': return moment.format("%d")
+        case 'D' | 'x': return moment.format("%m/%d/%y")
+        case 'e': return moment.format("%e")
+        case 'F': return moment.format("%Y-%m-%d")
+        case 'g': return padded(isoWeek(moment.date).year % 100, "0")
+        case 'G': return f"{isoWeek(moment.date).year}"
+        case 'H': return moment.format("%H")
+        case 'I': return moment.format("%I")
+        case 'j': return moment.format("%j")
+        case 'k': return padded(moment.hour, " ")
+        case 'l': return padded((moment.hour + 11) % 12 + 1, " ")
+        case 'm': return moment.format("%m")
+        case 'M': return moment.format("%M")
+        case 'n': return "\n"
+        case 'p': return moment.format("%p")
+        case 'r': return moment.format("%I:%M:%S %p")
+        case 'R': return moment.format("%H:%M")
+        case 's': return f"{moment.toTime().seconds}"
+        case 'S': return moment.format("%S")
+        case 't': return "\t"
+        case 'T' | 'X': return moment.format("%H:%M:%S")
+        case 'u': return f"{(moment.date.weekday() + 6) % 7 + 1}"
+        case 'U': return padded((moment.date.yearDay() + 6 - moment.date.weekday()) // 7, "0")
+        case 'V': return padded(isoWeek(moment.date).number, "0")
+        case 'w': return f"{moment.date.weekday()}"
+        case 'W':
+            return padded((moment.date.yearDay() + 6 - (moment.date.weekday() + 6) % 7) // 7, "0")
+        case 'y': return moment.format("%y")
+        case 'Y': return moment.format("%Y")
+        case 'z': return "+0000"
+        case 'Z': return "UTC"
+        case '%': return "%"
+        case _: return "%" + textOf([letter])
+
+fn isoWeek(date: time.Date) -> time.Week:
+    require date.isValid()
+    ensure result == weekOf(date)
+    number = (date.yearDay() - (date.weekday() + 6) % 7 + 9) // 7
+    if number < 1:
+        return time.Week(date.year - 1, weeksInYear(date.year - 1))
+    if number > weeksInYear(date.year):
+        return time.Week(date.year + 1, 1)
+    return time.Week(date.year, number)
+
+fn weeksInYear(year: int) -> int:
+    require 0 <= year <= 9999
+    ensure result == weeksIn(year)
+    return 53 if lastWeekdayOf(year) == 4 or lastWeekdayOf(year - 1) == 3 else 52
+
+fn lastWeekdayOf(year: int) -> int:
+    require -1 <= year <= 9999
+    ensure result == lastWeekday(year)
+    return (year + year // 4 - year // 100 + year // 400) % 7
+
+proof weeksAreThoseOfTheStandard():
+    pass
+
+impl parseTime(given: value.Value, layout: value.Value) -> Result[value.Value, value.Value]:
+    if given is not value.String or layout is not value.String:
+        return failure("strptime/1 requires string inputs and arguments")
+    start = Reading(Clock(1900, 1, 0, 0, 0, 0, 0, false), 0)
+    found = readFrom(given.text.bytes, layout.text.bytes, 0, start)
+    parts = partsRead(given.text.bytes, found)
+    match parts:
+        case None:
+            return failure(
+                "date \"" + given.text + "\" does not match format \"" + layout.text + "\""
+            )
+        case Some(shown): return Ok(value.Array(value.Items.of(shown.clone())))
+
+impl partsRead(s: bytes, found: Option[Reading]) -> Option[List[value.Value]]:
+    if found is None or not 0 <= found.value.at <= len(s):
+        return None
+    left = s[found.value.at:]
+    if len(left) == 0:
+        return partsOf(found.value.clock)
+    if not isBlank(left[0]):
+        return None
+    parts = try partsOf(found.value.clock)
+    mut out = parts
+    out.push(value.String(textOf(left)))
+    return Some(out)
+
+impl readFrom(s: bytes, layout: bytes, at: int, before: Reading) -> Option[Reading]:
+    mut state = before
+    mut i = at
+    while 0 <= i and i < len(layout):
+        invariant readFrom(s, layout, i, state) == readFrom(s, layout, at, before)
+        decreases len(layout) - i
+        if isBlank(layout[i]):
+            proof:
+                readFromBlank(s, layout, i, state)
+            state = state.with(at = afterBlanks(s, state.at))
+            i += 1
+        elif layout[i] != '%' or i + 1 >= len(layout):
+            if state.at < 0 or state.at >= len(s) or s[state.at] != layout[i]:
+                assert readFrom(s, layout, i, state) is None
+                return None
+            proof:
+                readFromSign(s, layout, i, state)
+            state = state.with(at = state.at + 1)
+            i += 1
+        else:
+            match readPiece(s, layout[i + 1], state):
+                case None:
+                    assert readFrom(s, layout, i, state) is None
+                    return None
+                case Some(next):
+                    proof:
+                        readFromPiece(s, layout, i, state, next)
+                    state = next
+                    i += 2
+    return Some(state)
+
+proof timesAreRead():
+    pass
+
+lemma readFromBlank(s: bytes, layout: bytes, i: int, before: Reading):
+    require 0 <= i and i < len(layout) and isBlank(layout[i])
+    ensure readFrom(s, layout, i, before)
+        == readFrom(s, layout, i + 1, before.with(at = afterBlanks(s, before.at)))
+    pass
+
+lemma readFromSign(s: bytes, layout: bytes, i: int, before: Reading):
+    require 0 <= i and i < len(layout) and not isBlank(layout[i])
+    require layout[i] != '%' or i + 1 >= len(layout)
+    require 0 <= before.at and before.at < len(s) and s[before.at] == layout[i]
+    ensure readFrom(s, layout, i, before)
+        == readFrom(s, layout, i + 1, before.with(at = before.at + 1))
+    pass
+
+lemma readFromPiece(s: bytes, layout: bytes, i: int, before: Reading, next: Reading):
+    require 0 <= i and i + 1 < len(layout) and layout[i] == '%'
+    require readPiece(s, layout[i + 1], before) == Some(next)
+    ensure readFrom(s, layout, i, before) == readFrom(s, layout, i + 2, next)
+    pass
+
+impl afterBlanks(s: bytes, at: int) -> end: int:
+    mut i = at
+    while i >= 0 and i < len(s) and isBlank(s[i]):
+        invariant at <= i and (at <= len(s) implies i <= len(s))
+        invariant afterBlanks(s, i) == afterBlanks(s, at)
+        decreases len(s) - i
+        proof:
+            afterBlanksStep(s, i)
+        i += 1
+    return i
+
+lemma afterBlanksStep(s: bytes, at: int):
+    require 0 <= at and at < len(s) and isBlank(s[at])
+    ensure afterBlanks(s, at) == afterBlanks(s, at + 1)
+    pass
+
+impl digitsEnd(s: bytes, at: int, width: int) -> end: int:
+    mut i = at
+    mut left = width
+    while left > 0 and i >= 0 and i < len(s) and '0' <= s[i] <= '9':
+        invariant at <= i and (at <= len(s) implies i <= len(s))
+        invariant digitsEnd(s, i, left) == digitsEnd(s, at, width)
+        decreases left
+        proof:
+            digitsEndStep(s, i, left)
+        i += 1
+        left -= 1
+    return i
+
+lemma digitsEndStep(s: bytes, at: int, width: int):
+    require 0 < width and 0 <= at and at < len(s) and '0' <= s[at] <= '9'
+    ensure digitsEnd(s, at, width) == digitsEnd(s, at + 1, width - 1)
+    pass
+
+impl hasWord(s: bytes, at: int, word: string) -> bool:
+    if at < 0 or at > len(s) - len(word.bytes):
+        return false
+    return s[at:at + len(word.bytes)].toLowerAscii() == word.bytes.toLowerAscii()
+
+impl wordEnd(s: bytes, at: int) -> end: int:
+    mut i = at
+    while i >= 0 and i < len(s) and not isBlank(s[i]):
+        invariant at <= i
+        invariant wordEnd(s, i) == wordEnd(s, at)
+        decreases len(s) - i
+        proof:
+            wordEndStep(s, i)
+        i += 1
+    return i
+
+lemma wordEndStep(s: bytes, at: int):
+    require 0 <= at and at < len(s) and not isBlank(s[at])
+    ensure wordEnd(s, at) == wordEnd(s, at + 1)
+    pass
