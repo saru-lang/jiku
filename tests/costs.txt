@@ -52,3 +52,7 @@
 2000	[range(N) | "é\(.)"] | join(",")	[splits(", *")] | length
 2000	[range(N) | "é\(.)"] | join(",")	[capture("(?<n>[0-9])"; "g")] | length
 2000	[range(N) | "é\(.)"] | join(",")	[match("(?<n>[0-9]+)(,|$)"; "g").captures[0].offset] | length
+4000	-	[range(N) | . * 86399 | todate] | length
+4000	-	[range(N) | . * 86399 | todate | fromdate] | add
+4000	-	[range(N) | . * 86399 | strftime("%a, %d %b %Y %H:%M:%S")] | length
+4000	-	[range(N) | . * 86399 | gmtime | mktime] | add

@@ -541,3 +541,26 @@ try test("a") catch .
 "test","Test","te-st"|test("^[[:alpha:]]+$"),test("(?i)^TEST$"),[match("(?<a>t)(?<b>e)").captures[].name]
 [test("a"),test("b")]?
 . as $x|"a1b22"|[match("[0-9]+";"g")|.string|tonumber]|add
+.[]?|numbers|gmtime,todate
+.[]?|numbers|gmtime|mktime
+(0,1425599621,1425599621.678,-100,951782400,4102444799)|gmtime,todate,(gmtime|mktime,todate)
+(0,1425599621,1230768000,1609459200,1735603200)|strftime("%a %A %b %B %h %d %e %j %m %y %Y %H %I %M %S %p")
+(0,1425599621,1230768000,1609459200,1735603200)|strftime("%C %D %F %g %G %k %l %n %r %R %s %t %T %u %U %V %w %W %z %% %c %x %X")
+range(0;800;7)|1500000000+86400*.|strftime("%F %a %j %U %V %W %G %g %u %w")
+1425599621|strftime(""),strftime("é %Y日"),strftime("100%")
+"2015-03-05T23:51:47Z","1970-01-01T00:00:00Z","2024-02-29T12:00:00Z"|fromdate,strptime("%Y-%m-%dT%H:%M:%SZ")
+"10 Mar 2020","1 january 1999","31 DEC 2024"|strptime("%d %b %Y"),(strptime("%d %B %Y")|mktime)
+"2015-064","2024-366","2023-365"|strptime("%Y-%j")|mktime,.[1:3]
+"03/05/15 11:30:10 PM"|strptime("%D %I:%M:%S %p"),(strptime("%m/%d/%y %I:%M:%S %p")|mktime)
+"2015-3-5  7:08","2015-12-31 23:59"|strptime("%F %R"),strptime("%Y-%m-%d %H:%M")
+"Thursday, 5 March 2015","Thu, 5 Mar 2015"|strptime("%A, %d %B %Y"),strptime("%a, %e %b %Y")
+"2015-03-05 rest"|strptime("%Y-%m-%d")
+"2015-03-05","2015-13-05T00:00:00Z","2015-03-05T23:51:47.5Z","x",""|try fromdate catch .
+"abc"|try strptime("%Y") catch .,try strptime(1) catch .
+1|try strptime("%Y") catch .,try strftime(1) catch .
+"x",null,{}|try mktime catch .,try gmtime catch .,try todate catch .
+[2024,1,30],[2024,12,31,25,61,61],[2024,0,1,0,0,0.9,3,100]|todate,mktime,strftime("%j %a")
+["a",1,2,3,4,5,6,7]|try mktime catch .,try todate catch .
+[2024,1,30.7,1.9,2,3.5,0,0]|mktime
+infinite|try todate catch .,try gmtime catch .
+(now|type),(now>1700000000),([now,now]|.[0]<=.[1])

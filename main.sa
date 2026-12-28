@@ -4,6 +4,7 @@ use std::fs
 use std::io
 use std::io::buffered
 use std::os
+use std::time
 use value
 
 type Input(text: bytes, hasError: bool)
@@ -47,7 +48,7 @@ fn execute(options: Options, filterText: bytes, move input: Input) -> int:
         case Err(why):
             _ = os.stderr().write(f"jiku: error: {problemText(why, filterText)}\n")
             return 3
-        case Ok(program): return writeResults(options, program, input)
+        case Ok(program): return writeResults(withNow(options), program, input)
 
 fn writeResults(options: Options, program: filter.Filter, move input: Input) -> int:
     hasError = input.hasError
@@ -77,6 +78,13 @@ fn wroteNothing(why: errors.Problem) -> int:
     if not why is errors.Closed:
         _ = os.stderr().write(f"jiku: error: {why.text()}\n")
     return 2
+
+fn withNow(options: Options) -> Options:
+    moment = time.now()
+    seconds = f64(moment.seconds) + f64(moment.nanos) / 1000000000.0
+    mut variables = options.variables.clone()
+    variables.put("*now", value.Number(seconds))
+    return options.clone().with(variables = variables)
 
 fn inputTextOf(options: Options, files: List[bytes]) -> Input:
     if options.isInputNull:
