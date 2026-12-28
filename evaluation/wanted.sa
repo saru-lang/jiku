@@ -1,0 +1,150 @@
+use filter
+use functions
+use value
+
+lemma cutOfZero(found: Outcome, n: int):
+    require n <= 0
+    ensure cut(found, n) == Outcome([], None)
+
+fn cut(move found: Outcome, wanted: int) -> Outcome:
+    if len(found.values) < wanted:
+        return found
+    if wanted <= 0:
+        return Outcome([], None)
+    return Outcome(found.values[:wanted].clone(), None)
+
+lemma runOfDefine(
+    name: string,
+    parameters: List[string],
+    body: filter.Filter,
+    rest: filter.Filter,
+    input: value.Value,
+    scope: Scope
+):
+    ensure run(filter.Define(name, parameters, body, rest), input, scope)
+        == run(
+            rest,
+            input,
+            scope.with(
+                functions = scope.functions + [Function(name, parameters, body, scope, false)]
+            )
+        )
+
+lemma runOfCall(
+    program: filter.Filter,
+    name: string,
+    arguments: List[filter.Filter],
+    function: Function,
+    input: value.Value,
+    scope: Scope
+):
+    require program == filter.Call(name, arguments)
+    require scope.calls > 0 and scope.depth > 0
+    require functionNamed(scope.functions, name, len(scope.functions)) == Some(function)
+    ensure run(program, input, scope)
+        == run(function.body, input, called(function, arguments, scope))
+
+lemma runOfCallFailing(
+    program: filter.Filter,
+    name: string,
+    arguments: List[filter.Filter],
+    input: value.Value,
+    scope: Scope
+):
+    require program == filter.Call(name, arguments)
+    require functionNamed(scope.functions, name, len(scope.functions)) is None
+        or scope.calls <= 0
+        or scope.depth <= 0
+    ensure run(program, input, scope) == outcome(functions.failure("Too many nested calls"))
+
+lemma runOfSecondOne(
+    program: filter.Filter, given: value.Value, input: value.Value, scope: Scope, step: Turn
+):
+    require program is filter.Pipe or program is filter.If or program is filter.Bind
+    require run(firstOf(program), input, deeper(scope)) == one(given)
+    require step == passedOn(program, given, input, scope)
+    ensure step is Next
+    ensure run(program, input, scope) == run(step.now, step.value, step.here)
+
+fn firstOf(program: filter.Filter) -> filter.Filter:
+    match program:
+        case filter.Pipe(first, _) | filter.If(first, _, _) | filter.Bind(first, _, _):
+            return first.clone()
+        case _: return program.clone()
+
+fn wantingComma(
+    program: filter.Filter,
+    first: filter.Filter,
+    second: filter.Filter,
+    input: value.Value,
+    scope: Scope,
+    wanted: int
+) -> step: Turn:
+    require wanted >= 1
+    require program == filter.Comma(first, second)
+    decreases scope.calls, size(second), 5, 0
+    ensure step is Done implies cut(run(program, input, scope), wanted) == step.found
+    ensure step is Next
+        implies cut(run(program, input, scope), wanted)
+            == followed(
+                Outcome(step.given, None),
+                cut(run(step.now, step.value, step.here), wanted - len(step.given))
+            )
+    ensure step is Next
+        implies (
+            0 <= step.here.calls < scope.calls
+                or step.here.calls == scope.calls and size(step.now) < size(program)
+        )
+    before = firstResults(first, input.clone(), deeper(scope), wanted)
+    if before.failure is Some:
+        proof:
+            runOfCommaFailing(first, second, input, scope)
+        return Done(before)
+    if len(before.values) >= wanted:
+        proof:
+            runOfCommaWorking(first, second, input, scope)
+            cutOfFollowedEnough(
+                Outcome(run(first, input, deeper(scope)).values, None),
+                run(second, input, scope),
+                wanted
+            )
+        return Done(before)
+    proof:
+        runOfCommaWorking(first, second, input, scope)
+        cutOfFollowedShort(
+            Outcome(run(first, input, deeper(scope)).values, None),
+            run(second, input, scope),
+            wanted
+        )
+    return Next(before.values, second.clone(), input.clone(), scope.clone())
+
+fn firstResults(
+    program: filter.Filter, move input: value.Value, scope: Scope, wanted: int
+) -> Outcome:
+    require wanted >= 0
+    decreases scope.calls, size(program), 5, 0
+    ensure result == cut(run(program, input, scope), wanted)
+    return cut(run(program, input, scope), wanted)
+
+lemma runOfCommaFailing(
+    first: filter.Filter, second: filter.Filter, input: value.Value, scope: Scope
+):
+    require run(first, input, deeper(scope)).failure is Some
+    ensure run(filter.Comma(first, second), input, scope) == run(first, input, deeper(scope))
+
+lemma runOfCommaWorking(
+    first: filter.Filter, second: filter.Filter, input: value.Value, scope: Scope
+):
+    require run(first, input, deeper(scope)).failure is None
+    ensure run(filter.Comma(first, second), input, scope)
+        == followed(run(first, input, deeper(scope)), run(second, input, scope))
+
+lemma cutOfFollowedEnough(a: Outcome, b: Outcome, n: int):
+    require n >= 0
+    require len(a.values) >= n or a.failure is Some
+    ensure cut(followed(a, b), n) == cut(a, n)
+
+lemma cutOfFollowedShort(a: Outcome, b: Outcome, n: int):
+    require n >= 0
+    require len(a.values) < n and a.failure is None
+    ensure cut(followed(a, b), n) == followed(a, cut(b, n - len(a.values)))

@@ -176,12 +176,7 @@ impl nested(program: filter.Filter, move input: value.Value, inner: Scope) -> Ou
                 case Outcome(values, Some(why)):
                     return followed(Outcome(values, None), run(handler, why, inner))
         case filter.First(body):
-            found = run(body, input, inner)
-            if len(found.values) == 0:
-                return found
-            mut values = found.values
-            moved = values[0].replace(value.Null)
-            return one(moved)
+            return firstResults(body, input, inner, 1)
         case filter.Range(from, to, step):
             once = input.clone()
             return ranges(
