@@ -105,6 +105,26 @@ fn eachToldFirst(values: List[int], n: int, step: fn(int) -> Told) -> Told:
 fn failing(why: Option[int]) -> Told:
     return Told(Outcome([], why), 0)
 
+fn alone(v: int) -> Outcome:
+    return Outcome([v], None)
+
+fn single(v: int) -> Told:
+    return Told(alone(v), 0)
+
+fn onward(next: Next, given: int) -> Told:
+    decreases size(next)
+    match next:
+        case End: return single(given)
+        case PipeTo(second, more):
+            return eachTold(counted(second, given), fn(v) = onward(more.value, v))
+        case LeftOf(left, input, more):
+            return eachTold(quotients(counted(left, input), given), fn(v) = onward(more.value, v))
+        case RightIs(right, more):
+            return eachTold(Told(quotient(given, right), 1), fn(v) = onward(more.value, v))
+
+fn firstTold(found: Told) -> Told:
+    return Told(firstOf(found.outcome), found.steps + 2 * len(found.outcome.values))
+
 fn counted(program: Filter, input: int) -> Told:
     decreases size(program), 0
     match program:
@@ -117,19 +137,16 @@ fn counted(program: Filter, input: int) -> Told:
             lefts = counted(left, input)
             return after(1, eachTold(counted(right, input), fn(b) = quotients(lefts, b)))
         case First(body):
-            return after(2, firstTold(eachTold(counted(body, input), fn(v) = onward(End, v))))
+            return after(2, firstTold(eachTold(counted(body, input), single)))
         case Sum(body):
-            return after(2, sumTold(eachTold(counted(body, input), fn(v) = onward(End, v)), 0))
+            return after(2, sumTold(eachTold(counted(body, input), single), 0))
         case Try(body, handler):
             return after(
-                2, triedTold(eachTold(counted(body, input), fn(v) = onward(End, v)), handler)
+                2, triedTold(eachTold(counted(body, input), single), handler)
             )
 
 fn quotients(lefts: Told, right: int) -> Told:
     return eachTold(lefts, fn(a) = Told(quotient(a, right), 2))
-
-fn firstTold(found: Told) -> Told:
-    return Told(firstOf(found.outcome), found.steps + 2 * len(found.outcome.values))
 
 fn sumTold(found: Told, before: int) -> Told:
     return Told(sumOf(found.outcome, before), found.steps + 2 * len(found.outcome.values))
@@ -141,17 +158,6 @@ fn triedTold(found: Told, handler: Filter) -> Told:
     if found.outcome.failure is None:
         return Told(found.outcome, steps)
     return joined(Told(Outcome(values, None), steps), counted(handler, found.outcome.failure.value))
-
-fn onward(next: Next, given: int) -> Told:
-    decreases size(next)
-    match next:
-        case End: return Told(Outcome([given], None), 0)
-        case PipeTo(second, more):
-            return eachTold(counted(second, given), fn(v) = onward(more.value, v))
-        case LeftOf(left, input, more):
-            return eachTold(quotients(counted(left, input), given), fn(v) = onward(more.value, v))
-        case RightIs(right, more):
-            return eachTold(Told(quotient(given, right), 1), fn(v) = onward(more.value, v))
 
 fn meaning(task: Task) -> Told:
     decreases size(task), 0
