@@ -139,9 +139,7 @@ fn withPositional(options: Options, text: bytes, rest: Rest) -> Result[Options, 
     given = try argument("--jsonargs" if rest is Values else "--args", text, rest is Values)
     return Ok(options.with(positional = options.positional + [given]))
 
-fn withFile(
-    options: Options, option: bytes, name: bytes, path: bytes
-) -> Result[Options, Misuse]:
+fn withFile(options: Options, option: bytes, name: bytes, path: bytes) -> Result[Options, Misuse]:
     if not string.isText(name):
         return Err(NoText(option))
     text = string.fromValid(name)
