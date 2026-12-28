@@ -1,0 +1,21 @@
+use std::os
+
+fn main(args: List[bytes]) -> int:
+    mut out: string = ""
+    for program in [Constant(1), Fail, Comma(Constant(1), Divide(Identity, Constant(0)))]:
+        out.append(show(program, 7))
+        out.append("\n")
+    out.appendInt(len(args))
+    return 0 if os.stdout().write(out) is Ok else 1
+
+fn show(program: Filter, input: int) -> string:
+    outcome = answers(program, input)
+    mut text: string = "["
+    for given in outcome.values:
+        text.appendInt(given)
+        text.append(" ")
+    text.append("]")
+    if outcome.failure is Some:
+        text.append("!")
+        text.appendInt(outcome.failure.value)
+    return text
