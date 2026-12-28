@@ -97,10 +97,11 @@ lemma stepsStopsAfterFailure(
     decreases n - i
     pass
 
-impl lastOf(values: List[value.Value]) -> value.Value:
-    if len(values) == 0:
+impl lastOf(move values: List[value.Value]) -> value.Value:
+    mut rest = values
+    if len(rest) == 0:
         return value.Null
-    return values[len(values) - 1].clone()
+    return rest.pop()
 
 impl traced(
     program: filter.Filter, found: Outcome, start: value.Value, variables: Variables
