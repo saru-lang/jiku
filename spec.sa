@@ -241,7 +241,7 @@ fn unreadable(at: int) -> Reply:
     return Reply("", Ending("jiku: parse error at byte " + at.decimal() + "\n", None, Failed))
 
 fn answer(program: filter.Filter, options: Options, input: value.Value) -> Reply:
-    found = evaluation.run(program, input, options.variables)
+    found = evaluation.run(program, input, evaluation.scopeOf(options.variables))
     count = len(found.values)
     last = Some(found.values[count - 1]) if count > 0 else None
     output = written(found.values, count, options)

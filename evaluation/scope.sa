@@ -1,0 +1,46 @@
+pub impl Values:
+    shared: Share[Map[string, value.Value]]
+
+    represents self.shared.value
+
+    pub impl of(move values: Map[string, value.Value]) -> Values:
+        return Values(Share(values))
+
+    pub impl map(self) -> view Map[string, value.Value]:
+        return self.shared.value
+
+    fn put(mut self, name: string, move given: value.Value):
+        ensure self == old(self).put(name, given)
+        self.shared.value.put(name, given)
+
+pub impl Functions:
+    shared: Share[List[Function]]
+
+    represents self.shared.value
+
+    pub impl of(move functions: List[Function]) -> Functions:
+        return Functions(Share(functions))
+
+    pub impl list(self) -> view List[Function]:
+        return self.shared.value
+
+    fn add(mut self, move function: Function):
+        ensure self == old(self) + [function]
+        self.shared.value.push(function)
+
+    fn append(mut self, move more: List[Function]):
+        ensure self == old(self) + more
+        self.shared.value.append(more)
+
+    fn added(move self, move function: Function) -> Functions:
+        ensure result == self + [function]
+        mut whole = self
+        whole.shared.value.push(function)
+        return whole
+
+    fn taken(move self) -> List[Function]:
+        mut whole = self
+        return whole.shared.value.replace([])
+
+pub impl scopeOf(move values: Variables) -> Scope:
+    return Scope(Values.of(values), Functions.of([]), mostCalls, deepestRuns)

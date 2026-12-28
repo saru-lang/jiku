@@ -114,36 +114,32 @@ fn setPathOutcome(input: value.Value, path: value.Value, new: value.Value) -> Ou
     return outcome(functions.setPath(input.clone(), path, new.clone()))
 
 impl updatedFirst(
-    program: filter.Filter,
-    found: List[Place],
-    n: int,
-    move input: value.Value,
-    variables: Variables
+    program: filter.Filter, found: List[Place], n: int, input: value.Value, scope: Scope
 ) -> Result[Changed, value.Value]:
-    decreases size(program), 1, n
+    decreases scope.calls, size(program), 1, n
     if n <= 0 or n > len(found):
-        return Ok(Changed(input, []))
+        return Ok(Changed(input.clone(), []))
     if program is not filter.Update:
         proof:
-            updatedFirstOfOther(program, found, n, input, variables)
-        return Ok(Changed(input, []))
+            updatedFirstOfOther(program, found, n, input, scope)
+        return Ok(Changed(input.clone(), []))
     proof:
         original = input
     updater = match program:
         case filter.Update(_, change): change.clone()
         case _: filter.Nothing
-    mut whole = input
+    mut whole = input.clone()
     mut dropped: List[value.Value] = []
     mut why = value.Null
     mut failed = false
     mut i = 0
     while i < n:
         invariant 0 <= i and i <= n and n <= len(found)
-        invariant updatedFirst(program, found, i, original, variables)
+        invariant updatedFirst(program, found, i, original, scope)
             == (Err(why) if failed else Ok(Changed(whole, dropped)))
         decreases n - i
         if not failed:
-            made = updatedAt(program, updater, found, n, i, original, variables, whole, dropped)
+            made = updatedAt(program, updater, found, n, i, original, scope.clone(), whole, dropped)
             whole = made.whole
             dropped = made.dropped
             match made.why:
@@ -154,18 +150,18 @@ impl updatedFirst(
         i += 1
     proof:
         assert i == n
-        assert updatedFirst(program, found, n, input, variables)
+        assert updatedFirst(program, found, n, original, scope)
             == (Err(why) if failed else Ok(Changed(whole, dropped)))
     if failed:
         return Err(why)
     return Ok(Changed(whole, dropped))
 
 lemma updatedFirstOfOther(
-    program: filter.Filter, found: List[Place], n: int, input: value.Value, variables: Variables
+    program: filter.Filter, found: List[Place], n: int, input: value.Value, scope: Scope
 ):
     require program is not filter.Update
     require 0 <= n and n <= len(found)
-    ensure updatedFirst(program, found, n, input, variables) == Ok(Changed(input, []))
+    ensure updatedFirst(program, found, n, input, scope) == Ok(Changed(input, []))
     decreases n
     pass
 
@@ -176,25 +172,25 @@ fn updatedAt(
     n: int,
     i: int,
     ghost input: value.Value,
-    variables: Variables,
+    scope: Scope,
     move whole: value.Value,
     move dropped: List[value.Value]
 ) -> Step:
     require program is filter.Update
     require updater == program.change
     require 0 <= i and i < n and n <= len(found)
-    require updatedFirst(program, found, i, input, variables) == Ok(Changed(whole, dropped))
-    decreases size(program), 1, i
+    require updatedFirst(program, found, i, input, scope) == Ok(Changed(whole, dropped))
+    decreases scope.calls, size(program), 1, i
     ensure result.why is Some
-        implies updatedFirst(program, found, i + 1, input, variables) == Err(result.why.value)
+        implies updatedFirst(program, found, i + 1, input, scope) == Err(result.why.value)
     ensure result.why is None
-        implies updatedFirst(program, found, i + 1, input, variables)
+        implies updatedFirst(program, found, i + 1, input, scope)
             == Ok(Changed(result.whole, result.dropped))
     path = value.Array(value.Items.of(found[i].path.clone()))
     match functions.binary(filter.GetPath, whole, path.clone()):
         case Err(why): return Step(value.Null, dropped, Some(why), false)
         case Ok(part):
-            new = run(updater, part, variables)
+            new = run(updater, part, scope)
             if len(new.values) > 0:
                 made = afterSet(whole, path, new.values[0].clone())
                 if made.why is Some:

@@ -39,6 +39,8 @@ def compare(options, case):
     arguments, text = case
     theirs = run(options.jq, arguments, text)
     ours = run(options.jiku, arguments, text)
+    if theirs[2] is None:
+        return f"{' '.join(arguments)}\n  jq takes too long, so this compares nothing"
     if theirs[2] in (2, COMPILE_ERROR):
         theirs, ours = theirs[::2], ours[::2]
     if theirs == ours:

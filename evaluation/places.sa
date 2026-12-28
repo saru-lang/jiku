@@ -2,143 +2,6 @@ use filter
 use functions
 use value
 
-impl places(program: filter.Filter, at: Place, variables: Variables) -> Places:
-    decreases size(program), 3, 0
-    match program:
-        case filter.Identity: return Places([at.clone()], None)
-        case filter.Descendants: return placesUnder(at)
-        case filter.Nothing: return Places([], None)
-        case filter.Pipe(first, second):
-            return eachPlace(places(first, at, variables), fn(p) = places(second, p, variables))
-        case filter.Comma(first, second):
-            return placesFollowed(places(first, at, variables), places(second, at, variables))
-        case filter.If(condition, then, otherwise):
-            found = run(condition, at.given.clone(), variables)
-            proof:
-                chosenSame(found, then, otherwise, at, variables)
-            return placesFor(
-                found,
-                fn(v) = places(chooseFilter(functions.isTrue(v), then, otherwise), at, variables)
-            )
-        case filter.Bind(source, name, body):
-            found = run(source, at.given.clone(), variables)
-            proof:
-                boundSame(found, body, name, at, variables)
-            return placesFor(
-                found, fn(v) = places(body, at, variables.clone().put(name.clone(), v.clone()))
-            )
-        case filter.Iterate(from):
-            return eachPlace(places(from, at, variables), fn(p) = partsOf(p))
-        case filter.Binary(filter.Index, from, key):
-            found = places(from, at, variables)
-            return placesFor(
-                run(key, at.given.clone(), variables),
-                fn(k) = eachPlace(found, fn(p) = partAt(p, k))
-            )
-        case filter.Binary(filter.GetPath, from, path):
-            found = places(from, at, variables)
-            return placesFor(
-                run(path, at.given.clone(), variables),
-                fn(k) = eachPlace(found, fn(p) = placeAlong(p, k))
-            )
-        case filter.Slice(from, start, end):
-            found = places(from, at, variables)
-            bounds = boundsOf(
-                run(start, at.given.clone(), variables), run(end, at.given.clone(), variables)
-            )
-            return placesFor(bounds, fn(k) = eachPlace(found, fn(p) = partAt(p, k)))
-        case filter.Alternative(left, right):
-            before = places(left, at, variables)
-            found = [p.clone() for p in before.found if functions.isTrue(p.given)]
-            if len(found) == 0 and before.failure is None:
-                return places(right, at, variables)
-            return Places(found, before.failure.clone())
-        case filter.First(body):
-            return placesFirst(places(body, at, variables))
-        case filter.Limit(count, body):
-            found = places(body, at, variables)
-            return placesFor(
-                run(count, at.given.clone(), variables), fn(n) = placesLimited(n, found)
-            )
-        case filter.Try(body, handler):
-            found = places(body, at, variables)
-            if found.failure is None:
-                return found
-            failure = placeOf(at, found.failure.value.clone())
-            return placesFollowed(Places(found.found, None), places(handler, failure, variables))
-        case _:
-            found = run(program, at.given.clone(), variables)
-            return Places([placeOf(at, given) for given in found.values], found.failure)
-
-lemma chosenSame(
-    from: Outcome, then: filter.Filter, otherwise: filter.Filter, at: Place, variables: Variables
-):
-    ensure placesFor(
-        from, fn(v) = places(chooseFilter(functions.isTrue(v), then, otherwise), at, variables)
-    )
-        == placesFor(
-            from, fn(v) = places(then if functions.isTrue(v) else otherwise, at, variables)
-        )
-    chosenFirstSame(from.values, len(from.values), then, otherwise, at, variables)
-
-lemma chosenFirstSame(
-    values: List[value.Value],
-    n: int,
-    then: filter.Filter,
-    otherwise: filter.Filter,
-    at: Place,
-    variables: Variables
-):
-    require 0 <= n and n <= len(values)
-    ensure placesForFirst(
-        values, n, fn(v) = places(chooseFilter(functions.isTrue(v), then, otherwise), at, variables)
-    )
-        == placesForFirst(
-            values, n, fn(v) = places(then if functions.isTrue(v) else otherwise, at, variables)
-        )
-    decreases n
-    pass
-
-fn chooseFilter(isThen: bool, then: filter.Filter, otherwise: filter.Filter) -> filter.Filter:
-    ensure result == (then if isThen else otherwise)
-    if isThen:
-        return then.clone()
-    return otherwise.clone()
-
-lemma boundSame(from: Outcome, body: filter.Filter, name: string, at: Place, variables: Variables):
-    ensure placesFor(from, fn(v) = places(body, at, variables.clone().put(name.clone(), v.clone())))
-        == placesFor(from, fn(v) = places(body, at, variables.put(name, v)))
-    boundFirstSame(from.values, len(from.values), body, name, at, variables)
-
-lemma boundFirstSame(
-    values: List[value.Value],
-    n: int,
-    body: filter.Filter,
-    name: string,
-    at: Place,
-    variables: Variables
-):
-    require 0 <= n and n <= len(values)
-    ensure placesForFirst(
-        values, n, fn(v) = places(body, at, variables.clone().put(name.clone(), v.clone()))
-    )
-        == placesForFirst(values, n, fn(v) = places(body, at, variables.put(name, v)))
-    decreases n
-    pass
-
-fn placesFirst(move found: Places) -> Places:
-    ensure result == (found if len(found.found) == 0 else Places([found.found[0]], None))
-    if len(found.found) == 0:
-        return found
-    return Places([found.found[0].clone()], None)
-
-impl placeOf(at: Place, given: value.Value) -> Place:
-    isSame = match (at.given, given):
-        case(value.Null, value.Null): true
-        case(value.Bool(first), value.Bool(second)): first == second
-        case _: false
-    return Place(at.path.clone(), given.clone(), at.isPath and isSame)
-
 impl pathsOnly(move found: Places) -> Places:
     match move found:
         case Places(items, failure):
@@ -159,6 +22,112 @@ impl firstWithoutPath(found: List[Place], i: int) -> int:
         decreases len(found) - at
         at += 1
     return at
+
+impl places(program: filter.Filter, at: Place, scope: Scope) -> Places:
+    decreases scope.calls, size(program), 5, 0
+    inner = deeper(scope)
+    match program:
+        case filter.Identity: return Places([at.clone()], None)
+        case filter.Descendants: return placesUnder(at)
+        case filter.Nothing: return Places([], None)
+        case filter.Pipe(first, second):
+            return eachPlace(places(first, at, inner), fn(p) = places(second.whole(), p, inner))
+        case filter.Comma(first, second):
+            return placesFollowed(places(first, at, inner), places(second.whole(), at, inner))
+        case filter.If(condition, then, otherwise):
+            found = run(condition, at.given.clone(), inner)
+            proof:
+                branchSame(found, then.whole(), otherwise.whole(), at, inner)
+            return placesFor(
+                found,
+                fn(v) = places(
+                    branchOf(then.whole(), otherwise.whole(), functions.isTrue(v)), at, inner
+                )
+            )
+        case filter.Bind(source, name, body):
+            found = run(source, at.given.clone(), inner)
+            return placesFor(found, fn(v) = places(body.whole(), at, withValue(inner, name, v)))
+        case filter.Iterate(from):
+            return eachPlace(places(from, at, inner), fn(p) = partsOf(p))
+        case filter.Binary(filter.Index, from, key):
+            found = places(from, at, inner)
+            return placesFor(
+                run(key, at.given.clone(), inner), fn(k) = eachPlace(found, fn(p) = partAt(p, k))
+            )
+        case filter.Binary(filter.GetPath, from, path):
+            found = places(from, at, inner)
+            return placesFor(
+                run(path, at.given.clone(), inner),
+                fn(k) = eachPlace(found, fn(p) = placeAlong(p, k))
+            )
+        case filter.Slice(from, start, end):
+            found = places(from, at, inner)
+            bounds = boundsOf(
+                run(start, at.given.clone(), inner), run(end, at.given.clone(), inner)
+            )
+            return placesFor(bounds, fn(k) = eachPlace(found, fn(p) = partAt(p, k)))
+        case filter.Alternative(left, right):
+            before = places(left, at, inner)
+            found = [p.clone() for p in before.found if functions.isTrue(p.given)]
+            if len(found) == 0 and before.failure is None:
+                return places(right.whole(), at, inner)
+            return Places(found, before.failure.clone())
+        case filter.First(body):
+            found = places(body, at, inner)
+            return found if len(found.found) == 0 else Places([found.found[0].clone()], None)
+        case filter.Limit(count, body):
+            found = places(body, at, inner)
+            return placesFor(run(count, at.given.clone(), inner), fn(n) = placesLimited(n, found))
+        case filter.Try(body, handler):
+            found = places(body, at, inner)
+            if found.failure is None:
+                return found
+            failure = placeOf(at, found.failure.value.clone())
+            return placesFollowed(Places(found.found, None), places(handler, failure, inner))
+        case filter.Define(name, parameters, defined, rest):
+            added = Function(
+                name.clone(), parameters.clone(), defined.clone(), inner.clone(), false
+            )
+            mut functions = inner.functions.clone()
+            functions.add(added)
+            return places(rest.whole(), at, inner.with(functions = functions))
+        case filter.Call(name, arguments):
+            found = functionNamed(scope.functions.list(), name, len(scope.functions.list()))
+            if found is None or scope.calls <= 0 or scope.depth <= 0:
+                return Places([], Some(value.String("Too many nested calls")))
+            match move found:
+                case Some(function):
+                    body = function.body.clone()
+                    return places(body.whole(), at, called(function, arguments, inner))
+                case None: return Places([], Some(value.String("Too many nested calls")))
+        case _:
+            found = run(program, at.given.clone(), inner)
+            return Places([placeOf(at, given) for given in found.values], found.failure)
+
+lemma branchSame(
+    from: Outcome, then: filter.Filter, otherwise: filter.Filter, at: Place, scope: Scope
+):
+    ensure placesFor(
+        from, fn(v) = places(branchOf(then, otherwise, functions.isTrue(v)), at, scope)
+    )
+        == placesFor(from, fn(v) = places(then if functions.isTrue(v) else otherwise, at, scope))
+    assert all(
+        places(branchOf(then, otherwise, functions.isTrue(v)), at, scope)
+            == places(then if functions.isTrue(v) else otherwise, at, scope)
+        for v in from.values
+    ):
+        pass
+    placesForSame(
+        from,
+        fn(v) = places(branchOf(then, otherwise, functions.isTrue(v)), at, scope),
+        fn(v) = places(then if functions.isTrue(v) else otherwise, at, scope)
+    )
+
+fn branchOf(then: filter.Filter, otherwise: filter.Filter, isThen: bool) -> filter.Filter:
+    ensure result == (then if isThen else otherwise)
+    if isThen:
+        return then.clone()
+    return otherwise.clone()
 
 impl placesUnder(at: Place) -> Places:
     if at.isPath:
@@ -415,3 +384,10 @@ lemma boundsPairFirstSame(given: value.Value, values: List[value.Value], n: int)
 impl placesLimited(count: value.Value, found: Places) -> Places:
     size = limited(count, Outcome([p.given.clone() for p in found.found], found.failure.clone()))
     return Places(found.found[:len(size.values)].clone(), size.failure)
+
+impl placeOf(at: Place, given: value.Value) -> Place:
+    isSame = match (at.given, given):
+        case(value.Null, value.Null): true
+        case(value.Bool(first), value.Bool(second)): first == second
+        case _: false
+    return Place(at.path.clone(), given.clone(), at.isPath and isSame)

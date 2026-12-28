@@ -3,10 +3,35 @@ use functions
 use value
 
 const longestRange = 100_000_000
+const mostCalls = 1_000_000_000
+const deepestRuns = 1000
 
 pub type Outcome(values: List[value.Value], failure: Option[value.Value])
 
 pub type Variables = Map[string, value.Value]
+
+pub type Scope(values: Values, functions: Functions, calls: int, depth: int)
+
+type Values = Map[string, value.Value]:
+    fn of(values: Map[string, value.Value]) -> Values:
+        ensure result == values
+
+    fn map(self) -> Map[string, value.Value]:
+        ensure result == self
+
+type Functions = List[Function]:
+    fn of(functions: List[Function]) -> Functions:
+        ensure result == functions
+
+    fn list(self) -> List[Function]:
+        ensure result == self
+
+pub type Function(
+    name: string, parameters: List[string], body: filter.Part, scope: Scope, isArgument: bool
+)
+
+type Turn = Done(found: Outcome)
+    | Next(given: List[value.Value], now: filter.Part, value: value.Value, here: Scope)
 
 type Steps(outcome: Outcome, state: value.Value)
 
@@ -16,130 +41,133 @@ type Places(found: List[Place], failure: Option[value.Value])
 
 type Changed(whole: value.Value, dropped: List[value.Value])
 
-fn run(program: filter.Filter, input: value.Value, variables: Variables) -> Outcome:
-    decreases size(program), 2, 0
+fn run(program: filter.Filter, input: value.Value, scope: Scope) -> Outcome:
+    decreases scope.calls, size(program), 4, 0
+    match turn(program, input, scope):
+        case Done(found): return found
+        case Next(given, now, value, here):
+            return followed(Outcome(given, None), run(now, value, here))
+
+fn turn(program: filter.Filter, input: value.Value, scope: Scope) -> next: Turn:
+    decreases scope.calls, size(program), 3, 0
+    ensure next is Next
+        implies 0 <= next.here.calls < scope.calls
+            or next.here.calls == scope.calls and size(next.now) < size(program)
+    match program:
+        case filter.Comma(first, second):
+            before = run(first, input, deeper(scope))
+            if before.failure is Some:
+                return Done(before)
+            return Next(before.values, second, input, scope)
+        case filter.Alternative(left, right):
+            before = run(left, input, deeper(scope))
+            found = [given for given in before.values if functions.isTrue(given)]
+            if len(found) == 0 and before.failure is None:
+                return Next([], right, input, scope)
+            return Done(Outcome(found, before.failure))
+        case filter.Pipe(first, _) | filter.If(first, _, _) | filter.Bind(first, _, _):
+            found = run(first, input, deeper(scope))
+            if len(found.values) == 1 and found.failure is None:
+                return passedOn(program, found.values[0], input, scope)
+            rest = restFirst(program, found.values, len(found.values), input, deeper(scope))
+            return Done(followed(rest, Outcome([], found.failure)))
+        case filter.Define(name, parameters, body, rest):
+            added = Function(name, parameters, body, scope, false)
+            return Next([], rest, input, scope.with(functions = scope.functions + [added]))
+        case filter.Call(name, arguments):
+            found = functionNamed(scope.functions, name, len(scope.functions))
+            if found is None or scope.calls <= 0 or scope.depth <= 0:
+                return Done(outcome(functions.failure("Too many nested calls")))
+            return Next([], found.value.body, input, called(found.value, arguments, scope))
+        case _: return Done(nested(program, input, deeper(scope)))
+
+fn passedOn(
+    program: filter.Filter, given: value.Value, input: value.Value, scope: Scope
+) -> next: Turn:
+    ensure next is Next implies next.here.calls == scope.calls and size(next.now) < size(program)
+    match program:
+        case filter.Pipe(_, second): return Next([], second, given, scope)
+        case filter.If(_, then, otherwise):
+            return Next([], then if functions.isTrue(given) else otherwise, input, scope)
+        case filter.Bind(_, name, body): return Next([], body, input, withValue(scope, name, given))
+        case _: return Done(one(given))
+
+fn nested(program: filter.Filter, input: value.Value, inner: Scope) -> Outcome:
+    decreases inner.calls, size(program), 2, 0
     match program:
         case filter.Identity: return one(input)
         case filter.Descendants: return Outcome(descendants(input), None)
         case filter.Nothing: return Outcome([], None)
         case filter.Constant(constant): return one(constant)
-        case filter.Variable(name): return one(variables.getOr(name, value.Null))
-        case filter.Comma(first, second):
-            return followed(run(first, input, variables), run(second, input, variables))
-        case filter.Collect(body): return collected(run(body, input, variables))
-        case filter.Build(members): return built(members, len(members), input, variables)
+        case filter.Variable(name): return one(inner.values.getOr(name, value.Null))
+        case filter.Collect(body): return collected(run(body, input, inner))
+        case filter.Build(members): return built(members, len(members), input, inner)
         case filter.Iterate(from):
-            return each(run(from, input, variables), fn(given) = itemsOf(given))
+            return each(run(from, input, inner), fn(given) = itemsOf(given))
         case filter.Slice(from, start, end):
-            return slices(
-                run(from, input, variables),
-                run(start, input, variables),
-                run(end, input, variables)
-            )
+            return slices(run(from, input, inner), run(start, input, inner), run(end, input, inner))
         case filter.Unary(function, from):
             return each(
-                run(from, input, variables), fn(given) = outcome(functions.unary(function, given))
+                run(from, input, inner), fn(given) = outcome(functions.unary(function, given))
             )
         case filter.Binary(function, left, right):
-            return pairs(function, run(left, input, variables), run(right, input, variables))
-        case filter.Alternative(left, right):
-            before = run(left, input, variables)
-            found = [given for given in before.values if functions.isTrue(given)]
-            if len(found) == 0 and before.failure is None:
-                return run(right, input, variables)
-            return Outcome(found, before.failure)
+            return pairs(function, run(left, input, inner), run(right, input, inner))
         case filter.Try(body, handler):
-            found = run(body, input, variables)
+            found = run(body, input, inner)
             if found.failure is None:
                 return found
-            return followed(
-                Outcome(found.values, None), run(handler, found.failure.value, variables)
-            )
+            return followed(Outcome(found.values, None), run(handler, found.failure.value, inner))
         case filter.First(body):
-            found = run(body, input, variables)
+            found = run(body, input, inner)
             return found if len(found.values) == 0 else one(found.values[0])
         case filter.Range(from, to, step):
-            return ranges(
-                run(from, input, variables), run(to, input, variables), run(step, input, variables)
-            )
+            return ranges(run(from, input, inner), run(to, input, inner), run(step, input, inner))
         case filter.Limit(count, body):
-            return each(
-                run(count, input, variables), fn(n) = limited(n, run(body, input, variables))
-            )
+            return each(run(count, input, inner), fn(n) = limited(n, run(body, input, inner)))
         case filter.Reduce(source, _, start, _):
-            found = run(source, input, variables)
-            return each(
-                run(start, input, variables), fn(state) = reduced(program, found, state, variables)
-            )
+            found = run(source, input, inner)
+            return each(run(start, input, inner), fn(state) = reduced(program, found, state, inner))
         case filter.Foreach(source, _, start, _, _):
-            found = run(source, input, variables)
-            return each(
-                run(start, input, variables), fn(state) = traced(program, found, state, variables)
-            )
+            found = run(source, input, inner)
+            return each(run(start, input, inner), fn(state) = traced(program, found, state, inner))
         case filter.PathsOf(body):
-            found = pathsOnly(places(body, Place([], input, true), variables))
+            found = pathsOnly(places(body, Place([], input, true), inner))
             return Outcome([value.Array(p.path) for p in found.found], found.failure)
         case filter.SetPath(path, new):
-            return replacements(input, run(path, input, variables), run(new, input, variables))
+            return replacements(input, run(path, input, inner), run(new, input, inner))
         case filter.Update(target, _):
-            found = pathsOnly(places(target, Place([], input, true), variables))
+            found = pathsOnly(places(target, Place([], input, true), inner))
             if found.failure is Some:
                 return Outcome([], found.failure)
-            return trimmedOf(updatedFirst(program, found.found, len(found.found), input, variables))
-        case filter.Pipe(first, _)
-                | filter.And(first, _)
-                | filter.Or(first, _)
-                | filter.If(first, _, _)
-                | filter.Bind(first, _, _):
-            found = run(first, input, variables)
-            rest = restFirst(program, found.values, len(found.values), input, variables)
+            return trimmedOf(updatedFirst(program, found.found, len(found.found), input, inner))
+        case filter.And(first, _) | filter.Or(first, _):
+            found = run(first, input, inner)
+            rest = restFirst(program, found.values, len(found.values), input, inner)
             return followed(rest, Outcome([], found.failure))
+        case _: return Outcome([], None)
 
-fn trimmedOf(updated: Result[Changed, value.Value]) -> Outcome:
-    match updated:
-        case Err(why): return Outcome([], Some(why))
-        case Ok(Changed(whole, dropped)):
-            return outcome(functions.deletePaths(whole, value.Array(dropped)))
-
-fn limited(count: value.Value, found: Outcome) -> Outcome:
-    size = functions.toFloat(count)
-    if size is None:
-        return outcome(functions.failure("Invalid arguments to limit"))
-    if not size.value >= 0.0:
-        return outcome(functions.failure("limit doesn't support negative count"))
-    wanted = f64.ceil(size.value)
-    if wanted > f64(len(found.values)):
-        return found
-    return Outcome(found.values[:functions.whole(wanted)], None)
-
-fn reduced(
-    program: filter.Filter, found: Outcome, start: value.Value, variables: Variables
-) -> Outcome:
-    decreases size(program), 1, 0
-    ended = steps(program, found.values, len(found.values), start, variables)
+fn reduced(program: filter.Filter, found: Outcome, start: value.Value, scope: Scope) -> Outcome:
+    decreases scope.calls, size(program), 1, 0
+    ended = steps(program, found.values, len(found.values), start, scope)
     if ended.outcome.failure is Some:
         return ended.outcome
     return one(ended.state) if found.failure is None else Outcome([], found.failure)
 
 fn steps(
-    program: filter.Filter,
-    items: List[value.Value],
-    n: int,
-    start: value.Value,
-    variables: Variables
+    program: filter.Filter, items: List[value.Value], n: int, start: value.Value, scope: Scope
 ) -> Steps:
-    decreases size(program), 0, n
+    decreases scope.calls, size(program), 0, n
     if n <= 0 or n > len(items):
         return Steps(Outcome([], None), start)
-    before = steps(program, items, n - 1, start, variables)
+    before = steps(program, items, n - 1, start, scope)
     if before.outcome.failure is Some:
         return before
     match program:
         case filter.Reduce(_, name, _, update):
-            found = run(update, before.state, variables.put(name, items[n - 1]))
+            found = run(update, before.state, withValue(scope, name, items[n - 1]))
             return Steps(Outcome([], found.failure), lastOf(found.values))
         case filter.Foreach(_, name, _, update, extract):
-            inner = variables.put(name, items[n - 1])
+            inner = withValue(scope, name, items[n - 1])
             found = run(update, before.state, inner)
             shown = each(found, fn(state) = run(extract, state, inner))
             return Steps(followed(before.outcome, shown), lastOf(found.values))
@@ -148,75 +176,10 @@ fn steps(
 fn lastOf(values: List[value.Value]) -> value.Value:
     return value.Null if len(values) == 0 else values[len(values) - 1]
 
-fn traced(
-    program: filter.Filter, found: Outcome, start: value.Value, variables: Variables
-) -> Outcome:
-    decreases size(program), 1, 0
-    ended = steps(program, found.values, len(found.values), start, variables)
+fn traced(program: filter.Filter, found: Outcome, start: value.Value, scope: Scope) -> Outcome:
+    decreases scope.calls, size(program), 1, 0
+    ended = steps(program, found.values, len(found.values), start, scope)
     return followed(ended.outcome, Outcome([], found.failure))
-
-fn places(program: filter.Filter, at: Place, variables: Variables) -> Places:
-    decreases size(program), 3, 0
-    match program:
-        case filter.Identity: return Places([at], None)
-        case filter.Descendants: return placesUnder(at)
-        case filter.Nothing: return Places([], None)
-        case filter.Pipe(first, second):
-            return eachPlace(places(first, at, variables), fn(p) = places(second, p, variables))
-        case filter.Comma(first, second):
-            return placesFollowed(places(first, at, variables), places(second, at, variables))
-        case filter.If(condition, then, otherwise):
-            return placesFor(
-                run(condition, at.given, variables),
-                fn(v) = places(then if functions.isTrue(v) else otherwise, at, variables)
-            )
-        case filter.Bind(source, name, body):
-            return placesFor(
-                run(source, at.given, variables), fn(v) = places(body, at, variables.put(name, v))
-            )
-        case filter.Iterate(from): return eachPlace(places(from, at, variables), fn(p) = partsOf(p))
-        case filter.Binary(filter.Index, from, key):
-            found = places(from, at, variables)
-            return placesFor(
-                run(key, at.given, variables), fn(k) = eachPlace(found, fn(p) = partAt(p, k))
-            )
-        case filter.Binary(filter.GetPath, from, path):
-            found = places(from, at, variables)
-            return placesFor(
-                run(path, at.given, variables), fn(k) = eachPlace(found, fn(p) = placeAlong(p, k))
-            )
-        case filter.Slice(from, start, end):
-            found = places(from, at, variables)
-            bounds = boundsOf(run(start, at.given, variables), run(end, at.given, variables))
-            return placesFor(bounds, fn(k) = eachPlace(found, fn(p) = partAt(p, k)))
-        case filter.Alternative(left, right):
-            before = places(left, at, variables)
-            found = [p for p in before.found if functions.isTrue(p.given)]
-            if len(found) == 0 and before.failure is None:
-                return places(right, at, variables)
-            return Places(found, before.failure)
-        case filter.First(body):
-            found = places(body, at, variables)
-            return found if len(found.found) == 0 else Places([found.found[0]], None)
-        case filter.Limit(count, body):
-            found = places(body, at, variables)
-            return placesFor(run(count, at.given, variables), fn(n) = placesLimited(n, found))
-        case filter.Try(body, handler):
-            found = places(body, at, variables)
-            if found.failure is None:
-                return found
-            failure = placeOf(at, found.failure.value)
-            return placesFollowed(Places(found.found, None), places(handler, failure, variables))
-        case _:
-            found = run(program, at.given, variables)
-            return Places([placeOf(at, given) for given in found.values], found.failure)
-
-fn placeOf(at: Place, given: value.Value) -> Place:
-    isSame = match (at.given, given):
-        case(value.Null, value.Null): true
-        case(value.Bool(first), value.Bool(second)): first == second
-        case _: false
-    return Place(at.path, given, at.isPath and isSame)
 
 fn pathsOnly(found: Places) -> Places:
     count = firstWithoutPath(found.found, 0)
@@ -232,12 +195,70 @@ fn firstWithoutPath(found: List[Place], i: int) -> n: int:
         return i
     return firstWithoutPath(found, i + 1)
 
-law aPathIsAskedForAtTheEnd():
-    root = Place([], value.Bool(true), true)
-    one = filter.Constant(value.Number(1.0))
-    ensure places(filter.Pipe(one, filter.Nothing), root, []) == Places([], None)
-    ensure places(one, root, []) == Places([Place([], value.Number(1.0), false)], None)
-    ensure firstWithoutPath([Place([], value.Null, false)], 0) == 0
+fn places(program: filter.Filter, at: Place, scope: Scope) -> Places:
+    decreases scope.calls, size(program), 5, 0
+    inner = deeper(scope)
+    match program:
+        case filter.Identity: return Places([at], None)
+        case filter.Descendants: return placesUnder(at)
+        case filter.Nothing: return Places([], None)
+        case filter.Pipe(first, second):
+            return eachPlace(places(first, at, inner), fn(p) = places(second, p, inner))
+        case filter.Comma(first, second):
+            return placesFollowed(places(first, at, inner), places(second, at, inner))
+        case filter.If(condition, then, otherwise):
+            return placesFor(
+                run(condition, at.given, inner),
+                fn(v) = places(then if functions.isTrue(v) else otherwise, at, inner)
+            )
+        case filter.Bind(source, name, body):
+            return placesFor(
+                run(source, at.given, inner), fn(v) = places(body, at, withValue(inner, name, v))
+            )
+        case filter.Iterate(from): return eachPlace(places(from, at, inner), fn(p) = partsOf(p))
+        case filter.Binary(filter.Index, from, key):
+            found = places(from, at, inner)
+            return placesFor(
+                run(key, at.given, inner), fn(k) = eachPlace(found, fn(p) = partAt(p, k))
+            )
+        case filter.Binary(filter.GetPath, from, path):
+            found = places(from, at, inner)
+            return placesFor(
+                run(path, at.given, inner), fn(k) = eachPlace(found, fn(p) = placeAlong(p, k))
+            )
+        case filter.Slice(from, start, end):
+            found = places(from, at, inner)
+            bounds = boundsOf(run(start, at.given, inner), run(end, at.given, inner))
+            return placesFor(bounds, fn(k) = eachPlace(found, fn(p) = partAt(p, k)))
+        case filter.Alternative(left, right):
+            before = places(left, at, inner)
+            found = [p for p in before.found if functions.isTrue(p.given)]
+            if len(found) == 0 and before.failure is None:
+                return places(right, at, inner)
+            return Places(found, before.failure)
+        case filter.First(body):
+            found = places(body, at, inner)
+            return found if len(found.found) == 0 else Places([found.found[0]], None)
+        case filter.Limit(count, body):
+            found = places(body, at, inner)
+            return placesFor(run(count, at.given, inner), fn(n) = placesLimited(n, found))
+        case filter.Try(body, handler):
+            found = places(body, at, inner)
+            if found.failure is None:
+                return found
+            failure = placeOf(at, found.failure.value)
+            return placesFollowed(Places(found.found, None), places(handler, failure, inner))
+        case filter.Define(name, parameters, defined, rest):
+            added = Function(name, parameters, defined, inner, false)
+            return places(rest, at, inner.with(functions = inner.functions + [added]))
+        case filter.Call(name, arguments):
+            found = functionNamed(scope.functions, name, len(scope.functions))
+            if found is None or scope.calls <= 0 or scope.depth <= 0:
+                return Places([], Some(value.String("Too many nested calls")))
+            return places(found.value.body, at, called(found.value, arguments, inner))
+        case _:
+            found = run(program, at.given, inner)
+            return Places([placeOf(at, given) for given in found.values], found.failure)
 
 fn placesUnder(at: Place) -> Places:
     if at.isPath:
@@ -343,21 +364,28 @@ fn placesLimited(count: value.Value, found: Places) -> Places:
     size = limited(count, Outcome([p.given for p in found.found], found.failure))
     return Places(found.found[:len(size.values)], size.failure)
 
+fn placeOf(at: Place, given: value.Value) -> Place:
+    isSame = match (at.given, given):
+        case(value.Null, value.Null): true
+        case(value.Bool(first), value.Bool(second)): first == second
+        case _: false
+    return Place(at.path, given, at.isPath and isSame)
+
 fn replacements(input: value.Value, paths: Outcome, news: Outcome) -> Outcome:
     return each(paths, fn(p) = each(news, fn(new) = outcome(functions.setPath(input, p, new))))
 
 fn updatedFirst(
-    program: filter.Filter, found: List[Place], n: int, input: value.Value, variables: Variables
+    program: filter.Filter, found: List[Place], n: int, input: value.Value, scope: Scope
 ) -> Result[Changed, value.Value]:
-    decreases size(program), 1, n
+    decreases scope.calls, size(program), 1, n
     if n <= 0 or n > len(found):
         return Ok(Changed(input, []))
-    before = try updatedFirst(program, found, n - 1, input, variables)
+    before = try updatedFirst(program, found, n - 1, input, scope)
     path = value.Array(found[n - 1].path)
     match program:
         case filter.Update(_, change):
             part = try functions.binary(filter.GetPath, before.whole, path)
-            new = run(change, part, variables)
+            new = run(change, part, scope)
             if len(new.values) > 0:
                 whole = try functions.setPath(before.whole, path, new.values[0])
                 return Ok(Changed(whole, before.dropped))
@@ -366,14 +394,84 @@ fn updatedFirst(
             return Ok(Changed(before.whole, before.dropped + [path]))
         case _: return Ok(before)
 
-fn built(members: List[filter.Pair], n: int, input: value.Value, variables: Variables) -> Outcome:
-    decreases size(members), 1, n
+fn deeper(scope: Scope) -> Scope:
+    return scope.with(depth = scope.depth - 1 if scope.depth > 0 else 0)
+
+fn functionNamed(functions: List[Function], name: string, n: int) -> Option[Function]:
+    decreases n
+    if n <= 0 or n > len(functions):
+        return None
+    if functions[n - 1].name == name:
+        return Some(functions[n - 1])
+    return functionNamed(functions, name, n - 1)
+
+fn called(function: Function, arguments: List[filter.Part], scope: Scope) -> Scope:
+    require scope.calls > 0
+    ensure result.calls == scope.calls - 1
+    given = [
+        Function(function.parameters[i], [], arguments[i], scope, true)
+        for i in range(min(len(function.parameters), len(arguments)))
+    ]
+    known = function.scope.functions
+    itself = known if function.isArgument else known + [function]
+    return Scope(function.scope.values, itself + given, scope.calls - 1, scope.depth)
+
+fn scopeOf(values: Variables) -> Scope:
+    return Scope(values, [], mostCalls, deepestRuns)
+
+law aFunctionKnowsWhereItWasDefined():
+    one = filter.Constant(value.Bool(true))
+    body = filter.Call("f/0", [])
+    passed = filter.Define("g/1", ["f/0"], body, filter.Call("g/1", [one]))
+    ensure run(filter.Define("f/0", [], filter.Identity, passed), value.Null, scopeOf([]))
+        == Outcome([value.Bool(true)], None)
+
+law anArgumentDoesNotSeeItself():
+    whole = Function("a/0", [], filter.Call("a/0", []), scopeOf([]), true)
+    ensure called(whole, [], scopeOf([])).functions == []
+
+law aPathIsAskedForAtTheEnd():
+    root = Place([], value.Bool(true), true)
+    one = filter.Constant(value.Number(1.0))
+    ensure places(filter.Pipe(one, filter.Nothing), root, scopeOf([])) == Places([], None)
+    ensure places(one, root, scopeOf([])) == Places([Place([], value.Number(1.0), false)], None)
+    ensure firstWithoutPath([Place([], value.Null, false)], 0) == 0
+
+fn trimmedOf(updated: Result[Changed, value.Value]) -> Outcome:
+    match updated:
+        case Err(why): return Outcome([], Some(why))
+        case Ok(Changed(whole, dropped)):
+            return outcome(functions.deletePaths(whole, value.Array(dropped)))
+
+fn limited(count: value.Value, found: Outcome) -> Outcome:
+    match countWanted(count):
+        case Ok(wanted): return cut(found, wanted)
+        case Err(why): return Outcome([], Some(why))
+
+fn countWanted(count: value.Value) -> wanted: Result[int, value.Value]:
+    ensure wanted is Ok implies wanted.value >= 0
+    size = functions.toFloat(count)
+    if size is None:
+        return Err(value.String("Invalid arguments to limit"))
+    if not size.value >= 0.0:
+        return Err(value.String("limit doesn't support negative count"))
+    return Ok(max(0, functions.whole(f64.ceil(size.value))))
+
+fn cut(found: Outcome, wanted: int) -> Outcome:
+    require wanted >= 0
+    return found if len(found.values) < wanted else Outcome(found.values[:wanted], None)
+
+fn withValue(scope: Scope, name: string, given: value.Value) -> Scope:
+    return scope.with(values = scope.values.put(name, given))
+
+fn built(members: List[filter.Pair], n: int, input: value.Value, scope: Scope) -> Outcome:
+    decreases scope.calls, size(members), 1, n
     if n <= 0 or n > len(members):
         return one(value.Object([]))
     return extended(
-        built(members, n - 1, input, variables),
-        run(members[n - 1].key, input, variables),
-        run(members[n - 1].value, input, variables)
+        built(members, n - 1, input, scope),
+        run(members[n - 1].key, input, scope),
+        run(members[n - 1].value, input, scope)
     )
 
 fn one(given: value.Value) -> Outcome:
@@ -382,10 +480,10 @@ fn one(given: value.Value) -> Outcome:
 law resultsAreCombined():
     two = filter.Comma(filter.Constant(value.Null), filter.Identity)
     yes = value.Bool(true)
-    ensure run(filter.Collect(two), yes, []) == one(value.Array([value.Null, yes]))
-    ensure run(filter.Comma(filter.Unary(filter.Fail, filter.Identity), two), yes, [])
+    ensure run(filter.Collect(two), yes, scopeOf([])) == one(value.Array([value.Null, yes]))
+    ensure run(filter.Comma(filter.Unary(filter.Fail, filter.Identity), two), yes, scopeOf([]))
         == Outcome([], Some(yes))
-    ensure run(filter.Alternative(two, filter.Nothing), yes, []) == one(yes)
+    ensure run(filter.Alternative(two, filter.Nothing), yes, scopeOf([])) == one(yes)
 
 fn descendants(given: value.Value) -> List[value.Value]:
     decreases size(given), 1, 0
@@ -479,37 +577,30 @@ fn rangeFrom(at: f64, end: f64, by: f64, left: int) -> Outcome:
     return followed(one(value.Number(at)), rangeFrom(at + by, end, by, left - 1))
 
 fn restFirst(
-    program: filter.Filter,
-    values: List[value.Value],
-    n: int,
-    input: value.Value,
-    variables: Variables
+    program: filter.Filter, values: List[value.Value], n: int, input: value.Value, scope: Scope
 ) -> Outcome:
-    decreases size(program), 1, n
+    decreases scope.calls, size(program), 1, n
     if n <= 0 or n > len(values):
         return Outcome([], None)
     return followed(
-        restFirst(program, values, n - 1, input, variables),
-        rest(program, values[n - 1], input, variables)
+        restFirst(program, values, n - 1, input, scope), rest(program, values[n - 1], input, scope)
     )
 
-fn rest(
-    program: filter.Filter, given: value.Value, input: value.Value, variables: Variables
-) -> Outcome:
-    decreases size(program), 0, 0
+fn rest(program: filter.Filter, given: value.Value, input: value.Value, scope: Scope) -> Outcome:
+    decreases scope.calls, size(program), 0, 0
     match program:
-        case filter.Pipe(_, second): return run(second, given, variables)
+        case filter.Pipe(_, second): return run(second, given, scope)
         case filter.And(_, right):
             if not functions.isTrue(given):
                 return one(value.Bool(false))
-            return truths(run(right, input, variables))
+            return truths(run(right, input, scope))
         case filter.Or(_, right):
             return one(value.Bool(true))
                 if functions.isTrue(given)
-                else truths(run(right, input, variables))
+                else truths(run(right, input, scope))
         case filter.If(_, then, otherwise):
-            return run(then if functions.isTrue(given) else otherwise, input, variables)
-        case filter.Bind(_, name, body): return run(body, input, variables.put(name, given))
+            return run(then if functions.isTrue(given) else otherwise, input, scope)
+        case filter.Bind(_, name, body): return run(body, input, withValue(scope, name, given))
         case _: return one(given)
 
 fn truths(found: Outcome) -> Outcome:

@@ -36,12 +36,19 @@ impl definition(name: string, move arguments: List[Filter]) -> Option[Filter]:
             return None
         case _: return None
 
+impl transposed() -> Filter:
+    lengths = Unary(Max, map(Unary(Length, Identity)))
+    width = Alternative(lengths, Part.of(numberConstant(0.0)))
+    column = Collect(Binary(Index, Iterate(Identity), Variable("*column")))
+    places = Range(numberConstant(0.0), Variable("*width"), numberConstant(1.0))
+    return Bind(width, "*width", Part.of(Collect(Bind(places, "*column", Part.of(column)))))
+
 impl pathsWhere(move body: Filter) -> Filter:
     isDeep = Binary(Greater, Unary(Length, Identity), numberConstant(0.0))
-    return Pipe(PathsOf(body), select(isDeep))
+    return Pipe(PathsOf(body), Part.of(select(isDeep)))
 
 impl select(move body: Filter) -> Filter:
-    return If(body, Identity, Nothing)
+    return If(body, Part.of(Identity), Part.of(Nothing))
 
 impl definitionOfOne(name: string, move argument: Filter) -> Option[Filter]:
     function = binaryNamed(name)
@@ -52,7 +59,7 @@ impl definitionOfOne(name: string, move argument: Filter) -> Option[Filter]:
         case "select": return Some(select(argument))
         case "error": return Some(Unary(Fail, argument))
         case "path": return Some(PathsOf(argument))
-        case "paths": return Some(pathsWhere(Pipe(Descendants, select(argument))))
+        case "paths": return Some(pathsWhere(Pipe(Descendants, Part.of(select(argument)))))
         case "del": return Some(Binary(DeletePaths, Identity, Collect(PathsOf(argument))))
         case "map_values": return Some(Update(Iterate(Identity), argument))
         case "pick": return Some(picked(argument))
@@ -63,7 +70,9 @@ impl definitionOfOne(name: string, move argument: Filter) -> Option[Filter]:
         case "any" | "all": return definitionOfTwo(name, Iterate(Identity), argument)
         case "range": return Some(Range(numberConstant(0.0), argument, numberConstant(1.0)))
         case "with_entries":
-            return Some(Pipe(Unary(ToEntries, Identity), Unary(FromEntries, map(argument))))
+            return Some(
+                Pipe(Unary(ToEntries, Identity), Part.of(Unary(FromEntries, map(argument))))
+            )
         case "last": return Some(lastOf(argument))
         case "index":
             return Some(Binary(Index, Binary(Indices, Identity, argument), numberConstant(0.0)))
@@ -84,23 +93,28 @@ impl definitionOfOne(name: string, move argument: Filter) -> Option[Filter]:
 impl lastOf(body: Filter) -> Filter:
     isNone = Binary(Equal, Unary(Length, Identity), numberConstant(0.0))
     last = Binary(Index, Identity, numberConstant(-1.0))
-    return Pipe(Collect(body.clone()), If(isNone, Nothing, last))
+    return Pipe(Collect(body.clone()), Part.of(If(isNone, Part.of(Nothing), Part.of(last))))
 
 impl trimmed(text: Filter) -> Filter:
     start = Binary(TrimPrefix, Identity, Variable("*text"))
-    return Bind(text.clone(), "*text", Pipe(start, Binary(TrimSuffix, Identity, Variable("*text"))))
+    return Bind(
+        text.clone(),
+        "*text",
+        Part.of(Pipe(start, Part.of(Binary(TrimSuffix, Identity, Variable("*text")))))
+    )
 
 impl anyOf(source: Filter, condition: Filter) -> Filter:
     yes = Constant(value.Bool(true))
     return First(
         Comma(
-            Pipe(source.clone(), If(condition.clone(), yes, Nothing)), Constant(value.Bool(false))
+            Pipe(source.clone(), Part.of(If(condition.clone(), Part.of(yes), Part.of(Nothing)))),
+            Part.of(Constant(value.Bool(false)))
         )
     )
 
 impl indexed(source: Filter, key: Filter) -> Filter:
     row = Variable("*row")
-    place = Binary(Index, Identity, Pipe(row.clone(), Unary(ToString, key.clone())))
+    place = Binary(Index, Identity, Pipe(row.clone(), Part.of(Unary(ToString, key.clone()))))
     return Reduce(
         source.clone(),
         "*row",
@@ -109,18 +123,26 @@ impl indexed(source: Filter, key: Filter) -> Filter:
     )
 
 impl picked(move body: Filter) -> Filter:
-    part = Pipe(Variable("*input"), Binary(GetPath, Identity, Variable("*path")))
+    part = Pipe(Variable("*input"), Part.of(Binary(GetPath, Identity, Variable("*path"))))
     update = SetPath(Variable("*path"), part)
-    return Bind(Identity, "*input", Reduce(PathsOf(body), "*path", Constant(value.Null), update))
+    return Bind(
+        Identity, "*input", Part.of(Reduce(PathsOf(body), "*path", Constant(value.Null), update))
+    )
 
 impl map(move body: Filter) -> Filter:
-    return Collect(Pipe(Iterate(Identity), body))
+    return Collect(Pipe(Iterate(Identity), Part.of(body)))
 
 impl isEmpty(move body: Filter) -> Filter:
-    return First(Comma(Pipe(body, Constant(value.Bool(false))), Constant(value.Bool(true))))
+    return First(
+        Comma(Pipe(body, Part.of(Constant(value.Bool(false)))), Part.of(Constant(value.Bool(true))))
+    )
 
 impl asArgument(function: Binary, move body: Filter) -> Filter:
-    return Bind(Identity, "*input", Pipe(body, Binary(function, Identity, Variable("*input"))))
+    return Bind(
+        Identity,
+        "*input",
+        Part.of(Pipe(body, Part.of(Binary(function, Identity, Variable("*input")))))
+    )
 
 impl definitionOfTwo(name: string, move first: Filter, move second: Filter) -> Option[Filter]:
     yes = Constant(value.Bool(true))
@@ -139,22 +161,34 @@ impl definitionOfTwo(name: string, move first: Filter, move second: Filter) -> O
         case "fmax": return Some(Binary(Larger, first, second))
         case "fmod": return Some(Binary(FloatRemainder, first, second))
         case "any": return Some(anyOf(first, second))
-        case "all": return Some(First(Comma(Pipe(first, If(second, Nothing, no)), yes)))
+        case "all":
+            return Some(
+                First(
+                    Comma(
+                        Pipe(first, Part.of(If(second, Part.of(Nothing), Part.of(no)))),
+                        Part.of(yes)
+                    )
+                )
+            )
         case _: return None
 
 impl skipping(count: Filter, body: Filter) -> Filter:
     zero = numberConstant(0.0)
     left = Binary(Minus, Identity, numberConstant(1.0))
-    shown = If(Binary(Less, Identity, zero.clone()), Variable("*item"), Nothing)
+    shown = If(Binary(Less, Identity, zero.clone()), Part.of(Variable("*item")), Part.of(Nothing))
     rest = Foreach(body.clone(), "*item", Variable("*count"), left, shown)
     refused = Unary(Fail, textConstant("skip doesn't support negative count"))
-    others = If(Binary(Equal, Variable("*count"), zero.clone()), body.clone(), refused)
+    others = If(
+        Binary(Equal, Variable("*count"), zero.clone()), Part.of(body.clone()), Part.of(refused)
+    )
     return Bind(
-        count.clone(), "*count", If(Binary(Greater, Variable("*count"), zero), rest, others)
+        count.clone(),
+        "*count",
+        Part.of(If(Binary(Greater, Variable("*count"), zero), Part.of(rest), Part.of(others)))
     )
 
 impl nthOf(place: Filter, body: Filter) -> Filter:
     isNegative = Binary(Less, Variable("*place"), numberConstant(0.0))
     refused = Unary(Fail, textConstant("nth doesn't support negative indices"))
     found = First(skipping(Variable("*place"), body))
-    return Bind(place.clone(), "*place", If(isNegative, refused, found))
+    return Bind(place.clone(), "*place", Part.of(If(isNegative, Part.of(refused), Part.of(found))))
