@@ -6,15 +6,20 @@ Reads JSON from the files or the standard input, and writes what the filter give
   -n, --null-input           read nothing, and use null as the only input
   -R, --raw-input            read each line as a string
   -s, --slurp                read all inputs into one array, or with -R into one string
+      --stream               read each value as a stream of its leaves with their paths
   -c, --compact-output       write each result on one line
   -r, --raw-output           write strings without quotes and escapes
-      --raw-output0          the same, and a NUL after each result
   -j, --join-output          the same, and no line end after a result
+      --raw-output0          the same, and a NUL after each result
+      --seq                  take the mark RS as a space, and write it ahead of each JSON text
   -a, --ascii-output         write other characters than ASCII as escapes
   -S, --sort-keys            sort the keys of each object
+  -C, --color-output         write colors, which a terminal gets without it, and -M or NO_COLOR turns off
+  -M, --monochrome-output    write no colors, which wins over -C
       --tab                  indent with tabs
       --indent N             indent with N spaces, 0 to 7
       --unbuffered           for scripts written for jq, and changes nothing
+  -b, --binary               the same
   -e, --exit-status          exit with 1 if the last result is false or null, with 4 if there is none
   -f, --from-file            the first argument is a file with the filter
       --arg NAME TEXT        set $NAME to a string
@@ -23,7 +28,5 @@ Reads JSON from the files or the standard input, and writes what the filter give
       --rawfile NAME FILE    set $NAME to the contents of FILE as a string
       --args                 take the remaining arguments as strings
       --jsonargs             take the remaining arguments as JSON values
-  -M, --monochrome-output    write no colors, which jiku never does
-  -b, --binary               the same
   -h, --help                 show this text
   -V, --version              show the version

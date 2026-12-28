@@ -16,6 +16,20 @@ impl formatted(format: string, given: Filter) -> Filter:
         return Unary(Fail, textConstant(format + " is not a valid format"))
     return Unary(function.value, given.clone())
 
+pub impl formatNamed(name: string) -> Option[Unary]:
+    match name:
+        case "text": return Some(ToString)
+        case "json": return Some(ToJson)
+        case "csv": return Some(Csv)
+        case "tsv": return Some(Tsv)
+        case "html": return Some(Html)
+        case "uri": return Some(Uri)
+        case "urid": return Some(FromUri)
+        case "sh": return Some(Shell)
+        case "base64": return Some(Base64)
+        case "base64d": return Some(FromBase64)
+        case _: return None
+
 impl definition(name: string, move arguments: List[Filter]) -> Option[Filter]:
     mut rest = arguments
     match len(rest):
@@ -35,6 +49,11 @@ impl definition(name: string, move arguments: List[Filter]) -> Option[Filter]:
                 return Some(Range(first, second, third))
             return None
         case _: return None
+
+impl builtinsListed() -> Filter:
+    text = string.join(builtins, " ")
+    names = [value.String(name.clone()) for name in text.split(" ")]
+    return Constant(value.Array(value.Items.of(names)))
 
 impl transposed() -> Filter:
     lengths = Unary(Max, map(Unary(Length, Identity)))
@@ -186,11 +205,6 @@ impl definitionOfTwo(name: string, move first: Filter, move second: Filter) -> O
         case "splits": return Some(everywhere(Pieces, first, globally(second)))
         case "split":
             return Some(Binary(Pieces, Identity, thenFlags(first, globally(second))))
-        case "pow": return Some(Binary(Power, first, second))
-        case "atan2": return Some(Binary(AngleOf, first, second))
-        case "fmin": return Some(Binary(Smaller, first, second))
-        case "fmax": return Some(Binary(Larger, first, second))
-        case "fmod": return Some(Binary(FloatRemainder, first, second))
         case "any": return Some(anyOf(first, second))
         case "all":
             return Some(
@@ -201,7 +215,7 @@ impl definitionOfTwo(name: string, move first: Filter, move second: Filter) -> O
                     )
                 )
             )
-        case _: return None
+        case _: return Some(Binary(RealOfTwo(try realOfTwoNamed(name)), first, second))
 
 impl skipping(count: Filter, body: Filter) -> Filter:
     zero = numberConstant(0.0)

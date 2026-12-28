@@ -6,6 +6,31 @@ pub const deepest = 1000
 const mostParameters = 100
 
 const levels = 7
+const builtins = [
+    "IN/1 IN/2 INDEX/1 INDEX/2 JOIN/2 JOIN/3 JOIN/4 abs/0 acos/0 acosh/0 add/0 add/1 all/0",
+    "all/1 all/2 any/0 any/1 any/2 arrays/0 ascii_downcase/0 ascii_upcase/0 asin/0 asinh/0",
+    "atan/0 atan2/2 atanh/0 booleans/0 bsearch/1 builtins/0 capture/1 capture/2 cbrt/0 ceil/0",
+    "combinations/0 combinations/1 contains/1 copysign/2 cos/0 cosh/0 del/1 delpaths/1 drem/2",
+    "empty/0 endswith/1 env/0 erf/0 erfc/0 error/0 error/1 exp/0 exp10/0 exp2/0 explode/0",
+    "expm1/0 fabs/0 fdim/2 finites/0 first/0 first/1 flatten/0 flatten/1 floor/0 fmax/2",
+    "fmin/2 fmod/2 format/1 frexp/0 from_entries/0 fromdate/0 fromdateiso8601/0 fromjson/0",
+    "fromstream/1 gamma/0 getpath/1 gmtime/0 group_by/1 gsub/2 gsub/3 has/1 have_decnum/0",
+    "have_literal_numbers/0 hypot/2 implode/0 in/1 index/1 indices/1 infinite/0 inside/1",
+    "isempty/1 isfinite/0 isinfinite/0 isnan/0 isnormal/0 iterables/0 j0/0 j1/0 jn/2 join/1",
+    "keys/0 keys_unsorted/0 last/0 last/1 ldexp/2 length/0 lgamma/0 lgamma_r/0 limit/2",
+    "localtime/0 log/0 log10/0 log1p/0 log2/0 logb/0 ltrim/0 ltrimstr/1 map/1 map_values/1",
+    "match/1 match/2 max/0 max_by/1 min/0 min_by/1 mktime/0 modf/0 nan/0 nearbyint/0",
+    "nextafter/2 nexttoward/2 normals/0 not/0 now/0 nth/1 nth/2 nulls/0 numbers/0 objects/0",
+    "path/1 paths/0 paths/1 pick/1 pow/2 range/1 range/2 range/3 recurse/0 recurse/1",
+    "recurse/2 remainder/2 repeat/1 reverse/0 rindex/1 rint/0 round/0 rtrim/0 rtrimstr/1",
+    "scalars/0 scalb/2 scalbln/2 scan/1 scan/2 select/1 setpath/2 significand/0 sin/0 sinh/0",
+    "skip/2 sort/0 sort_by/1 split/1 split/2 splits/1 splits/2 sqrt/0 startswith/1",
+    "strflocaltime/1 strftime/1 strings/0 strptime/1 sub/2 sub/3 tan/0 tanh/0 test/1 test/2",
+    "tgamma/0 to_entries/0 toboolean/0 todate/0 todateiso8601/0 tojson/0 tonumber/0",
+    "tostream/0 tostring/0 transpose/0 trim/0 trimstr/1 trunc/0 truncate_stream/1 type/0",
+    "unique/0 unique_by/1 until/2 utf8bytelength/0 values/0 walk/1 while/2 with_entries/1",
+    "y0/0 y1/0 yn/2"
+]
 const isoTime = "%Y-%m-%dT%H:%M:%SZ"
 
 const operators = [
@@ -114,10 +139,6 @@ pub type Unary = Negate
     | Min
     | Max
     | Add
-    | Floor
-    | Ceil
-    | Round
-    | Sqrt
     | Abs
     | AsciiDowncase
     | AsciiUpcase
@@ -132,25 +153,6 @@ pub type Unary = Negate
     | IsNan
     | IsInfinite
     | IsNormal
-    | Sine
-    | Cosine
-    | Tangent
-    | ArcSine
-    | ArcCosine
-    | ArcTangent
-    | HyperbolicSine
-    | HyperbolicCosine
-    | HyperbolicTangent
-    | Exponential
-    | PowerOfTwo
-    | PowerOfTen
-    | Logarithm
-    | BinaryLogarithm
-    | DecimalLogarithm
-    | CubeRoot
-    | Truncate
-    | RoundToEven
-    | Magnitude
     | Csv
     | Tsv
     | Html
@@ -161,7 +163,11 @@ pub type Unary = Negate
     | FromBase64
     | GmTime
     | MakeTime
+    | SignedLogGamma
+    | Mantissa
+    | Parts
     | Fail
+    | Real(function: Real) implements Clone
 
 pub type Binary = Plus
     | Minus
@@ -203,6 +209,56 @@ pub type Binary = Plus
     | ParseTime
     | LocalTime
     | FormatLocalTime
+    | Formatted
+    | RealOfTwo(function: RealOfTwo) implements Clone
+
+pub type Real = Floor
+    | Ceil
+    | Round
+    | Sqrt
+    | Sine
+    | Cosine
+    | Tangent
+    | ArcSine
+    | ArcCosine
+    | ArcTangent
+    | HyperbolicSine
+    | HyperbolicCosine
+    | HyperbolicTangent
+    | Exponential
+    | PowerOfTwo
+    | PowerOfTen
+    | Logarithm
+    | BinaryLogarithm
+    | DecimalLogarithm
+    | CubeRoot
+    | Truncate
+    | RoundToEven
+    | Magnitude
+    | ExpMinusOne
+    | LogOfOnePlus
+    | AreaSine
+    | AreaCosine
+    | AreaTangent
+    | ErrorIntegral
+    | ErrorComplement
+    | Gamma
+    | LogGamma
+    | Exponent
+    | Significand
+    | BesselFirstZero
+    | BesselFirstOne
+    | BesselSecondZero
+    | BesselSecondOne
+
+pub type RealOfTwo = CopySign
+    | NearestRemainder
+    | Excess
+    | Hypotenuse
+    | Scaled
+    | BesselFirst
+    | BesselSecond
+    | NextAfter
     | Power
     | AngleOf
     | Smaller
@@ -633,9 +689,22 @@ law textsAreJoined():
 
 fn variableAt(source: Source, token: Token) -> Result[Parsed, Problem]:
     name = textOf(source.text, token.start + 1, token.end)
+    if name == "__loc__":
+        return Ok(Parsed(Constant(placeOf(source.text, token.start)), token.end))
     if not name in source.variables:
         return Err(Unbound(token.start, name))
     return Ok(Parsed(Variable(name), token.end))
+
+fn placeOf(text: bytes, at: int) -> value.Value:
+    line = value.Number(f64(1 + linesIn(text, at)))
+    return value.pairOf("file", value.String("<top-level>"), "line", line)
+
+fn linesIn(text: bytes, at: int) -> n: int:
+    decreases at
+    ensure 0 <= n and (0 <= at implies n <= at)
+    if at <= 0 or at > len(text):
+        return 0
+    return linesIn(text, at - 1) + (1 if text[at - 1] == '\n' else 0)
 
 fn wordAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 4
@@ -730,6 +799,14 @@ fn libraryText(title: string) -> Option[string]:
         case "gsub/3": return Some("def gsub($re; s; $flags): sub($re; s; $flags + \"g\");")
         case "finites/0": return Some("def finites: select(isinfinite | not);")
         case "normals/0": return Some("def normals: select(isnormal);")
+        case _: return textOfJoin(title)
+
+fn textOfJoin(title: string) -> Option[string]:
+    match title:
+        case "isfinite/0": return Some("def isfinite: type == \"number\" and (isinfinite | not);")
+        case "JOIN/2": return Some("def JOIN($idx; f): [.[] | [., $idx[f]]];")
+        case "JOIN/3": return Some("def JOIN($idx; stream; f): stream | [., $idx[f]];")
+        case "JOIN/4": return Some("def JOIN($idx; stream; f; g): stream | [., $idx[f]] | g;")
         case _: return None
 
 fn foldAt(source: Source, word: string, at: int, depth: int) -> Result[Parsed, Problem]:
@@ -836,6 +913,7 @@ fn definitionOfNone(name: string) -> Option[Filter]:
     match name:
         case "empty": return Some(Nothing)
         case "now": return Some(Variable("*now"))
+        case "builtins": return Some(builtinsListed())
         case "env": return Some(Variable("ENV"))
         case "localtime": return Some(Binary(LocalTime, Identity, Variable("*zone")))
         case "todate" | "todateiso8601":
@@ -884,10 +962,6 @@ fn unaryNamed(name: string) -> Option[Unary]:
         case "min": return Some(Min)
         case "max": return Some(Max)
         case "add": return Some(Add)
-        case "floor": return Some(Floor)
-        case "ceil": return Some(Ceil)
-        case "round": return Some(Round)
-        case "sqrt": return Some(Sqrt)
         case "abs": return Some(Abs)
         case "ascii_downcase": return Some(AsciiDowncase)
         case "ascii_upcase": return Some(AsciiUpcase)
@@ -903,6 +977,17 @@ fn unaryNamed(name: string) -> Option[Unary]:
         case "isnan": return Some(IsNan)
         case "isinfinite": return Some(IsInfinite)
         case "isnormal": return Some(IsNormal)
+        case "lgamma_r": return Some(SignedLogGamma)
+        case "frexp": return Some(Mantissa)
+        case "modf": return Some(Parts)
+        case _: return Some(Real(try realNamed(name)))
+
+fn realNamed(name: string) -> Option[Real]:
+    match name:
+        case "floor": return Some(Floor)
+        case "ceil": return Some(Ceil)
+        case "round": return Some(Round)
+        case "sqrt": return Some(Sqrt)
         case "sin": return Some(Sine)
         case "cos": return Some(Cosine)
         case "tan": return Some(Tangent)
@@ -920,6 +1005,21 @@ fn unaryNamed(name: string) -> Option[Unary]:
         case "log10": return Some(DecimalLogarithm)
         case "cbrt": return Some(CubeRoot)
         case "trunc": return Some(Truncate)
+        case "expm1": return Some(ExpMinusOne)
+        case "log1p": return Some(LogOfOnePlus)
+        case "asinh": return Some(AreaSine)
+        case "acosh": return Some(AreaCosine)
+        case "atanh": return Some(AreaTangent)
+        case "erf": return Some(ErrorIntegral)
+        case "erfc": return Some(ErrorComplement)
+        case "tgamma": return Some(Gamma)
+        case "lgamma" | "gamma": return Some(LogGamma)
+        case "logb": return Some(Exponent)
+        case "significand": return Some(Significand)
+        case "j0": return Some(BesselFirstZero)
+        case "j1": return Some(BesselFirstOne)
+        case "y0": return Some(BesselSecondZero)
+        case "y1": return Some(BesselSecondOne)
         case "rint": return Some(RoundToEven)
         case "fabs": return Some(Magnitude)
         case "nearbyint": return Some(RoundToEven)
@@ -930,6 +1030,11 @@ fn ofType(name: string) -> Filter:
 
 fn isOfType(name: string) -> Filter:
     return Binary(Equal, Unary(TypeName, Identity), textConstant(name))
+
+fn builtinsListed() -> Filter:
+    return Constant(
+        value.Array([value.String(name) for name in string.join(builtins, " ").split(" ")])
+    )
 
 fn transposed() -> Filter:
     lengths = Unary(Max, map(Unary(Length, Identity)))
@@ -1009,6 +1114,7 @@ fn binaryNamed(name: string) -> Option[Binary]:
         case "test": return Some(IsMatch)
         case "strftime": return Some(FormatTime)
         case "strptime": return Some(ParseTime)
+        case "format": return Some(Formatted)
         case "_edits": return Some(Edits)
         case _: return None
 
@@ -1076,13 +1182,25 @@ fn definitionOfTwo(name: string, first: Filter, second: Filter) -> Option[Filter
         case "splits": return Some(everywhere(Pieces, first, globally(second)))
         case "split":
             return Some(Binary(Pieces, Identity, thenFlags(first, globally(second))))
-        case "pow": return Some(Binary(Power, first, second))
-        case "atan2": return Some(Binary(AngleOf, first, second))
-        case "fmin": return Some(Binary(Smaller, first, second))
-        case "fmax": return Some(Binary(Larger, first, second))
-        case "fmod": return Some(Binary(FloatRemainder, first, second))
         case "any": return Some(anyOf(first, second))
         case "all": return Some(First(Comma(Pipe(first, If(second, Nothing, no)), yes)))
+        case _: return Some(Binary(RealOfTwo(try realOfTwoNamed(name)), first, second))
+
+fn realOfTwoNamed(name: string) -> Option[RealOfTwo]:
+    match name:
+        case "pow": return Some(Power)
+        case "atan2": return Some(AngleOf)
+        case "fmin": return Some(Smaller)
+        case "fmax": return Some(Larger)
+        case "fmod": return Some(FloatRemainder)
+        case "copysign": return Some(CopySign)
+        case "drem" | "remainder": return Some(NearestRemainder)
+        case "fdim": return Some(Excess)
+        case "hypot": return Some(Hypotenuse)
+        case "ldexp" | "scalb" | "scalbln": return Some(Scaled)
+        case "jn": return Some(BesselFirst)
+        case "yn": return Some(BesselSecond)
+        case "nextafter" | "nexttoward": return Some(NextAfter)
         case _: return None
 
 fn skipping(count: Filter, body: Filter) -> Filter:

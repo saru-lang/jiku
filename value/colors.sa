@@ -1,0 +1,202 @@
+impl painted(given: Value, style: Style, colors: Colors, start: bytes) -> bytes:
+    mut out: bytes = []
+    appendPainted(mut out, given, style, colors, start)
+    return out
+
+fn appendPainted(mut out: bytes, given: Value, style: Style, colors: Colors, start: bytes):
+    ensure out == old(out) + painted(given, style, colors, start)
+    decreases size(given), 1, 0
+    match given:
+        case Null:
+            appendInColor(mut out, colors.nulls, "null")
+        case Bool(isTrue):
+            if isTrue:
+                appendInColor(mut out, colors.trues, "true")
+            else:
+                appendInColor(mut out, colors.falses, "false")
+        case Number(size):
+            appendInColor(mut out, colors.numbers, floatText(size))
+        case Literal(digits):
+            appendInColor(mut out, colors.numbers, digits)
+        case String(text):
+            appendInColor(mut out, colors.strings, quoted(text, style.isAscii))
+        case Array(items):
+            if len(items.list()) == 0:
+                appendInColor(mut out, colors.arrays, "[]")
+            else:
+                inner = deeper(start, style)
+                appendInColor(mut out, colors.arrays, "[")
+                appendItemsPainted(mut out, items.list(), len(items.list()), style, colors, inner)
+                out.append(start)
+                appendInColor(mut out, colors.arrays, "]")
+        case Object(members):
+            if len(members.map()) == 0:
+                appendInColor(mut out, colors.objects, "{}")
+            else:
+                known = members.map()
+                inner = deeper(start, style)
+                mut names = known.keys()
+                if style.isSorted:
+                    names = sortedNames(known)
+                appendInColor(mut out, colors.objects, "{")
+                appendNamesPainted(mut out, known, names, len(names), style, colors, inner)
+                out.append(start)
+                appendInColor(mut out, colors.objects, "}")
+
+fn appendInColor(mut out: bytes, color: bytes, text: bytes):
+    ensure out == old(out) + inColor(color, text)
+    out.append("\x1b[")
+    out.append(color)
+    out.append("m")
+    out.append(text)
+    out.append("\x1b[0m")
+
+fn appendItemsPainted(
+    mut out: bytes, items: List[Value], n: int, style: Style, colors: Colors, start: bytes
+):
+    ensure out == old(out) + itemsPainted(items, n, style, colors, start)
+    decreases size(items), 0, max(n, 0)
+    if n <= 0 or n > len(items):
+        return
+    mut i = 0
+    while i < n:
+        invariant i <= n and i <= len(items)
+        invariant out == old(out) + itemsPainted(items, i, style, colors, start)
+        decreases n - i
+        proof:
+            itemsPaintedStep(items, i, style, colors, start)
+        if i > 0:
+            appendInColor(mut out, colors.arrays, ",")
+        out.append(start)
+        appendPainted(mut out, items[i], style, colors, start)
+        i += 1
+
+lemma itemsPaintedStep(items: List[Value], i: int, style: Style, colors: Colors, start: bytes):
+    require 0 <= i and i < len(items)
+    ensure itemsPainted(items, i + 1, style, colors, start)
+        == itemsPainted(items, i, style, colors, start)
+            + (inColor(colors.arrays, ",") if i > 0 else "")
+            + start
+            + painted(items[i], style, colors, start)
+    pass
+
+fn appendNamesPainted(
+    mut out: bytes,
+    members: Map[string, Value],
+    names: List[string],
+    n: int,
+    style: Style,
+    colors: Colors,
+    start: bytes
+):
+    ensure out == old(out) + namesPainted(members, names, n, style, colors, start)
+    decreases size(members), 0, max(n, 0)
+    if n <= 0 or n > len(names):
+        return
+    mut i = 0
+    while i < n:
+        invariant i <= n and i <= len(names)
+        invariant out == old(out) + namesPainted(members, names, i, style, colors, start)
+        decreases n - i
+        last = members.get(names[i])
+        if last is None:
+            proof:
+                namesPaintedNone(members, names, i, style, colors, start)
+        else:
+            proof:
+                namesPaintedSome(members, names, i, style, colors, start)
+            if i > 0:
+                appendInColor(mut out, colors.objects, ",")
+            out.append(start)
+            appendInColor(mut out, colors.keys, quoted(names[i], style.isAscii))
+            appendInColor(mut out, colors.objects, ":")
+            if style.indent is not None:
+                out.append(" ")
+            appendPainted(mut out, last.value, style, colors, start)
+        i += 1
+
+lemma namesPaintedNone(
+    members: Map[string, Value],
+    names: List[string],
+    i: int,
+    style: Style,
+    colors: Colors,
+    start: bytes
+):
+    require 0 <= i and i < len(names)
+    require members.get(names[i]) is None
+    ensure namesPainted(members, names, i + 1, style, colors, start)
+        == namesPainted(members, names, i, style, colors, start)
+    pass
+
+lemma namesPaintedSome(
+    members: Map[string, Value],
+    names: List[string],
+    i: int,
+    style: Style,
+    colors: Colors,
+    start: bytes
+):
+    require 0 <= i and i < len(names)
+    require members.get(names[i]) is Some
+    ensure namesPainted(members, names, i + 1, style, colors, start)
+        == namesPainted(members, names, i, style, colors, start)
+            + (inColor(colors.objects, ",") if i > 0 else "")
+            + start
+            + inColor(colors.keys, quoted(names[i], style.isAscii))
+            + inColor(colors.objects, ":")
+            + ("" if style.indent is None else " ")
+            + painted(members.get(names[i]).value, style, colors, start)
+    pass
+
+impl inColor(color: bytes, text: bytes) -> bytes:
+    mut out: bytes = []
+    appendInColor(mut out, color, text)
+    return out
+
+impl itemsPainted(items: List[Value], n: int, style: Style, colors: Colors, start: bytes) -> bytes:
+    mut out: bytes = []
+    appendItemsPainted(mut out, items, n, style, colors, start)
+    return out
+
+impl namesPainted(
+    members: Map[string, Value],
+    names: List[string],
+    n: int,
+    style: Style,
+    colors: Colors,
+    start: bytes
+) -> bytes:
+    mut out: bytes = []
+    appendNamesPainted(mut out, members, names, n, style, colors, start)
+    return out
+
+pub impl colorsFrom(text: bytes) -> Option[Colors]:
+    given = [part.clone() for part in text.split(":")]
+    assert given == text.split(":")
+    if not areColors(given):
+        return None
+    return Some(colorsOf(given))
+
+impl areColors(given: List[bytes]) -> bool:
+    return all(isColor(given[i]) for i in range(min(len(given), colorCount)))
+
+impl colorsOf(given: List[bytes]) -> Colors:
+    return Colors(
+        colorAt(given, 0, usualColors.nulls),
+        colorAt(given, 1, usualColors.falses),
+        colorAt(given, 2, usualColors.trues),
+        colorAt(given, 3, usualColors.numbers),
+        colorAt(given, 4, usualColors.strings),
+        colorAt(given, 5, usualColors.arrays),
+        colorAt(given, 6, usualColors.objects),
+        colorAt(given, 7, usualColors.keys)
+    )
+
+impl isColor(part: bytes) -> bool:
+    return all('0' <= byte <= '9' or byte == ';' for byte in part)
+
+impl colorAt(given: List[bytes], i: int, usual: bytes) -> bytes:
+    if i < 0 or i >= len(given) or given[i] == "" and (i == len(given) - 1 or i == colorCount - 1):
+        return usual.clone()
+    return given[i].clone()

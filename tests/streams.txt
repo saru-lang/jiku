@@ -1,0 +1,8 @@
+--stream -c .
+--stream -sc .
+--stream -nc .
+--stream -Rc .
+--stream -c .[1]
+--stream -c if(.[0]|length)>2then.else(empty)end
+--stream -ce .[1]
+--stream -c error

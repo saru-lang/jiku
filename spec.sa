@@ -18,11 +18,16 @@ type Options(
     isJoined: bool,
     hasExitStatus: bool,
     endsWithNul: bool,
+    hasMark: bool,
+    isStream: bool,
+    color: Color,
     style: value.Style,
     variables: evaluation.Variables,
     positional: List[value.Value],
     files: List[Named]
 ) implements Clone
+
+type Color = Unsaid | Always | Never
 
 type Named(name: string, path: bytes, isText: bool) implements Clone
 
@@ -50,7 +55,10 @@ fn usualOptions() -> Options:
         false,
         false,
         false,
-        value.Style(Some("  "), false, false),
+        false,
+        false,
+        Unsaid,
+        value.Style(Some("  "), false, false, None),
         [],
         [],
         []
@@ -63,14 +71,14 @@ law optionsAreRead():
     ensure readCommand([".a", "-rc", "f"])
         == Ok(
             Run(
-                usualOptions().with(isRaw = true, style = value.Style(None, false, false)),
+                usualOptions().with(isRaw = true, style = value.Style(None, false, false, None)),
                 [".a", "f"]
             )
         )
 
 law lastLayoutCounts():
     ensure readCommand(["-c", "--indent", "1"])
-        == Ok(Run(usualOptions().with(style = value.Style(Some(" "), false, false)), []))
+        == Ok(Run(usualOptions().with(style = value.Style(Some(" "), false, false, None)), []))
 
 law otherOptionsAreRefused():
     ensure readCommand(["-rx"]) == Err(UnknownOption("-rx"))
@@ -86,6 +94,10 @@ law argumentsAreRead():
     ensure readCommand(["--args", ".", "--", "1"])
         == Ok(Run(usualOptions().with(positional = [one]), ["."]))
     ensure readCommand([".", "--jsonargs", "["]) == Err(NoJson("--jsonargs"))
+
+law colorsAreAsked():
+    ensure readCommand(["-MC"]) == Ok(Run(usualOptions().with(color = Never), []))
+    ensure readCommand(["-C"]) == Ok(Run(usualOptions().with(color = Always), []))
 
 fn commandFrom(
     args: List[bytes], options: Options, before: List[bytes], rest: Rest
@@ -201,9 +213,12 @@ fn withOption(options: Options, option: bytes) -> Result[Options, Misuse]:
         case "--ascii-output": return withLetter(options, option, 'a')
         case "--sort-keys": return withLetter(options, option, 'S')
         case "--monochrome-output": return withLetter(options, option, 'M')
+        case "--color-output": return withLetter(options, option, 'C')
         case "--exit-status": return withLetter(options, option, 'e')
         case "--from-file": return withLetter(options, option, 'f')
         case "--raw-output0": return Ok(options.with(isRaw = true, endsWithNul = true))
+        case "--seq": return Ok(options.with(hasMark = true))
+        case "--stream": return Ok(options.with(isStream = true))
         case "--binary" | "--unbuffered": return Ok(options)
         case "--tab": return Ok(withIndent(options, Some("\t")))
         case _: return withLetters(options, option, len(option))
@@ -224,7 +239,9 @@ fn withLetter(options: Options, option: bytes, letter: int) -> Result[Options, M
         case 'j': return Ok(options.with(isRaw = true, isJoined = true))
         case 'a': return Ok(options.with(style = options.style.with(isAscii = true)))
         case 'S': return Ok(options.with(style = options.style.with(isSorted = true)))
-        case 'M' | 'b': return Ok(options)
+        case 'b': return Ok(options)
+        case 'M': return Ok(options.with(color = Never))
+        case 'C': return Ok(options if options.color is Never else options.with(color = Always))
         case 'e': return Ok(options.with(hasExitStatus = true))
         case 'f': return Ok(options.with(isFilterInFile = true))
         case _: return Err(UnknownOption(option))
@@ -269,7 +286,7 @@ fn replies(program: filter.Filter, options: Options, text: bytes, at: int) -> Re
         case value.End: return Reply("", Ending("", None, Unused))
         case value.Malformed(place): return unreadable(place)
         case value.Found(input, end):
-            return followed(answer(program, options, input), replies(program, options, text, end))
+            return followed(answered(program, options, input), replies(program, options, text, end))
 
 fn replyToWhole(
     program: filter.Filter, options: Options, text: bytes, at: int, before: List[value.Value]
@@ -280,7 +297,7 @@ fn replyToWhole(
         case value.End: return answer(program, options, value.Array(before))
         case value.Malformed(place): return unreadable(place)
         case value.Found(input, end):
-            return replyToWhole(program, options, text, end, before + [input])
+            return replyToWhole(program, options, text, end, before + partsOf(input, options))
 
 fn repliesToLines(program: filter.Filter, options: Options, text: bytes, at: int) -> Reply:
     decreases len(text) - at
@@ -334,6 +351,24 @@ fn argumentsShown(options: Options) -> value.Value:
         "positional", value.Array(options.positional), "named", value.Object(options.variables)
     )
 
+fn separated(text: bytes, options: Options) -> bytes:
+    return text.replace("\x1e", "\n") if options.hasMark else text
+
+fn partsOf(input: value.Value, options: Options) -> List[value.Value]:
+    return value.eventsOf(input) if options.isStream else [input]
+
+fn answered(program: filter.Filter, options: Options, input: value.Value) -> Reply:
+    parts = partsOf(input, options)
+    return answersTo(program, options, parts, len(parts))
+
+fn answersTo(program: filter.Filter, options: Options, inputs: List[value.Value], n: int) -> Reply:
+    decreases n
+    if n <= 0 or n > len(inputs):
+        return Reply("", Ending("", None, Unused))
+    return followed(
+        answersTo(program, options, inputs, n - 1), answer(program, options, inputs[n - 1])
+    )
+
 fn answer(program: filter.Filter, options: Options, input: value.Value) -> Reply:
     found = evaluation.run(program, input, evaluation.scopeOf(options.variables))
     count = writable(found.values, len(found.values), options)
@@ -366,13 +401,21 @@ fn writable(values: List[value.Value], n: int, options: Options) -> count: int:
 fn hasNul(given: value.Value) -> bool:
     return given is value.String and 0 in given.text.bytes
 
+fn inColors(options: Options, given: Option[bytes]) -> Options:
+    if options.color is not Always:
+        return options
+    chosen = value.colorsFrom(given.value) if given is Some else None
+    colors = chosen.value if chosen is Some else value.usualColors
+    return options.with(style = options.style.with(colors = Some(colors)))
+
 fn shown(given: value.Value, options: Options) -> bytes:
     match given:
         case value.String(text):
             if options.isRaw and not options.style.isAscii:
                 return text.bytes + endOf(options)
         case _: pass
-    return value.write(given, options.style) + endOf(options)
+    mark: bytes = "\x1e" if options.hasMark else ""
+    return mark + value.write(given, options.style) + endOf(options)
 
 fn endOf(options: Options) -> bytes:
     if options.endsWithNul:

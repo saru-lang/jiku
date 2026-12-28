@@ -38,3 +38,9 @@ proof textsAreEscaped():
 
 proof arraysAreIndented():
     pass
+
+proof valuesArePainted():
+    pass
+
+proof colorsAreRead():
+    pass
