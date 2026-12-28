@@ -280,10 +280,7 @@ impl partsOf(at: Place) -> Places:
             while i < count:
                 invariant 0 <= i and i <= count
                 invariant out
-                    == [
-                        Place(at.path + [value.Number(f64(j))], found[j], true)
-                        for j in range(i)
-                    ]
+                    == [Place(at.path + [value.Number(f64(j))], found[j], true) for j in range(i)]
                 decreases count - i
                 proof:
                     assert [
@@ -389,7 +386,9 @@ lemma boundsOfFirstSame(values: List[value.Value], n: int, ends: Outcome):
         )
     )
         == eachFirst(
-            values, n, fn(start) = each(ends, fn(end) = one(value.pairOf("start", start, "end", end)))
+            values,
+            n,
+            fn(start) = each(ends, fn(end) = one(value.pairOf("start", start, "end", end)))
         )
     decreases n
     if n > 0:

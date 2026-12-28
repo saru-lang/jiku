@@ -4,6 +4,9 @@ use std::errors
 use std::io
 use value
 
+type Reading = Read(command: Result[Command, Misuse])
+    | Going(at: int, options: Options, before: List[bytes])
+
 impl usualOptions() -> Options:
     return Options(
         false,
@@ -17,6 +20,11 @@ impl usualOptions() -> Options:
         Map.new()
     )
 
+impl readCommand(args: List[bytes]) -> Result[Command, Misuse]:
+    proof:
+        assert args[0:] == args
+    return restRead(args, 0, usualOptions(), [])
+
 proof optionsAreRead():
     pass
 
@@ -29,34 +37,93 @@ proof otherOptionsAreRefused():
 proof restIsNoOption():
     pass
 
-impl commandFrom(
-    args: List[bytes], options: Options, before: List[bytes]
-) -> Result[Command, Misuse]:
-    decreases len(args)
-    mut items = before.clone()
-    if len(args) == 0:
-        return Ok(Run(options.clone(), items))
-    if args[0] == "--":
-        items.append(args[1:])
-        return Ok(Run(options.clone(), items))
-    if args[0] == "--help" or args[0] == "-h":
-        return Ok(Help)
-    if args[0] == "--version" or args[0] == "-V":
-        return Ok(Version)
-    if args[0] == "--arg" or args[0] == "--argjson":
-        if len(args) < 3:
-            return Err(MissingName(args[0].clone()))
-        given = try variable(args[0], args[1], args[2])
-        known = withFirst(options.variables, given.key, given.value)
-        return commandFrom(args[3:], keepVariables(options, known), items)
-    if args[0] == "--indent":
-        if len(args) < 2:
-            return Err(BadIndent)
-        return commandFrom(args[2:], withIndent(options, Some(try spaces(args[1]))), items)
-    if isOption(args[0]):
-        return commandFrom(args[1:], try withOption(options, args[0]), items)
-    items.push(args[0].clone())
-    return commandFrom(args[1:], options, items)
+fn restRead(
+    args: List[bytes], start: int, move options: Options, move before: List[bytes]
+) -> command: Result[Command, Misuse]:
+    require 0 <= start <= len(args)
+    ensure command == commandFrom(args[start:], options, before)
+    proof:
+        asked = commandFrom(args[start:], options, before)
+    mut items = before
+    mut chosen = options
+    mut at = start
+    while true:
+        invariant start <= at <= len(args)
+        invariant asked == commandFrom(args[at:], chosen, items)
+        decreases len(args) - at
+        match move argumentRead(args, at, chosen, items):
+            case Read(command): return command
+            case Going(next, known, kept):
+                at = next
+                chosen = known
+                items = kept
+
+fn argumentRead(
+    args: List[bytes], at: int, move options: Options, move before: List[bytes]
+) -> reading: Reading:
+    require 0 <= at <= len(args)
+    ensure reading is Read implies reading.command == commandFrom(args[at:], options, before)
+    ensure reading is Going
+        implies at < reading.at <= len(args)
+            and commandFrom(args[reading.at:], reading.options, reading.before)
+                == commandFrom(args[at:], options, before)
+    mut items = before
+    if at == len(args):
+        return Read(Ok(Run(options, items)))
+    arg: view bytes = args[at]
+    if arg == "--":
+        items.append(args[at + 1:])
+        return Read(Ok(Run(options, items)))
+    if arg == "--help" or arg == "-h":
+        return Read(Ok(Help))
+    if arg == "--version" or arg == "-V":
+        return Read(Ok(Version))
+    if arg == "--arg" or arg == "--argjson":
+        return variableRead(args, at, options, items)
+    if arg == "--indent":
+        if len(args) - at < 2:
+            return Read(Err(BadIndent))
+        match spaces(args[at + 1]):
+            case Ok(indent): return Going(at + 2, withIndent(options, Some(indent)), items)
+            case Err(why): return Read(Err(why))
+    if isOption(arg):
+        match withOption(options, arg):
+            case Ok(known): return Going(at + 1, known, items)
+            case Err(why): return Read(Err(why))
+    items.push(arg.clone())
+    return Going(at + 1, options, items)
+
+fn variableRead(
+    args: List[bytes], at: int, move options: Options, move before: List[bytes]
+) -> reading: Reading:
+    require 0 <= at < len(args) and (args[at] == "--arg" or args[at] == "--argjson")
+    ensure reading is Read implies reading.command == commandFrom(args[at:], options, before)
+    ensure reading is Going
+        implies at < reading.at <= len(args)
+            and commandFrom(args[reading.at:], reading.options, reading.before)
+                == commandFrom(args[at:], options, before)
+    if len(args) - at < 3:
+        return Read(Err(MissingName(args[at].clone())))
+    match variable(args[at], args[at + 1], args[at + 2]):
+        case Err(why): return Read(Err(why))
+        case Ok(given):
+            proof:
+                variableIsTaken(args[at:], options, before, given)
+            known = withFirst(options.variables, given.key, given.value)
+            return Going(at + 3, keepVariables(options, known), before)
+
+lemma variableIsTaken(
+    args: List[bytes], options: Options, before: List[bytes], given: Map.Entry[string, value.Value]
+):
+    require len(args) >= 3 and (args[0] == "--arg" or args[0] == "--argjson")
+    require variable(args[0], args[1], args[2]) == Ok(given)
+    ensure commandFrom(args, options, before)
+        == commandFrom(
+            args[3:],
+            options.with(variables = withFirst(options.variables, given.key, given.value)),
+            before
+        )
+    pass
 
 fn keepVariables(options: Options, move variables: evaluation.Variables) -> Options:
     ensure result
@@ -98,9 +165,7 @@ impl variable(
         return Err(NoText(option.clone()))
     if option == "--arg":
         return Ok(
-            Map.Entry(
-                string.fromValid(name.clone()), value.String(string.fromValid(text.clone()))
-            )
+            Map.Entry(string.fromValid(name.clone()), value.String(string.fromValid(text.clone())))
         )
     match value.next(text, 0):
         case value.Found(given, end):

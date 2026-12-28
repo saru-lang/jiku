@@ -189,6 +189,9 @@ law entriesComeBack():
     entries = toEntries(pair)
     ensure entries is Ok and fromEntries(entries.value) == Ok(pair)
 
+fn entry(key: value.Value, given: value.Value) -> value.Value:
+    return value.pairOf("key", key, "value", given)
+
 fn row(
     given: value.Value, name: string, by: string, field: fn(value.Value) -> string
 ) -> Result[value.Value, value.Value]:
@@ -501,6 +504,9 @@ fn wholeOf(given: value.Value) -> n: int:
         return 0
     return largestInt if f64.isNan(size.value) else whole(size.value)
 
+fn hasBounds(bounds: Map[string, value.Value]) -> bool:
+    return bounds.has("start") and bounds.has("end")
+
 fn startsOf(items: List[value.Value], part: List[value.Value]) -> List[value.Value]:
     return [value.Number(f64(i)) for i in range(len(items)) if isPartAt(items, part, i)]
 
@@ -508,9 +514,6 @@ fn isPartAt(items: List[value.Value], part: List[value.Value], at: int) -> bool:
     return 0 <= at
         and 0 < len(part) <= len(items) - at
         and all(value.order(items[at + j], part[j]) is value.Same for j in range(len(part)))
-
-fn hasBounds(bounds: Map[string, value.Value]) -> bool:
-    return bounds.has("start") and bounds.has("end")
 
 fn whole(size: f64) -> n: int:
     ensure -largestInt - 1 <= n <= largestInt
@@ -613,9 +616,6 @@ fn implodedFirst(items: List[value.Value], n: int) -> Result[value.Value, value.
         )
     found = char.from(whole(size.value))
     return plus(before, value.String(found.value.text() if found is Some else "�"))
-
-fn entry(key: value.Value, given: value.Value) -> value.Value:
-    return value.pairOf("key", key, "value", given)
 
 fn memberOf(given: value.Value) -> Result[Map.Entry[string, value.Value], value.Value]:
     match given:

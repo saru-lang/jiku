@@ -17,6 +17,9 @@ pub impl order(a: Value, b: Value) -> Order:
             return orderOfMembers(ms.map(), ns.map(), names, 0) if here is Same else here
         case _: return orderOfNumbers(a, b)
 
+fn orderOfKinds(a: Value, b: Value) -> Order:
+    return Before if rank(a) < rank(b) else After
+
 lemma orderOfOneItem(x: Value, y: Value):
     ensure orderOfItems([x], [y], 0) == order(x, y)
     if order(x, y) is Same:
@@ -25,17 +28,6 @@ lemma orderOfOneItem(x: Value, y: Value):
     else:
         assert orderOfItems([x], [y], 0) == order(x, y)
     pass
-
-fn orderOfKinds(a: Value, b: Value) -> Order:
-    return Before if rank(a) < rank(b) else After
-
-pub impl sortedNames(members: Map[string, Value]) -> List[string]:
-    mut out: List[string] = []
-    for i, name, _ in members:
-        invariant out == [m.key for m in members[:i]]
-        out.push(name.clone())
-    out.sortBy(fn(name) = name)
-    return out
 
 fn orderOfItemsAsTheyAre(xs: List[Value], ys: List[Value], i: int) -> Order:
     require 0 <= i and i <= len(xs) and i <= len(ys)
@@ -53,6 +45,14 @@ fn orderOfItemsAsTheyAre(xs: List[Value], ys: List[Value], i: int) -> Order:
     if len(xs) == len(ys):
         return Same
     return Before if len(xs) < len(ys) else After
+
+pub impl sortedNames(members: Map[string, Value]) -> List[string]:
+    mut out: List[string] = []
+    for i, name, _ in members:
+        invariant out == [m.key for m in members[:i]]
+        out.push(name.clone())
+    out.sortBy(fn(name) = name)
+    return out
 
 impl orderOfBytes(a: bytes, b: bytes) -> Order:
     mut i = 0

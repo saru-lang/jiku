@@ -218,6 +218,20 @@ fn sumObjectsFrom(items: List[value.Value], n: int, start: int) -> Result[value.
         i += 1
     return Ok(total)
 
+lemma sumOfFirstStepOk(items: List[value.Value], i: int, total: value.Value, grown: value.Value):
+    require 0 <= i and i < len(items)
+    require sumOfFirst(items, i) == Ok(total)
+    require plus(total, items[i]) == Ok(grown)
+    ensure sumOfFirst(items, i + 1) == Ok(grown)
+    pass
+
+lemma sumOfFirstStepErr(items: List[value.Value], i: int, total: value.Value):
+    require 0 <= i and i < len(items)
+    require sumOfFirst(items, i) == Ok(total)
+    require plus(total, items[i]) is Err
+    ensure sumOfFirst(items, i + 1) == plus(total, items[i])
+    pass
+
 fn sumRestFrom(items: List[value.Value], n: int, start: int) -> Result[value.Value, value.Value]:
     require 0 <= start and start < n and n <= len(items)
     require all(items[k] is value.Null for k in range(start))
@@ -243,20 +257,6 @@ fn sumRestFrom(items: List[value.Value], n: int, start: int) -> Result[value.Val
                 return plus(total.clone(), items[i])
         i += 1
     return Ok(total)
-
-lemma sumOfFirstStepOk(items: List[value.Value], i: int, total: value.Value, grown: value.Value):
-    require 0 <= i and i < len(items)
-    require sumOfFirst(items, i) == Ok(total)
-    require plus(total, items[i]) == Ok(grown)
-    ensure sumOfFirst(items, i + 1) == Ok(grown)
-    pass
-
-lemma sumOfFirstStepErr(items: List[value.Value], i: int, total: value.Value):
-    require 0 <= i and i < len(items)
-    require sumOfFirst(items, i) == Ok(total)
-    require plus(total, items[i]) is Err
-    ensure sumOfFirst(items, i + 1) == plus(total, items[i])
-    pass
 
 pub impl plus(move a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
     match move a:

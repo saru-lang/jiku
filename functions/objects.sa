@@ -1,8 +1,8 @@
 use value
 
-impl membersOfFirst(
-    items: List[value.Value], n: int
-) -> Result[Map[string, value.Value], value.Value]:
+impl membersOfFirst(items: List[value.Value], n: int) -> Result[
+    Map[string, value.Value], value.Value
+]:
     if n <= 0 or n > len(items):
         return Ok(Map.new())
     mut out: Map[string, value.Value] = Map.new()
@@ -26,7 +26,10 @@ impl membersOfFirst(
     return Ok(out)
 
 lemma membersOfFirstStepOk(
-    items: List[value.Value], i: int, out: Map[string, value.Value], found: Map.Entry[string, value.Value]
+    items: List[value.Value],
+    i: int,
+    out: Map[string, value.Value],
+    found: Map.Entry[string, value.Value]
 ):
     require 0 <= i and i < len(items)
     require membersOfFirst(items, i) == Ok(out)

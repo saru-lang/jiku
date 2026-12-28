@@ -299,9 +299,6 @@ fn orderOfNames(first: List[string], second: List[string], i: int) -> Order:
     here = orderOfBytes(first[i], second[i])
     return orderOfNames(first, second, i + 1) if here is Same else here
 
-fn sortedNames(members: Map[string, Value]) -> List[string]:
-    return [m.key for m in members].sortBy(fn(name) = name)
-
 fn orderOfMembers(
     ms: Map[string, Value], ns: Map[string, Value], names: List[string], i: int
 ) -> Order:
@@ -314,6 +311,9 @@ fn orderOfMembers(
         return Same
     first = order(one.value, other.value)
     return orderOfMembers(ms, ns, names, i + 1) if first is Same else first
+
+fn sortedNames(members: Map[string, Value]) -> List[string]:
+    return [m.key for m in members].sortBy(fn(name) = name)
 
 fn orderOfBytes(a: bytes, b: bytes) -> Order:
     return orderOfBytesFrom(a, b, 0)

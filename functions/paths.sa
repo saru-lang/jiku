@@ -301,7 +301,9 @@ impl withPart(
                     )
                 case value.Object(members):
                     return Ok(
-                        value.Object(value.Members.of(putMember(members.taken(), name.clone(), part)))
+                        value.Object(
+                            value.Members.of(putMember(members.taken(), name.clone(), part))
+                        )
                     )
                 case other:
                     return failure(
@@ -340,6 +342,7 @@ impl withPart(
 fn putMember(
     move members: Map[string, value.Value], name: string, move part: value.Value
 ) -> Map[string, value.Value]:
+    ensure result == members.put(name, part)
     mut out = members
     out.put(name, part)
     return out
