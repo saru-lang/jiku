@@ -282,3 +282,13 @@ to_entries|map(.value|=[.])|from_entries
 reduce 1 as $x (0)
 foreach
 .a |= 
+[1,2,3]|delpaths([[-1],[0]],[[-1],[2]],[[0],[0]],[[0.5],[0]],[[5]],[[-5]])
+[1,2,3,4]|delpaths([[0],[{"start":1,"end":3}]])
+[[1,2],3]|delpaths([[0,1],[0]],[[0,1],[0,0],[1]])
+{a:{b:1,c:2}}|delpaths([["a","b"],["a","c"]])
+[[1,2]]|delpaths([[-1,0],[0,1]])
+delpaths([["a"]])
+delpaths([[0]])
+delpaths([[true]])
+delpaths([["a","b"]])
+delpaths([[],1])

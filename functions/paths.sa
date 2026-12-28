@@ -23,78 +23,6 @@ pub impl deletePaths(given: value.Value, paths: value.Value) -> Result[value.Val
         case value.Array(found): return withoutPathsFirst(given, inOrder(found), 0)
         case _: return failure("Paths must be specified as an array")
 
-impl withoutPathsFirst(
-    given: value.Value, paths: List[value.Value], i: int
-) -> Result[value.Value, value.Value]:
-    decreases len(paths) - i
-    if i < 0 or i >= len(paths):
-        return Ok(given.clone())
-    rest = try withoutPathsFirst(given, paths, i + 1)
-    match paths[i]:
-        case value.Array(keys): return withoutPath(rest, keys, 0)
-        case _: return failure("Path must be specified as array, not " + typeName(paths[i]))
-
-impl withoutPath(
-    move given: value.Value, keys: List[value.Value], i: int
-) -> Result[value.Value, value.Value]:
-    decreases len(keys) - i
-    if i < 0 or i >= len(keys) or given is value.Null:
-        return Ok(value.Null)
-    if i == len(keys) - 1:
-        return withoutPart(given, keys[i])
-    part = try index(given, keys[i])
-    if part is value.Null:
-        return Ok(given)
-    inner = try withoutPath(part, keys, i + 1)
-    return withPart(given, keys[i], inner)
-
-impl withoutPart(move given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
-    match key:
-        case value.String(name):
-            match move given:
-                case value.Object(members): return Ok(value.Object(withoutName(members, name)))
-                case other:
-                    return failure(
-                        "Cannot delete field at " + typeName(key) + " index of " + typeName(other)
-                    )
-        case value.Number(_) | value.Literal(_):
-            i = wholeOf(key)
-            match move given:
-                case value.Array(items):
-                    at = i + len(items) if i < 0 else i
-                    return Ok(value.Array(withoutIndex(items, at)))
-                case other:
-                    return failure(
-                        "Cannot delete field at " + typeName(key) + " index of " + typeName(other)
-                    )
-        case value.Object(bounds):
-            match move given:
-                case value.Array(items): return withSlice(items, bounds, value.Array([]))
-                case other:
-                    return failure(
-                        "Cannot delete field at " + typeName(key) + " index of " + typeName(other)
-                    )
-        case _:
-            return failure(
-                "Cannot delete field at " + typeName(key) + " index of " + typeName(given)
-            )
-
-fn withoutName(move members: List[value.Member], name: string) -> List[value.Member]:
-    ensure result == [m for m in members if m.name != name]
-    mut out: List[value.Member] = []
-    for i in range(len(members)):
-        invariant out == [m for m in members[:i] if m.name != name]
-        if members[i].name != name:
-            out.push(members[i].clone())
-    return out
-
-fn withoutIndex(move items: List[value.Value], at: int) -> List[value.Value]:
-    ensure result == (items[:at] + items[at + 1:] if 0 <= at < len(items) else items)
-    mut out = items
-    if 0 <= at and at < len(out):
-        out.removeRange(at, at + 1)
-    return out
-
 impl withSlice(
     move items: List[value.Value], bounds: List[value.Member], move part: value.Value
 ) -> Result[value.Value, value.Value]:
@@ -256,3 +184,75 @@ lemma partInArray(items: List[value.Value], key: value.Value, at: int, part: val
         == Ok(value.Array(items[:at] + [part] + items[at + 1:]))
     assert withPart(value.Array(items), key, part) == withItem(items, wholeOf(key), part)
     pass
+
+impl withoutPathsFirst(
+    given: value.Value, paths: List[value.Value], i: int
+) -> Result[value.Value, value.Value]:
+    decreases len(paths) - i
+    if i < 0 or i >= len(paths):
+        return Ok(given.clone())
+    rest = try withoutPathsFirst(given, paths, i + 1)
+    match paths[i]:
+        case value.Array(keys): return withoutPath(rest, keys, 0)
+        case _: return failure("Path must be specified as array, not " + typeName(paths[i]))
+
+impl withoutPath(
+    move given: value.Value, keys: List[value.Value], i: int
+) -> Result[value.Value, value.Value]:
+    decreases len(keys) - i
+    if i < 0 or i >= len(keys) or given is value.Null:
+        return Ok(value.Null)
+    if i == len(keys) - 1:
+        return withoutPart(given, keys[i])
+    part = try index(given, keys[i])
+    if part is value.Null:
+        return Ok(given)
+    inner = try withoutPath(part, keys, i + 1)
+    return withPart(given, keys[i], inner)
+
+impl withoutPart(move given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    match key:
+        case value.String(name):
+            match move given:
+                case value.Object(members): return Ok(value.Object(withoutName(members, name)))
+                case other:
+                    return failure(
+                        "Cannot delete field at " + typeName(key) + " index of " + typeName(other)
+                    )
+        case value.Number(_) | value.Literal(_):
+            i = wholeOf(key)
+            match move given:
+                case value.Array(items):
+                    at = i + len(items) if i < 0 else i
+                    return Ok(value.Array(withoutIndex(items, at)))
+                case other:
+                    return failure(
+                        "Cannot delete field at " + typeName(key) + " index of " + typeName(other)
+                    )
+        case value.Object(bounds):
+            match move given:
+                case value.Array(items): return withSlice(items, bounds, value.Array([]))
+                case other:
+                    return failure(
+                        "Cannot delete field at " + typeName(key) + " index of " + typeName(other)
+                    )
+        case _:
+            return failure(
+                "Cannot delete field at " + typeName(key) + " index of " + typeName(given)
+            )
+
+fn withoutName(move members: List[value.Member], name: string) -> List[value.Member]:
+    ensure result == [m for m in members if m.name != name]
+    mut out: List[value.Member] = []
+    for i in range(len(members)):
+        invariant out == [m for m in members[:i] if m.name != name]
+        if members[i].name != name:
+            out.push(members[i].clone())
+    return out
+
+fn withoutIndex(move items: List[value.Value], at: int) -> List[value.Value]:
+    ensure result == (items[:at] + items[at + 1:] if 0 <= at < len(items) else items)
+    mut out = items
+    if 0 <= at and at < len(out):
+        out.removeRange(at, at + 1)
+    return out

@@ -477,10 +477,6 @@ fn unaryNamed(name: string) -> Option[Unary]:
         case "error": return Some(Fail)
         case _: return None
 
-fn pathsWhere(body: Filter) -> Filter:
-    isDeep = Binary(Greater, Unary(Length, Identity), numberConstant(0.0))
-    return Pipe(PathsOf(body), select(isDeep))
-
 fn numberConstant(size: f64) -> Filter:
     return Constant(value.Number(size))
 
@@ -489,6 +485,10 @@ fn ofType(name: string) -> Filter:
 
 fn isOfType(name: string) -> Filter:
     return Binary(Equal, Unary(TypeName, Identity), textConstant(name))
+
+fn pathsWhere(body: Filter) -> Filter:
+    isDeep = Binary(Greater, Unary(Length, Identity), numberConstant(0.0))
+    return Pipe(PathsOf(body), select(isDeep))
 
 fn select(body: Filter) -> Filter:
     return If(body, Identity, Nothing)

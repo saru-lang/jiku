@@ -9,6 +9,8 @@ const mostShown = 29
 
 type Entry(key: value.Value, item: value.Value)
 
+type Trimmed(whole: value.Value, dropped: List[value.Value])
+
 fn unary(function: filter.Unary, given: value.Value) -> Result[value.Value, value.Value]:
     match function:
         case filter.Negate: return negate(given)
@@ -457,47 +459,121 @@ fn valueAt(given: value.Value, keys: List[value.Value], i: int) -> Result[value.
 
 fn deletePaths(given: value.Value, paths: value.Value) -> Result[value.Value, value.Value]:
     match paths:
-        case value.Array(found): return withoutPathsFirst(given, inOrder(found), 0)
+        case value.Array(found):
+            ordered = inOrder(found)
+            keys = try keysOfFirst(ordered, len(ordered))
+            if len(keys) > 0 and len(keys[0]) == 0:
+                return Ok(value.Null)
+            return withoutPaths(given, keys, 0, longest(keys, len(keys)))
         case _: return failure("Paths must be specified as an array")
 
-fn withoutPathsFirst(
-    given: value.Value, paths: List[value.Value], i: int
-) -> Result[value.Value, value.Value]:
-    decreases len(paths) - i
-    if i < 0 or i >= len(paths):
-        return Ok(given)
-    rest = try withoutPathsFirst(given, paths, i + 1)
-    match paths[i]:
-        case value.Array(keys): return withoutPath(rest, keys, 0)
-        case _: return failure("Path must be specified as array, not " + typeName(paths[i]))
-
-fn withoutPath(
-    given: value.Value, keys: List[value.Value], i: int
-) -> Result[value.Value, value.Value]:
-    decreases len(keys) - i
-    if i < 0 or i >= len(keys) or given is value.Null:
-        return Ok(value.Null)
-    if i == len(keys) - 1:
-        return withoutPart(given, keys[i])
-    part = try index(given, keys[i])
-    if part is value.Null:
-        return Ok(given)
-    return withPart(given, keys[i], try withoutPath(part, keys, i + 1))
-
-fn withoutPart(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
-    match (given, key):
-        case(value.Object(members), value.String(name)):
-            return Ok(value.Object([m for m in members if m.name != name]))
-        case(value.Array(items), value.Number(_) | value.Literal(_)):
-            i = wholeOf(key)
-            at = i + len(items) if i < 0 else i
-            return Ok(value.Array(items[:at] + items[at + 1:]) if 0 <= at < len(items) else given)
-        case(value.Array(items), value.Object(bounds)):
-            return withSlice(items, bounds, value.Array([]))
+fn keysOfFirst(paths: List[value.Value], n: int) -> Result[List[List[value.Value]], value.Value]:
+    decreases n
+    if n <= 0 or n > len(paths):
+        return Ok([])
+    before = try keysOfFirst(paths, n - 1)
+    match paths[n - 1]:
+        case value.Array(keys): return Ok(before + [keys])
         case _:
-            return failure(
-                "Cannot delete field at " + typeName(key) + " index of " + typeName(given)
-            )
+            text = "Path must be specified as array, not " + typeName(paths[n - 1])
+            return Err(value.String(text))
+
+fn withoutPaths(
+    given: value.Value, paths: List[List[value.Value]], depth: int, left: int
+) -> Result[value.Value, value.Value]:
+    decreases left, 2, 0
+    trimmed = try withoutGroups(given, paths, len(paths), depth, left)
+    return withoutParts(trimmed.whole, trimmed.dropped)
+
+fn withoutGroups(
+    given: value.Value, paths: List[List[value.Value]], n: int, depth: int, left: int
+) -> Result[Trimmed, value.Value]:
+    decreases left, 1, n
+    if n <= 0 or n > len(paths) or left <= 0:
+        return Ok(Trimmed(given, []))
+    key = keyAt(paths[n - 1], depth)
+    start = groupStart(paths, n, depth)
+    if len(paths[start]) <= depth + 1:
+        before = try withoutGroups(given, paths, start, depth, left)
+        return Ok(Trimmed(before.whole, before.dropped + [key]))
+    part = try index(given, key)
+    if part is value.Null:
+        return withoutGroups(given, paths, start, depth, left)
+    new = try withoutPaths(part, paths[start:n], depth + 1, left - 1)
+    return withoutGroups(try withPart(given, key, new), paths, start, depth, left)
+
+fn keyAt(keys: List[value.Value], depth: int) -> value.Value:
+    return keys[depth] if 0 <= depth < len(keys) else value.Null
+
+fn groupStart(paths: List[List[value.Value]], n: int, depth: int) -> start: int:
+    decreases n
+    ensure 0 <= start and (0 < n implies start < n)
+    if n <= 1 or n > len(paths):
+        return 0
+    isSame = value.order(keyAt(paths[n - 2], depth), keyAt(paths[n - 1], depth)) is value.Same
+    return groupStart(paths, n - 1, depth) if isSame else n - 1
+
+fn withoutParts(given: value.Value, keys: List[value.Value]) -> Result[value.Value, value.Value]:
+    if len(keys) == 0:
+        return Ok(given)
+    match given:
+        case value.Null: return Ok(value.Null)
+        case value.Object(members):
+            wrong = firstWrong(keys, 0, true)
+            if wrong is Some:
+                return failure("Cannot delete " + typeName(wrong.value) + " field of object")
+            return Ok(value.Object([m for m in members if not value.String(m.name) in keys]))
+        case value.Array(items):
+            wrong = firstWrong(keys, 0, false)
+            if wrong is Some:
+                return failure("Cannot delete " + typeName(wrong.value) + " element of array")
+            kept = [
+                items[i]
+                for i in range(len(items))
+                if not any(isPlaceOf(k, i, len(items)) for k in keys)
+            ]
+            return Ok(value.Array(kept))
+        case _: return failure("Cannot delete fields from " + typeName(given))
+
+law siblingsGoAtOnce():
+    three = value.Array([value.Null, value.Bool(true), value.Bool(false)])
+    keys = [value.Object([value.Member("start", value.Null), value.Member("end", value.Null)])]
+    ensure withoutParts(three, keys) == Ok(value.Array([]))
+
+fn firstWrong(keys: List[value.Value], i: int, areNames: bool) -> Option[value.Value]:
+    decreases len(keys) - i
+    if i < 0 or i >= len(keys):
+        return None
+    isRight = match keys[i]:
+        case value.String(_): areNames
+        case value.Number(_) | value.Literal(_): not areNames
+        case value.Object(bounds): not areNames and hasBounds(bounds)
+        case _: false
+    return firstWrong(keys, i + 1, areNames) if isRight else Some(keys[i])
+
+fn isPlaceOf(key: value.Value, i: int, count: int) -> bool:
+    match key:
+        case value.Object(bounds):
+            return startOf(memberOr(bounds, "start", value.Null), count)
+                <= i
+                < endOf(memberOr(bounds, "end", value.Null), count)
+        case _:
+            at = wholeOf(key)
+            return i == (at + count if at < 0 else at)
+
+fn startOf(given: value.Value, count: int) -> at: int:
+    ensure 0 <= count implies 0 <= at <= count
+    size = toFloat(given)
+    return 0 if size is None else within(whole(f64.floor(size.value)), count)
+
+fn endOf(given: value.Value, count: int) -> at: int:
+    ensure 0 <= count implies 0 <= at <= count
+    size = toFloat(given)
+    return max(count, 0) if size is None else within(whole(f64.ceil(size.value)), count)
+
+fn longest(paths: List[List[value.Value]], n: int) -> int:
+    decreases n
+    return 0 if n <= 0 or n > len(paths) else max(longest(paths, n - 1), len(paths[n - 1]))
 
 fn withSlice(
     items: List[value.Value], bounds: List[value.Member], part: value.Value
@@ -514,16 +590,6 @@ fn withSlice(
 
 fn isBound(given: value.Value) -> bool:
     return given is value.Null or toFloat(given) is Some
-
-fn startOf(given: value.Value, count: int) -> at: int:
-    ensure 0 <= count implies 0 <= at <= count
-    size = toFloat(given)
-    return 0 if size is None else within(whole(f64.floor(size.value)), count)
-
-fn endOf(given: value.Value, count: int) -> at: int:
-    ensure 0 <= count implies 0 <= at <= count
-    size = toFloat(given)
-    return max(count, 0) if size is None else within(whole(f64.ceil(size.value)), count)
 
 fn withPart(
     given: value.Value, key: value.Value, part: value.Value
