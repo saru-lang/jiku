@@ -74,14 +74,14 @@ pub impl run(program: filter.Filter, move input: value.Value, variables: Variabl
                 run(start, input, variables), fn(state) = traced(program, found, state, variables)
             )
         case filter.PathsOf(body):
-            found = places(body, Place([], input), variables)
+            found = pathsOnly(places(body, Place([], input, true), variables))
             return Outcome([value.Array(p.path.clone()) for p in found.found], found.failure)
         case filter.SetPath(path, new):
             paths = run(path, input.clone(), variables)
             news = run(new, input.clone(), variables)
             return replacements(input, paths, news)
         case filter.Update(target, _):
-            found = places(target, Place([], input.clone()), variables)
+            found = pathsOnly(places(target, Place([], input.clone(), true), variables))
             if found.failure is Some:
                 return Outcome([], found.failure)
             return trimmedOf(updatedFirst(program, found.found, len(found.found), input, variables))
@@ -133,16 +133,31 @@ impl trimmedOf(move updated: Result[Changed, value.Value]) -> Outcome:
             return outcome(functions.deletePaths(whole, value.Array(dropped)))
 
 pub impl built(
-    members: List[filter.Pair], n: int, input: value.Value, variables: Variables
+    members: List[filter.Pair], n: int, move input: value.Value, variables: Variables
 ) -> Outcome:
     decreases size(members), 1, n
     if n <= 0 or n > len(members):
         return one(value.Object([]))
-    return extended(
-        built(members, n - 1, input, variables),
-        run(members[n - 1].key, input.clone(), variables),
-        run(members[n - 1].value, input.clone(), variables)
-    )
+    pair: view filter.Pair = members[n - 1]
+    proof:
+        assert size(pair.key) < size(members)
+        assert size(pair.value) < size(members)
+    before = match n - 1 > 0:
+        case true: built(members, n - 1, input.clone(), variables)
+        case false: built(members, n - 1, value.Null, variables)
+    keys = match pair.key:
+        case filter.Constant(_) | filter.Variable(_) | filter.Nothing:
+            run(pair.key, value.Null, variables)
+        case _: run(pair.key, input.clone(), variables)
+    values = match pair.value:
+        case filter.Constant(_) | filter.Variable(_) | filter.Nothing:
+            run(pair.value, value.Null, variables)
+        case _: run(pair.value, input, variables)
+    proof:
+        assert before == built(members, n - 1, input, variables)
+        assert keys == run(members[n - 1].key, input, variables)
+        assert values == run(members[n - 1].value, input, variables)
+    return extended(before, keys, values)
 
 pub impl one(move given: value.Value) -> Outcome:
     return Outcome([given], None)

@@ -39,6 +39,7 @@ impl index(given: value.Value, key: value.Value) -> Result[value.Value, value.Va
             match key:
                 case value.Number(_) | value.Literal(_): return Ok(itemAt(items, wholeOf(key)))
                 case value.Object(bounds): return sliced(given, bounds)
+                case value.Array(part): return Ok(value.Array(startsOf(items, part)))
                 case _: return indexFailure(given, key)
         case value.String(_):
             match key:
