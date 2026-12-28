@@ -1,0 +1,534 @@
+lemma linkOfEnd(next: Next):
+    require linkOf(next) == Last
+    ensure next == End
+    pass
+
+lemma linkOfOntoIsPipeTo(
+    next: Next, code: Share[Code], env: Share[Env], calls: int, more: Share[Link]
+):
+    require linkOf(next) == Onto(code, env, calls, more)
+    ensure next is PipeTo
+    pass
+
+lemma linkOfBindingIsBindTo(
+    next: Next, code: Share[Code], input: int, env: Share[Env], calls: int, more: Share[Link]
+):
+    require linkOf(next) == Binding(code, input, env, calls, more)
+    ensure next is BindTo
+    pass
+
+lemma codeOfIsSame(program: Filter, names: List[string]):
+    require codeOf(program, names) == Same
+    ensure program == Identity
+    pass
+
+lemma codeOfIsFixed(program: Filter, names: List[string], given: int):
+    require codeOf(program, names) == Fixed(given)
+    ensure program == Constant(given)
+    pass
+
+lemma codeOfIsLocal(program: Filter, names: List[string], place: int):
+    require codeOf(program, names) == Local(place)
+    ensure program is Variable
+    ensure place == placeOf(names, nameOfFilter(program), len(names))
+    pass
+
+lemma codeOfIsThen(program: Filter, names: List[string], first: Share[Code], second: Share[Code]):
+    require codeOf(program, names) == Then(first, second)
+    ensure program is Pipe
+    ensure first == Share(codeOf(firstOf(program), names))
+    ensure second == Share(codeOf(secondOf(program), names))
+    pass
+
+lemma codeOfIsBoth(program: Filter, names: List[string], first: Share[Code], second: Share[Code]):
+    require codeOf(program, names) == Both(first, second)
+    ensure program is Comma
+    ensure first == Share(codeOf(firstOf(program), names))
+    ensure second == Share(codeOf(secondOf(program), names))
+    pass
+
+lemma codeOfIsLet(program: Filter, names: List[string], source: Share[Code], body: Share[Code]):
+    require codeOf(program, names) == Let(source, body)
+    ensure program is Bind
+    ensure source == Share(codeOf(sourceOf(program), names))
+    ensure body == Share(codeOf(bodyFilterOf(program), names + [nameOfFilter(program)]))
+    pass
+
+lemma codeOfIsFunction(
+    program: Filter, names: List[string], body: Share[Code], count: int, rest: Share[Code]
+):
+    require codeOf(program, names) == Function(body, count, rest)
+    ensure program is Define
+    ensure body
+        == Share(
+            codeOf(bodyFilterOf(program), names + [nameOfFilter(program)] + parametersOf(program))
+        )
+    ensure count == len(parametersOf(program))
+    ensure rest == Share(codeOf(restOf(program), names + [nameOfFilter(program)]))
+    pass
+
+lemma codeOfIsInvoke(program: Filter, names: List[string], place: int, codes: List[Share[Code]]):
+    require codeOf(program, names) == Invoke(place, codes)
+    ensure program is Call
+    ensure place == placeOf(names, nameOfFilter(program), len(names))
+    ensure codes == [Share(codeOf(argument, names)) for argument in argumentsOf(program)]
+    pass
+
+lemma envOfIsValue(scope: List[Entry], n: int, given: int, rest: Share[Env]):
+    require 0 < n <= len(scope)
+    require envOf(scope, n) == Value(given, rest)
+    ensure scope[n - 1] is Held
+    ensure scope[n - 1].value == given
+    pass
+
+lemma envOfIsBody(scope: List[Entry], n: int, code: Share[Code], count: int, rest: Share[Env]):
+    require 0 < n <= len(scope)
+    require envOf(scope, n) == Body(code, count, rest)
+    ensure scope[n - 1] is Defined
+    pass
+
+lemma envOfIsArgument(
+    scope: List[Entry], n: int, code: Share[Code], home: Share[Env], rest: Share[Env]
+):
+    require 0 < n <= len(scope)
+    require envOf(scope, n) == Argument(code, home, rest)
+    ensure scope[n - 1] is Passed
+    pass
+
+lemma bodyOfWithin(
+    scope: List[Entry],
+    at: int,
+    name: string,
+    parameters: List[string],
+    body: Filter,
+    arguments: List[Filter]
+):
+    require 0 <= at < len(scope)
+    require nameOf(scope[at]) == name
+    ensure bodyOf(name, parameters, body, scope[:at])
+        == Share(codeOf(body, namesOf(within(scope, at, parameters, arguments))))
+    namesOfWithin(scope, at, parameters, arguments)
+    assert namesOf(within(scope, at, parameters, arguments))
+        == namesOf(scope[:at]) + [name] + parameters
+
+lemma namesOfWithin(scope: List[Entry], at: int, parameters: List[string], arguments: List[Filter]):
+    require 0 <= at < len(scope)
+    ensure namesOf(within(scope, at, parameters, arguments))
+        == namesOf(scope[:at]) + [nameOf(scope[at])] + parameters
+    assert scope[:at + 1] == scope[:at] + [scope[at]]
+    namesOfAppend(scope[:at], [scope[at]])
+    namesOfAppend(scope[:at + 1], givenOf(scope, parameters, arguments))
+    namesOfGiven(scope, parameters, arguments)
+
+lemma namesOfAppend(a: List[Entry], b: List[Entry]):
+    ensure namesOf(a + b) == namesOf(a) + namesOf(b)
+    pass
+
+lemma namesOfGiven(scope: List[Entry], parameters: List[string], arguments: List[Filter]):
+    ensure namesOf(givenOf(scope, parameters, arguments)) == parameters
+    pass
+
+lemma begunIdentityTasks(input: int, scope: List[Entry], calls: int, next: Next):
+    ensure tasksOf(begun(Identity, input, scope, calls, next))
+        == [Ready(input, Share(linkOf(next)))]
+    assert begun(Identity, input, scope, calls, next) == [Give(input, next)]
+    tasksOfOne(Give(input, next))
+    assert taskOf(Give(input, next)) == Ready(input, Share(linkOf(next)))
+
+lemma tasksOfOne(plan: Plan):
+    ensure tasksOf([plan]) == [taskOf(plan)]
+    pass
+
+lemma begunConstantTasks(given: int, input: int, scope: List[Entry], calls: int, next: Next):
+    ensure tasksOf(begun(Constant(given), input, scope, calls, next))
+        == [Ready(given, Share(linkOf(next)))]
+    assert begun(Constant(given), input, scope, calls, next) == [Give(given, next)]
+    tasksOfOne(Give(given, next))
+    assert taskOf(Give(given, next)) == Ready(given, Share(linkOf(next)))
+
+lemma begunPipeTasks(
+    first: Filter, second: Filter, input: int, scope: List[Entry], calls: int, next: Next
+):
+    ensure tasksOf(begun(Pipe(first, second), input, scope, calls, next))
+        == [
+            Work(
+                Share(codeOf(first, namesOf(scope))),
+                input,
+                Share(envOf(scope, len(scope))),
+                calls,
+                Share(
+                    Onto(
+                        Share(codeOf(second, namesOf(scope))),
+                        Share(envOf(scope, len(scope))),
+                        calls,
+                        Share(linkOf(next))
+                    )
+                )
+            )
+        ]
+    assert begun(Pipe(first, second), input, scope, calls, next)
+        == [Run(first, input, scope, calls, PipeTo(second, scope, calls, next))]
+    tasksOfOne(Run(first, input, scope, calls, PipeTo(second, scope, calls, next)))
+    taskOfRun(first, input, scope, calls, PipeTo(second, scope, calls, next))
+    assert linkOf(PipeTo(second, scope, calls, next))
+        == Onto(
+            Share(codeOf(second, namesOf(scope))),
+            Share(envOf(scope, len(scope))),
+            calls,
+            Share(linkOf(next))
+        )
+
+lemma taskOfRun(program: Filter, input: int, scope: List[Entry], calls: int, next: Next):
+    ensure taskOf(Run(program, input, scope, calls, next))
+        == Work(
+            Share(codeOf(program, namesOf(scope))),
+            input,
+            Share(envOf(scope, len(scope))),
+            calls,
+            Share(linkOf(next))
+        )
+    pass
+
+lemma begunCommaTasks(
+    first: Filter, second: Filter, input: int, scope: List[Entry], calls: int, next: Next
+):
+    ensure tasksOf(begun(Comma(first, second), input, scope, calls, next))
+        == [
+            Work(
+                Share(codeOf(second, namesOf(scope))),
+                input,
+                Share(envOf(scope, len(scope))),
+                calls,
+                Share(linkOf(next))
+            ),
+            Work(
+                Share(codeOf(first, namesOf(scope))),
+                input,
+                Share(envOf(scope, len(scope))),
+                calls,
+                Share(linkOf(next))
+            )
+        ]
+    assert begun(Comma(first, second), input, scope, calls, next)
+        == [Run(second, input, scope, calls, next), Run(first, input, scope, calls, next)]
+    assert tasksOf([Run(second, input, scope, calls, next), Run(first, input, scope, calls, next)])
+        == [
+            taskOf(Run(second, input, scope, calls, next)),
+            taskOf(Run(first, input, scope, calls, next))
+        ]
+    taskOfRun(second, input, scope, calls, next)
+    taskOfRun(first, input, scope, calls, next)
+
+lemma begunBindTasks(
+    source: Filter,
+    name: string,
+    body: Filter,
+    input: int,
+    scope: List[Entry],
+    calls: int,
+    next: Next
+):
+    ensure tasksOf(begun(Bind(source, name, body), input, scope, calls, next))
+        == [
+            Work(
+                Share(codeOf(source, namesOf(scope))),
+                input,
+                Share(envOf(scope, len(scope))),
+                calls,
+                Share(
+                    Binding(
+                        Share(codeOf(body, namesOf(scope) + [name])),
+                        input,
+                        Share(envOf(scope, len(scope))),
+                        calls,
+                        Share(linkOf(next))
+                    )
+                )
+            )
+        ]
+    assert begun(Bind(source, name, body), input, scope, calls, next)
+        == [Run(source, input, scope, calls, BindTo(name, body, input, scope, calls, next))]
+    tasksOfOne(Run(source, input, scope, calls, BindTo(name, body, input, scope, calls, next)))
+    taskOfRun(source, input, scope, calls, BindTo(name, body, input, scope, calls, next))
+    assert linkOf(BindTo(name, body, input, scope, calls, next))
+        == Binding(
+            Share(codeOf(body, namesOf(scope) + [name])),
+            input,
+            Share(envOf(scope, len(scope))),
+            calls,
+            Share(linkOf(next))
+        )
+
+lemma begunDefineTasks(
+    name: string,
+    parameters: List[string],
+    body: Filter,
+    rest: Filter,
+    input: int,
+    scope: List[Entry],
+    calls: int,
+    next: Next
+):
+    ensure tasksOf(begun(Define(name, parameters, body, rest), input, scope, calls, next))
+        == [
+            Work(
+                Share(codeOf(rest, namesOf(scope) + [name])),
+                input,
+                Share(
+                    Body(
+                        Share(codeOf(body, namesOf(scope) + [name] + parameters)),
+                        len(parameters),
+                        Share(envOf(scope, len(scope)))
+                    )
+                ),
+                calls,
+                Share(linkOf(next))
+            )
+        ]
+    assert begun(Define(name, parameters, body, rest), input, scope, calls, next)
+        == [Run(rest, input, scope + [Defined(name, parameters, body)], calls, next)]
+    tasksOfOne(Run(rest, input, scope + [Defined(name, parameters, body)], calls, next))
+    taskOfRun(rest, input, scope + [Defined(name, parameters, body)], calls, next)
+    envWithBody(scope, name, parameters, body)
+    namesOfAppend(scope, [Defined(name, parameters, body)])
+    namesOfOne(Defined(name, parameters, body))
+    assert namesOf([Defined(name, parameters, body)]) == [name]
+    assert namesOf(scope + [Defined(name, parameters, body)]) == namesOf(scope) + [name]
+    assert envOf(scope + [Defined(name, parameters, body)], len(scope) + 1)
+        == Body(
+            Share(codeOf(body, namesOf(scope) + [name] + parameters)),
+            len(parameters),
+            Share(envOf(scope, len(scope)))
+        )
+    assert taskOf(Run(rest, input, scope + [Defined(name, parameters, body)], calls, next))
+        == Work(
+            Share(codeOf(rest, namesOf(scope + [Defined(name, parameters, body)]))),
+            input,
+            Share(envOf(scope + [Defined(name, parameters, body)], len(scope) + 1)),
+            calls,
+            Share(linkOf(next))
+        )
+    namesOfAppend(scope, [Defined(name, parameters, body)])
+
+lemma namesOfOne(entry: Entry):
+    ensure namesOf([entry]) == [nameOf(entry)]
+    pass
+
+lemma lastNamedIsNamed(scope: List[Entry], name: string, n: int):
+    require 0 <= n <= len(scope)
+    require lastNamed(scope, name, n) >= 0
+    ensure nameOf(scope[lastNamed(scope, name, n)]) == name
+    decreases n
+    if n > 0:
+        if nameOf(scope[n - 1]) == name:
+            assert lastNamed(scope, name, n) == n - 1
+        else:
+            assert lastNamed(scope, name, n) == lastNamed(scope, name, n - 1)
+            lastNamedIsNamed(scope, name, n - 1)
+
+lemma tasksOfStepped(plans: List[Plan]):
+    require len(plans) > 0
+    ensure tasksOf(stepped(plans))
+        == tasksOf(plans)[:len(plans) - 1] + tasksOf(advanced(plans[len(plans) - 1]))
+    pass
+
+lemma toldOfStepped(plans: List[Plan]):
+    require len(plans) > 0
+    ensure toldOf(stepped(plans), len(stepped(plans)))
+        == joined(
+            toldOf(advanced(plans[len(plans) - 1]), len(advanced(plans[len(plans) - 1]))),
+            toldOf(plans[:len(plans) - 1], len(plans) - 1)
+        )
+    toldOfJoined(plans[:len(plans) - 1], advanced(plans[len(plans) - 1]))
+
+lemma toldOfLast(plans: List[Plan]):
+    require len(plans) > 0
+    ensure toldOf(plans, len(plans))
+        == joined(told(plans[len(plans) - 1]), toldOf(plans, len(plans) - 1))
+    pass
+
+lemma toldOfSamePrefix(plans: List[Plan]):
+    require len(plans) > 0
+    ensure toldOf(plans[:len(plans) - 1], len(plans) - 1) == toldOf(plans, len(plans) - 1)
+    toldOfPrefix(plans, plans[:len(plans) - 1], len(plans) - 1)
+
+lemma deliveredPipeToTasks(second: Filter, scope: List[Entry], calls: int, more: Next, given: int):
+    ensure tasksOf(delivered(given, PipeTo(second, scope, calls, more)))
+        == [
+            Work(
+                Share(codeOf(second, namesOf(scope))),
+                given,
+                Share(envOf(scope, len(scope))),
+                calls,
+                Share(linkOf(more))
+            )
+        ]
+    assert delivered(given, PipeTo(second, scope, calls, more))
+        == [Run(second, given, scope, calls, more)]
+    tasksOfOne(Run(second, given, scope, calls, more))
+    taskOfRun(second, given, scope, calls, more)
+
+lemma deliveredBindToTasks(
+    name: string, body: Filter, input: int, scope: List[Entry], calls: int, more: Next, given: int
+):
+    ensure tasksOf(delivered(given, BindTo(name, body, input, scope, calls, more)))
+        == [
+            Work(
+                Share(codeOf(body, namesOf(scope) + [name])),
+                input,
+                Share(Value(given, Share(envOf(scope, len(scope))))),
+                calls,
+                Share(linkOf(more))
+            )
+        ]
+    assert delivered(given, BindTo(name, body, input, scope, calls, more))
+        == [Run(body, input, scope + [Held(name, given)], calls, more)]
+    tasksOfOne(Run(body, input, scope + [Held(name, given)], calls, more))
+    taskOfRun(body, input, scope + [Held(name, given)], calls, more)
+    envWithValue(scope, name, given)
+    namesOfAppend(scope, [Held(name, given)])
+    namesOfOne(Held(name, given))
+    assert namesOf(scope + [Held(name, given)]) == namesOf(scope) + [name]
+    assert envOf(scope + [Held(name, given)], len(scope + [Held(name, given)]))
+        == Value(given, Share(envOf(scope, len(scope))))
+
+lemma begunVariableHeld(
+    scope: List[Entry], at: int, name: string, input: int, calls: int, next: Next
+):
+    require 0 <= at < len(scope)
+    require scope[at] is Held
+    require nameOf(scope[at]) == name
+    require lastNamed(scope, name, len(scope)) == at
+    ensure tasksOf(begun(Variable(name), input, scope, calls, next))
+        == [Ready(scope[at].value, Share(linkOf(next)))]
+    assert begun(Variable(name), input, scope, calls, next) == [Give(scope[at].value, next)]
+    tasksOfOne(Give(scope[at].value, next))
+    assert taskOf(Give(scope[at].value, next)) == Ready(scope[at].value, Share(linkOf(next)))
+
+lemma begunVariableOther(
+    scope: List[Entry], at: int, name: string, input: int, calls: int, next: Next
+):
+    require 0 <= at < len(scope)
+    require scope[at] is not Held
+    require nameOf(scope[at]) == name
+    require lastNamed(scope, name, len(scope)) == at
+    ensure begun(Variable(name), input, scope, calls, next) == []
+    pass
+
+lemma begunVariableAbsent(scope: List[Entry], name: string, input: int, calls: int, next: Next):
+    require lastNamed(scope, name, len(scope)) < 0
+    ensure begun(Variable(name), input, scope, calls, next) == []
+    pass
+
+lemma envOfDefined(scope: List[Entry], at: int):
+    require 0 <= at < len(scope)
+    require scope[at] is Defined
+    ensure envOf(scope, at + 1)
+        == Body(
+            bodyOf(nameOf(scope[at]), parametersAt(scope, at), bodyAt(scope, at), scope[:at]),
+            len(parametersAt(scope, at)),
+            Share(envOf(scope, at))
+        )
+    pass
+
+lemma envOfPassed(scope: List[Entry], at: int):
+    require 0 <= at < len(scope)
+    require scope[at] is Passed
+    ensure envOf(scope, at + 1)
+        == Argument(
+            Share(codeOf(passedBodyAt(scope, at), namesOf(passedHomeAt(scope, at)))),
+            Share(envOf(passedHomeAt(scope, at), len(passedHomeAt(scope, at)))),
+            Share(envOf(scope, at))
+        )
+    pass
+
+lemma begunCallHeld(
+    scope: List[Entry],
+    at: int,
+    name: string,
+    arguments: List[Filter],
+    input: int,
+    calls: int,
+    next: Next
+):
+    require 0 <= at < len(scope)
+    require scope[at] is Held
+    require nameOf(scope[at]) == name
+    require lastNamed(scope, name, len(scope)) == at
+    require calls > 0
+    ensure begun(Call(name, arguments), input, scope, calls, next) == []
+    pass
+
+lemma begunCallAbsent(
+    scope: List[Entry], name: string, arguments: List[Filter], input: int, calls: int, next: Next
+):
+    require lastNamed(scope, name, len(scope)) < 0
+    ensure begun(Call(name, arguments), input, scope, calls, next) == []
+    pass
+
+lemma begunCallPassed(
+    scope: List[Entry],
+    at: int,
+    name: string,
+    body: Filter,
+    home: List[Entry],
+    arguments: List[Filter],
+    input: int,
+    calls: int,
+    next: Next
+):
+    require 0 <= at < len(scope)
+    require scope[at] == Passed(name, body, home)
+    require lastNamed(scope, name, len(scope)) == at
+    require calls > 0
+    ensure tasksOf(begun(Call(name, arguments), input, scope, calls, next))
+        == [
+            Work(
+                Share(codeOf(body, namesOf(home))),
+                input,
+                Share(envOf(home, len(home))),
+                calls - 1,
+                Share(linkOf(next))
+            )
+        ]
+    assert begun(Call(name, arguments), input, scope, calls, next)
+        == [Run(body, input, home, calls - 1, next)]
+    tasksOfOne(Run(body, input, home, calls - 1, next))
+    taskOfRun(body, input, home, calls - 1, next)
+
+lemma begunCallDefined(
+    scope: List[Entry],
+    at: int,
+    name: string,
+    parameters: List[string],
+    body: Filter,
+    arguments: List[Filter],
+    input: int,
+    calls: int,
+    next: Next
+):
+    require 0 <= at < len(scope)
+    require scope[at] == Defined(name, parameters, body)
+    require lastNamed(scope, name, len(scope)) == at
+    require calls > 0
+    ensure begun(Call(name, arguments), input, scope, calls, next)
+        == [Run(body, input, within(scope, at, parameters, arguments), calls - 1, next)]
+    pass
+
+lemma givenOfAt(scope: List[Entry], parameters: List[string], arguments: List[Filter], i: int):
+    require 0 <= i < len(parameters)
+    ensure givenOf(scope, parameters, arguments)[i]
+        == Passed(parameters[i], arguments[i] if i < len(arguments) else Identity, scope)
+    pass
+
+lemma givenOfLength(scope: List[Entry], parameters: List[string], arguments: List[Filter]):
+    ensure len(givenOf(scope, parameters, arguments)) == len(parameters)
+    pass
+
+lemma givenOfPrefixStep(
+    scope: List[Entry], parameters: List[string], arguments: List[Filter], i: int
+):
+    require 0 <= i < len(parameters)
+    ensure givenOf(scope, parameters, arguments)[:i + 1]
+        == givenOf(scope, parameters, arguments)[:i] + [givenOf(scope, parameters, arguments)[i]]
+    pass

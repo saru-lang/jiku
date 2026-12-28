@@ -1,0 +1,104 @@
+lemma toldOfIsNotNegative(plans: List[Plan], n: int):
+    ensure toldOf(plans, n).steps >= 0
+    decreases n
+    if 0 < n <= len(plans):
+        toldOfIsNotNegative(plans, n - 1)
+        toldIsNotNegative(plans[n - 1])
+
+lemma toldIsNotNegative(plan: Plan):
+    ensure told(plan).steps >= 0
+    match plan:
+        case Run(program, input, scope, calls, next):
+            stepsOfRunIsNotNegative(program, input, scope, calls)
+            onwardAllIsNotNegative(
+                next, run(program, input, scope, calls), len(run(program, input, scope, calls))
+            )
+        case Give(given, next): onwardIsNotNegative(next, given)
+
+lemma stepsOfRunIsNotNegative(program: Filter, input: int, scope: List[Entry], calls: int):
+    ensure stepsOfRun(program, input, scope, calls) >= 0
+    decreases calls, size(program), 0, 0
+    match program:
+        case Identity | Constant(_) | Variable(_): pass
+        case Comma(first, second):
+            stepsOfRunIsNotNegative(first, input, scope, calls)
+            stepsOfRunIsNotNegative(second, input, scope, calls)
+        case Pipe(first, second):
+            found = run(first, input, scope, calls)
+            stepsOfRunIsNotNegative(first, input, scope, calls)
+            stepsThroughIsNotNegative(second, found, len(found), scope, calls)
+        case Bind(source, name, body):
+            found = run(source, input, scope, calls)
+            stepsOfRunIsNotNegative(source, input, scope, calls)
+            stepsBoundIsNotNegative(name, body, input, found, len(found), scope, calls)
+        case Define(name, parameters, body, rest):
+            stepsOfRunIsNotNegative(rest, input, scope + [Defined(name, parameters, body)], calls)
+        case Call(name, arguments):
+            stepsCalledIsNotNegative(
+                scope, lastNamed(scope, name, len(scope)), arguments, input, calls
+            )
+
+lemma stepsThroughIsNotNegative(
+    program: Filter, values: List[int], n: int, scope: List[Entry], calls: int
+):
+    ensure stepsThrough(program, values, n, scope, calls) >= 0
+    decreases calls, size(program), 1, n
+    if 0 < n <= len(values):
+        stepsThroughIsNotNegative(program, values, n - 1, scope, calls)
+        stepsOfRunIsNotNegative(program, values[n - 1], scope, calls)
+
+lemma stepsBoundIsNotNegative(
+    name: string,
+    body: Filter,
+    input: int,
+    values: List[int],
+    n: int,
+    scope: List[Entry],
+    calls: int
+):
+    ensure stepsBound(name, body, input, values, n, scope, calls) >= 0
+    decreases calls, size(body), 1, n
+    if 0 < n <= len(values):
+        stepsBoundIsNotNegative(name, body, input, values, n - 1, scope, calls)
+        stepsOfRunIsNotNegative(body, input, scope + [Held(name, values[n - 1])], calls)
+
+lemma stepsCalledIsNotNegative(
+    scope: List[Entry], at: int, arguments: List[Filter], input: int, calls: int
+):
+    ensure stepsCalled(scope, at, arguments, input, calls) >= 0
+    decreases calls, size(arguments), 2, 0
+    if calls <= 0 or at < 0 or at >= len(scope):
+        pass
+    else:
+        match scope[at]:
+            case Held(_, _): pass
+            case Defined(_, parameters, body):
+                stepsOfRunIsNotNegative(
+                    body, input, within(scope, at, parameters, arguments), calls - 1
+                )
+            case Passed(_, body, home):
+                stepsOfRunIsNotNegative(body, input, home, calls - 1)
+
+lemma onwardAllIsNotNegative(next: Next, values: List[int], n: int):
+    ensure onwardAll(next, values, n).steps >= 0
+    decreases size(next), 1, n
+    if 0 < n <= len(values):
+        onwardAllIsNotNegative(next, values, n - 1)
+        onwardIsNotNegative(next, values[n - 1])
+
+lemma onwardIsNotNegative(next: Next, given: int):
+    ensure onward(next, given).steps >= 0
+    decreases size(next), 0, 0
+    match next:
+        case End: pass
+        case PipeTo(second, scope, calls, more):
+            stepsOfRunIsNotNegative(second, given, scope, calls)
+            onwardAllIsNotNegative(
+                more, run(second, given, scope, calls), len(run(second, given, scope, calls))
+            )
+        case BindTo(name, body, input, scope, calls, more):
+            moreScope = scope + [Held(name, given)]
+            stepsOfRunIsNotNegative(body, input, moreScope, calls)
+            onwardAllIsNotNegative(
+                more, run(body, input, moreScope, calls), len(run(body, input, moreScope, calls))
+            )
