@@ -477,3 +477,14 @@ fromstream(tostream)
 def x(a): a; def check(a): [x(a)]; check(.[]?)
 def f(a): def g(a): a|a; g(a); f([.])
 def f(a;b): if .<3 then .+1|f(a;b) else a+b end; 0|f(.;10)
+[limit(5;1|recurse(.*2)|select(.>100))]
+[limit(3;repeat(1)|if . then .,2 else 3 end)]
+first(1|recurse(.+1)|select(.>50))
+[first(repeat(1)|.,error("x"))]
+any(repeat(1);.==1),isempty(repeat(1)),(2|IN(repeat(1,2)))
+[limit(4;repeat(1) as $x|$x,2)],[limit(3;(1,2,error("x"))?|.)]
+[limit(3;(1,2,error("x")))]
+[limit(2;(1,2,error("x")))]
+[limit(3;def f: 1,2,f; f//9)]
+[limit(0;repeat(1))],[limit(2;empty)],[limit(1,2;repeat(3))]
+[nth(5;1|recurse(.+1))],[limit(3;skip(2;1|recurse(.+1)))]

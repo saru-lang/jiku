@@ -114,7 +114,7 @@ impl libraryText(title: string) -> Option[string]:
     match title:
         case "recurse/1": return Some("def recurse(f): def r: ., (f | r); r;")
         case "recurse/2": return Some("def recurse(f; g): def r: ., (f | select(g) | r); r;")
-        case "repeat/1": return Some("def repeat(f): def r: ., (f | r); r;")
+        case "repeat/1": return Some("def repeat(f): def r: f, r; r;")
         case "while/2":
             return Some("def while(c; f): def r: if c then ., (f | r) else empty end; r;")
         case "until/2": return Some("def until(c; f): def r: if c then . else f | r end; r;")
