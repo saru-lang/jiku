@@ -13,7 +13,7 @@ impl Value:
         return Array(Items.of([]))
 
     impl newObject() -> Value:
-        return Object(Members.of([]))
+        return Object(Members.of(Map.new()))
 
     impl withItem(move self, move item: Value) -> Value:
         match move self:
@@ -27,14 +27,12 @@ impl Value:
         match move self:
             case Object(members):
                 mut more = members
-                more.add(Member(name, value))
+                more.put(name, value)
                 return Object(more)
             case other: return other
 
     impl finished(move self) -> Value:
-        match move self:
-            case Object(members): return Object(Members.of(joined(members.taken())))
-            case other: return other
+        return self
 
 pub impl next(s: bytes, at: int) -> n: Next:
     start = spacesEnd(s, at)

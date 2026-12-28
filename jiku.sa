@@ -577,13 +577,6 @@ impl answer(program: filter.Filter, options: Options, move input: value.Value) -
         return Reply(output, Ending("", last, Finished))
     return Reply(output, Ending(failureText(found.failure.value), last, Failed))
 
-impl known(variables: List[value.Member]) -> evaluation.Variables:
-    mut result: evaluation.Variables = Map.new()
-    for i, variable in variables:
-        invariant result == known(variables[:i])
-        result.put(variable.name.clone(), variable.value.clone())
-    return result
-
 impl written(values: List[value.Value], n: int, options: Options) -> bytes:
     if n <= 0 or n > len(values):
         return ""
@@ -612,6 +605,13 @@ impl failureText(why: value.Value) -> bytes:
     match why:
         case value.String(text): return f"jiku: error: {text}\n"
         case _: return f"jiku: error (not a string): {value.write(why)}\n"
+
+impl known(variables: List[value.Member]) -> evaluation.Variables:
+    mut result: evaluation.Variables = Map.new()
+    for i, variable in variables:
+        invariant result == known(variables[:i])
+        result.put(variable.name.clone(), variable.value.clone())
+    return result
 
 lemma followedIsAssociative(a: Reply, b: Reply, c: Reply):
     ensure followed(followed(a, b), c) == followed(a, followed(b, c))

@@ -156,7 +156,7 @@ fn html(text: string) -> string:
 
 fn fromEntries(given: value.Value) -> Result[value.Value, value.Value]:
     items = try valuesOf(given)
-    return Ok(value.Object(value.joined(try membersOfFirst(items, len(items)))))
+    return Ok(value.Object(try membersOfFirst(items, len(items))))
 
 fn sort(given: value.Value) -> Result[value.Value, value.Value]:
     match given:
@@ -185,7 +185,7 @@ fn toEntries(given: value.Value) -> Result[value.Value, value.Value]:
         case _: return Ok(value.Null)
 
 law entriesComeBack():
-    pair = value.Object([value.Member("a", value.Null), value.Member("b", value.Bool(true))])
+    pair = value.pairOf("a", value.Null, "b", value.Bool(true))
     entries = toEntries(pair)
     ensure entries is Ok and fromEntries(entries.value) == Ok(pair)
 
@@ -344,12 +344,15 @@ fn bitsAt(content: bytes, at: int) -> bits: int:
     found = sixBits(content[at])
     return found.value if found is Some else 0
 
-fn membersOfFirst(items: List[value.Value], n: int) -> Result[List[value.Member], value.Value]:
+fn membersOfFirst(items: List[value.Value], n: int) -> Result[
+    Map[string, value.Value], value.Value
+]:
     decreases n
     if n <= 0 or n > len(items):
         return Ok([])
     before = try membersOfFirst(items, n - 1)
-    return Ok(before + [try memberOf(items[n - 1])])
+    last = try memberOf(items[n - 1])
+    return Ok(before.put(last.key, last.value))
 
 fn negate(given: value.Value) -> Result[value.Value, value.Value]:
     match given:
@@ -383,8 +386,8 @@ fn keys(given: value.Value, areSorted: bool) -> Result[value.Value, value.Value]
     match given:
         case value.Array(items): return Ok(value.Array([numberOf(i) for i in range(len(items))]))
         case value.Object(members):
-            ordered = value.sorted(members) if areSorted else members
-            return Ok(value.Array([value.String(m.name) for m in ordered]))
+            names = value.sortedNames(members) if areSorted else [m.key for m in members]
+            return Ok(value.Array([value.String(name) for name in names]))
         case _: return failure(described(given) + " has no keys")
 
 fn toText(given: value.Value) -> string:
@@ -475,7 +478,7 @@ fn reverse(given: value.Value) -> Result[value.Value, value.Value]:
 fn index(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
     match (given, key):
         case(value.Object(members), value.String(name)):
-            return Ok(memberOr(members, name, value.Null))
+            return Ok(members.getOr(name, value.Null))
         case(value.Null, value.String(_) | value.Number(_) | value.Literal(_)):
             return Ok(value.Null)
         case(value.Array(items), value.Number(_) | value.Literal(_)):
@@ -485,8 +488,8 @@ fn index(given: value.Value, key: value.Value) -> Result[value.Value, value.Valu
                 return Ok(value.Null)
             if not hasBounds(bounds):
                 return failure("Array/string slice indices must be integers")
-            start = memberOr(bounds, "start", value.Null)
-            return slice(given, start, memberOr(bounds, "end", value.Null))
+            start = bounds.getOr("start", value.Null)
+            return slice(given, start, bounds.getOr("end", value.Null))
         case(value.Array(items), value.Array(part)): return Ok(value.Array(startsOf(items, part)))
         case _:
             return failure("Cannot index " + typeName(given) + " with " + described(key))
@@ -506,8 +509,8 @@ fn isPartAt(items: List[value.Value], part: List[value.Value], at: int) -> bool:
         and 0 < len(part) <= len(items) - at
         and all(value.order(items[at + j], part[j]) is value.Same for j in range(len(part)))
 
-fn hasBounds(bounds: List[value.Member]) -> bool:
-    return value.member(bounds, "start") is Some and value.member(bounds, "end") is Some
+fn hasBounds(bounds: Map[string, value.Value]) -> bool:
+    return bounds.has("start") and bounds.has("end")
 
 fn whole(size: f64) -> n: int:
     ensure -largestInt - 1 <= n <= largestInt
@@ -519,10 +522,6 @@ fn whole(size: f64) -> n: int:
 
 fn clamped(n: int) -> int:
     return max(-largestInt - 1, min(n, largestInt))
-
-fn memberOr(members: List[value.Member], name: string, missing: value.Value) -> value.Value:
-    found = value.member(members, name)
-    return missing if found is None else found.value
 
 fn itemAt(items: List[value.Value], i: int) -> value.Value:
     at = i + len(items) if i < 0 else i
@@ -596,7 +595,7 @@ fn plus(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
         case(value.String(first), value.String(second)): return Ok(value.String(first + second))
         case(value.Array(xs), value.Array(ys)): return Ok(value.Array(xs + ys))
         case(value.Object(ms), value.Object(ns)):
-            return Ok(value.Object(value.joined(ms + ns)))
+            return Ok(value.Object(Map.putFirst(ms, ns, len(ns))))
         case _: return calculated(a, b, "added", fn(x, y) = x + y)
 
 fn absolute(given: value.Value) -> Result[value.Value, value.Value]:
@@ -616,25 +615,25 @@ fn implodedFirst(items: List[value.Value], n: int) -> Result[value.Value, value.
     return plus(before, value.String(found.value.text() if found is Some else "�"))
 
 fn entry(key: value.Value, given: value.Value) -> value.Value:
-    return value.Object([value.Member("key", key), value.Member("value", given)])
+    return value.pairOf("key", key, "value", given)
 
-fn memberOf(given: value.Value) -> Result[value.Member, value.Value]:
+fn memberOf(given: value.Value) -> Result[Map.Entry[string, value.Value], value.Value]:
     match given:
         case value.Object(members):
             name = firstTrue(members, ["key", "Key", "name", "Name"], 0)
-            item = memberOr(members, "value", memberOr(members, "Value", value.Null))
+            item = members.getOr("value", members.getOr("Value", value.Null))
             match name:
-                case value.String(text): return Ok(value.Member(text, item))
+                case value.String(text): return Ok(Map.Entry(text, item))
                 case _: return Err(value.String("Cannot use " + described(name) + " as object key"))
         case value.Null: return Err(value.String("Cannot use null (null) as object key"))
         case _:
             return Err(value.String("Cannot index " + typeName(given) + " with string (\"key\")"))
 
-fn firstTrue(members: List[value.Member], names: List[string], i: int) -> value.Value:
+fn firstTrue(members: Map[string, value.Value], names: List[string], i: int) -> value.Value:
     decreases len(names) - i
     if i < 0 or i >= len(names):
         return value.Null
-    found = memberOr(members, names[i], value.Null)
+    found = members.getOr(names[i], value.Null)
     return found if isTrue(found) else firstTrue(members, names, i + 1)
 
 fn binary(
@@ -803,7 +802,7 @@ fn withoutParts(given: value.Value, keys: List[value.Value]) -> Result[value.Val
             wrong = firstWrong(keys, 0, true)
             if wrong is Some:
                 return failure("Cannot delete " + typeName(wrong.value) + " field of object")
-            return Ok(value.Object([m for m in members if not value.String(m.name) in keys]))
+            return Ok(value.Object([m for m in members if not value.String(m.key) in keys]))
         case value.Array(items):
             wrong = firstWrong(keys, 0, false)
             if wrong is Some:
@@ -818,15 +817,15 @@ fn withoutParts(given: value.Value, keys: List[value.Value]) -> Result[value.Val
 
 law siblingsGoAtOnce():
     three = value.Array([value.Null, value.Bool(true), value.Bool(false)])
-    keys = [value.Object([value.Member("start", value.Null), value.Member("end", value.Null)])]
+    keys = [value.pairOf("start", value.Null, "end", value.Null)]
     ensure withoutParts(three, keys) == Ok(value.Array([]))
 
 fn isPlaceOf(key: value.Value, i: int, count: int) -> bool:
     match key:
         case value.Object(bounds):
-            return startOf(memberOr(bounds, "start", value.Null), count)
+            return startOf(bounds.getOr("start", value.Null), count)
                 <= i
-                < endOf(memberOr(bounds, "end", value.Null), count)
+                < endOf(bounds.getOr("end", value.Null), count)
         case _:
             at = wholeOf(key)
             return i == (at + count if at < 0 else at)
@@ -859,10 +858,10 @@ fn longest(paths: List[List[value.Value]], n: int) -> int:
     return 0 if n <= 0 or n > len(paths) else max(longest(paths, n - 1), len(paths[n - 1]))
 
 fn withSlice(
-    items: List[value.Value], bounds: List[value.Member], part: value.Value
+    items: List[value.Value], bounds: Map[string, value.Value], part: value.Value
 ) -> Result[value.Value, value.Value]:
-    start = memberOr(bounds, "start", value.Null)
-    end = memberOr(bounds, "end", value.Null)
+    start = bounds.getOr("start", value.Null)
+    end = bounds.getOr("end", value.Null)
     if not (hasBounds(bounds) and isBound(start) and isBound(end)):
         return failure("Array/string slice indices must be integers")
     from = startOf(start, len(items))
@@ -879,9 +878,9 @@ fn withPart(
 ) -> Result[value.Value, value.Value]:
     match (given, key):
         case(value.Null, value.String(name)):
-            return Ok(value.Object([value.Member(name, part)]))
+            return Ok(value.Object([Map.Entry(name, part)]))
         case(value.Object(members), value.String(name)):
-            return Ok(value.Object(value.put(members, name, part)))
+            return Ok(value.Object(members.put(name, part)))
         case(value.Null | value.Array(_), value.Number(_) | value.Literal(_)):
             if isFloat(key, fn(x) = f64.isNan(x)):
                 return failure("Cannot set array element at NaN index")
@@ -918,16 +917,18 @@ fn times(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
             return refused(a, b, "multiplied") if count is None else repeated(text, count.value)
         case _: return calculated(a, b, "multiplied", fn(x, y) = x * y)
 
-fn mergedFirst(members: List[value.Member], more: List[value.Member], n: int) -> List[value.Member]:
+fn mergedFirst(
+    members: Map[string, value.Value], more: Map[string, value.Value], n: int
+) -> Map[string, value.Value]:
     decreases size(more), n
     if n <= 0 or n > len(more):
         return members
     before = mergedFirst(members, more, n - 1)
     last = more[n - 1]
-    match (memberOr(before, last.name, value.Null), last.value):
+    match (before.getOr(last.key, value.Null), last.value):
         case(value.Object(ms), value.Object(ns)):
-            return value.put(before, last.name, value.Object(mergedFirst(ms, ns, len(ns))))
-        case _: return value.put(before, last.name, last.value)
+            return before.put(last.key, value.Object(mergedFirst(ms, ns, len(ns))))
+        case _: return before.put(last.key, last.value)
 
 fn repeated(text: string, count: f64) -> Result[value.Value, value.Value]:
     if not count >= 0.0:
@@ -967,7 +968,7 @@ fn distance(n: int) -> int:
 fn hasKey(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
     match (given, key):
         case(value.Object(members), value.String(name)):
-            return Ok(value.Bool(value.member(members, name) is Some))
+            return Ok(value.Bool(members.has(name)))
         case(value.Array(items), value.Number(_) | value.Literal(_)):
             return Ok(value.Bool(0 <= wholeOf(key) < len(items)))
         case(value.Null, value.String(_) | value.Number(_) | value.Literal(_)):
@@ -990,7 +991,7 @@ fn isIn(b: value.Value, a: value.Value) -> bool:
         case(value.String(first), value.String(second)): return first.contains(second)
         case(value.Array(xs), value.Array(ys)): return all(any(isIn(y, x) for x in xs) for y in ys)
         case(value.Object(ms), value.Object(ns)):
-            return all(any(m.name == n.name and isIn(n.value, m.value) for m in ms) for n in ns)
+            return all(ms.has(n.key) and isIn(n.value, ms.getOr(n.key, value.Null)) for n in ns)
         case _: return value.order(a, b) is value.Same
 
 fn flat(items: List[value.Value], n: int, depth: int) -> List[value.Value]:
@@ -1138,7 +1139,7 @@ fn slice(
             from = startOf(start, len(cs))
             return Ok(value.String(joined(cs[from:max(from, endOf(end, len(cs)))])))
         case _:
-            bounds = value.Object([value.Member("start", start), value.Member("end", end)])
+            bounds = value.pairOf("start", start, "end", end)
             return failure("Cannot index " + typeName(given) + " with " + described(bounds))
 
 law partsAreTaken():
@@ -1165,8 +1166,7 @@ fn setPath(
 
 law partsAreReplaced():
     made = setPath(value.Null, value.Array([value.String("a"), value.String("b")]), value.Null)
-    ensure made
-        == Ok(value.Object([value.Member("a", value.Object([value.Member("b", value.Null)]))]))
+    ensure made == Ok(value.Object([Map.Entry("a", value.Object([Map.Entry("b", value.Null)]))]))
 
 fn withValueAt(
     given: value.Value, keys: List[value.Value], i: int, new: value.Value

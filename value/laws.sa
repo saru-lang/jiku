@@ -1,6 +1,49 @@
 proof valuesFollowEachOther():
     pass
 
+proof numbersAreKept():
+    assert decimal("1.50") == Decimal(false, "150", -2)
+
+proof zerosAheadAreLeftOut():
+    pass
+
+proof largeNumbersHaveAnExponent():
+    pass
+
+proof smallNumbersHaveAnExponent():
+    pass
+
+proof ordersOfValues():
+    decimalsOfOne()
+    decimalsOfMinusHundred()
+    arraysOfTwoAndOne()
+
+lemma decimalsOfOne():
+    ensure orderOfDecimals(decimal("1.0"), decimal("1")) is Same
+    pass
+
+lemma decimalsOfMinusHundred():
+    ensure orderOfDecimals(decimal("-1e2"), decimal("-99")) is Before
+    assert decimal("-1e2") == Decimal(true, "1", 2)
+    assert decimal("-99") == Decimal(true, "99", 0)
+
+lemma arraysOfTwoAndOne():
+    ensure order(Array([Null, Null]), Array([Null])) is After
+    two = [Null, Null]
+    single = [Null]
+    assert withSortedNames(Null) == Null
+    assert withSortedNames(Array(two)) == Array(two)
+    assert withSortedNames(Array(single)) == Array(single)
+    assert orderOfSorted(Null, Null) is Same
+    assert orderOfItems(two, single, 1) is After
+    assert orderOfItems(two, single, 0) is After
+
+proof textsAreEscaped():
+    pass
+
+proof arraysAreIndented():
+    pass
+
 proof joinedInSteps(a: List[Member], b: List[Member]):
     joinedSteps(a, b)
 
@@ -88,47 +131,4 @@ lemma joinedOfDistinct(xs: List[Member]):
         assert joined(xs) == []
 
 proof lastMemberCounts():
-    pass
-
-proof numbersAreKept():
-    assert decimal("1.50") == Decimal(false, "150", -2)
-
-proof zerosAheadAreLeftOut():
-    pass
-
-proof largeNumbersHaveAnExponent():
-    pass
-
-proof smallNumbersHaveAnExponent():
-    pass
-
-proof ordersOfValues():
-    decimalsOfOne()
-    decimalsOfMinusHundred()
-    arraysOfTwoAndOne()
-
-lemma decimalsOfOne():
-    ensure orderOfDecimals(decimal("1.0"), decimal("1")) is Same
-    pass
-
-lemma decimalsOfMinusHundred():
-    ensure orderOfDecimals(decimal("-1e2"), decimal("-99")) is Before
-    assert decimal("-1e2") == Decimal(true, "1", 2)
-    assert decimal("-99") == Decimal(true, "99", 0)
-
-lemma arraysOfTwoAndOne():
-    ensure order(Array([Null, Null]), Array([Null])) is After
-    two = [Null, Null]
-    single = [Null]
-    assert withSortedNames(Null) == Null
-    assert withSortedNames(Array(two)) == Array(two)
-    assert withSortedNames(Array(single)) == Array(single)
-    assert orderOfSorted(Null, Null) is Same
-    assert orderOfItems(two, single, 1) is After
-    assert orderOfItems(two, single, 0) is After
-
-proof textsAreEscaped():
-    pass
-
-proof arraysAreIndented():
     pass

@@ -36,10 +36,10 @@ pub type Value = Null
         return Array(self.items + [item]) if self is Array else self
 
     fn withMember(self, name: string, value: Value) -> Value:
-        return Object(self.members + [Member(name, value)]) if self is Object else self
+        return Object(self.members.put(name, value)) if self is Object else self
 
     fn finished(self) -> Value:
-        return Object(joined(self.members)) if self is Object else self
+        return self
 
 type Items = List[Value]:
     fn of(items: List[Value]) -> Items:
@@ -54,20 +54,18 @@ type Items = List[Value]:
     fn add(mut self, item: Value):
         ensure self == old(self) + [item]
 
-type Members = List[Member]:
-    fn of(items: List[Member]) -> Members:
-        ensure result == items
+type Members = Map[string, Value]:
+    fn of(members: Map[string, Value]) -> Members:
+        ensure result == members
 
-    fn list(self) -> List[Member]:
+    fn map(self) -> Map[string, Value]:
         ensure result == self
 
-    fn taken(self) -> List[Member]:
+    fn taken(self) -> Map[string, Value]:
         ensure result == self
 
-    fn add(mut self, member: Member):
-        ensure self == old(self) + [member]
-
-pub type Member(name: string, value: Value)
+    fn put(mut self, name: string, value: Value):
+        ensure self == old(self).put(name, value)
 
 pub type Next = End | Found(value: Value, end: int) | Malformed(at: int)
 
@@ -121,37 +119,9 @@ fn wordEnd(s: bytes, at: int) -> end: int:
         return at
     return wordEnd(s, at + 1)
 
-fn joined(members: List[Member]) -> List[Member]:
-    decreases len(members)
-    if len(members) == 0:
-        return []
-    last = members[len(members) - 1]
-    return put(joined(members[:len(members) - 1]), last.name, last.value)
-
-pub law joinedInSteps(a: List[Member], b: List[Member]):
-    ensure joined(joined(a) + b) == joined(a + b)
-
-fn put(members: List[Member], name: string, value: Value) -> List[Member]:
-    decreases len(members)
-    if len(members) == 0:
-        return [Member(name, value)]
-    if members[0].name == name:
-        return [Member(name, value)] + members[1:]
-    return [members[0]] + put(members[1:], name, value)
-
-law lastMemberCounts():
-    ensure put([Member("a", Null), Member("b", Null)], "a", Bool(true))
-        == [Member("a", Bool(true)), Member("b", Null)]
-
-fn member(members: List[Member], name: string) -> found: Option[Value]:
-    decreases len(members)
-    ensure (found is Some) == any(m.name == name for m in members)
-    if len(members) == 0:
-        return None
-    return Some(members[0].value) if members[0].name == name else member(members[1:], name)
-
-fn sorted(members: List[Member]) -> List[Member]:
-    return members.sortBy(fn(m) = m.name)
+fn pairOf(first: string, one: Value, second: string, other: Value) -> Value:
+    members: Map[string, Value] = [Map.Entry(first, one)]
+    return Object(members.put(second, other))
 
 fn number(digits: bytes) -> Value:
     if isShort(digits) or hasFarExponent(digits):
@@ -289,9 +259,6 @@ fn toFloat(digits: bytes) -> f64:
     return f64.ofBits(0xfff0000000000000 if digits.startsWith("-") else 0x7ff0000000000000)
 
 fn order(a: Value, b: Value) -> Order:
-    return orderOfSorted(withSortedNames(a), withSortedNames(b))
-
-fn orderOfSorted(a: Value, b: Value) -> Order:
     decreases size(a) + size(b), 1, 0
     if rank(a) != rank(b):
         return Before if rank(a) < rank(b) else After
@@ -300,8 +267,8 @@ fn orderOfSorted(a: Value, b: Value) -> Order:
         case(String(first), String(second)): return orderOfBytes(first, second)
         case(Array(xs), Array(ys)): return orderOfItems(xs, ys, 0)
         case(Object(ms), Object(ns)):
-            names = orderOfNames(ms, ns, 0)
-            return orderOfMembers(ms, ns, 0) if names is Same else names
+            names = orderOfNames(sortedNames(ms), sortedNames(ns), 0)
+            return orderOfMembers(ms, ns, sortedNames(ms), 0) if names is Same else names
         case _: return orderOfNumbers(a, b)
 
 fn rank(given: Value) -> int:
@@ -317,7 +284,7 @@ fn orderOfItems(xs: List[Value], ys: List[Value], i: int) -> Order:
     decreases size(xs) + size(ys), 0, len(xs) - i
     if i < 0 or i >= len(xs) or i >= len(ys):
         return orderOfSizes(len(xs), len(ys))
-    first = orderOfSorted(xs[i], ys[i])
+    first = order(xs[i], ys[i])
     return orderOfItems(xs, ys, i + 1) if first is Same else first
 
 fn orderOfSizes(a: int, b: int) -> Order:
@@ -325,19 +292,28 @@ fn orderOfSizes(a: int, b: int) -> Order:
         return Same
     return Before if a < b else After
 
-fn orderOfNames(ms: List[Member], ns: List[Member], i: int) -> Order:
-    decreases len(ms) - i
-    if i < 0 or i >= len(ms) or i >= len(ns):
-        return orderOfSizes(len(ms), len(ns))
-    first = orderOfBytes(ms[i].name, ns[i].name)
-    return orderOfNames(ms, ns, i + 1) if first is Same else first
+fn orderOfNames(first: List[string], second: List[string], i: int) -> Order:
+    decreases len(first) - i
+    if i < 0 or i >= len(first) or i >= len(second):
+        return orderOfSizes(len(first), len(second))
+    here = orderOfBytes(first[i], second[i])
+    return orderOfNames(first, second, i + 1) if here is Same else here
 
-fn orderOfMembers(ms: List[Member], ns: List[Member], i: int) -> Order:
-    decreases size(ms) + size(ns), 0, len(ms) - i
-    if i < 0 or i >= len(ms) or i >= len(ns):
+fn sortedNames(members: Map[string, Value]) -> List[string]:
+    return [m.key for m in members].sortBy(fn(name) = name)
+
+fn orderOfMembers(
+    ms: Map[string, Value], ns: Map[string, Value], names: List[string], i: int
+) -> Order:
+    decreases size(ms) + size(ns), 0, len(names) - i
+    if i < 0 or i >= len(names):
         return Same
-    first = orderOfSorted(ms[i].value, ns[i].value)
-    return orderOfMembers(ms, ns, i + 1) if first is Same else first
+    one = ms.get(names[i])
+    other = ns.get(names[i])
+    if one is None or other is None:
+        return Same
+    first = order(one.value, other.value)
+    return orderOfMembers(ms, ns, names, i + 1) if first is Same else first
 
 fn orderOfBytes(a: bytes, b: bytes) -> Order:
     return orderOfBytesFrom(a, b, 0)
@@ -395,16 +371,8 @@ fn floatOf(given: Value) -> f64:
         case Literal(digits): return toFloat(digits)
         case _: return 0.0
 
-fn withSortedNames(given: Value) -> Value:
-    decreases size(given)
-    match given:
-        case Array(items): return Array([withSortedNames(x) for x in items])
-        case Object(members):
-            return Object(sorted([Member(m.name, withSortedNames(m.value)) for m in members]))
-        case _: return given
-
 fn write(given: Value, style: Style = oneLine) -> bytes:
-    return written(withSortedNames(given) if style.isSorted else given, style, firstLine(style))
+    return written(given, style, firstLine(style))
 
 law textsAreEscaped():
     ensure write(String("a\n\x7f")) == "\"a\\n\\u007f\""
@@ -431,8 +399,29 @@ fn written(given: Value, style: Style, start: bytes) -> bytes:
         case Object(members):
             if len(members) == 0:
                 return "{}"
-            inside = membersWritten(members, len(members), style, deeper(start, style))
-            return "{" + inside + start + "}"
+            next = deeper(start, style)
+            if style.isSorted:
+                names = sortedNames(members)
+                return "{" + namesWritten(members, names, len(names), style, next) + start + "}"
+            return "{" + membersWritten(members, len(members), style, next) + start + "}"
+
+fn namesWritten(
+    members: Map[string, Value], names: List[string], n: int, style: Style, start: bytes
+) -> bytes:
+    decreases size(members), 0, n
+    if n <= 0 or n > len(names):
+        return ""
+    before = namesWritten(members, names, n - 1, style, start)
+    last = members.get(names[n - 1])
+    if last is None:
+        return before
+    return before + memberWritten(names[n - 1], n, style, start) + written(last.value, style, start)
+
+fn memberWritten(name: string, n: int, style: Style, start: bytes) -> bytes:
+    return ("," if n > 1 else "")
+        + start
+        + quoted(name, style.isAscii)
+        + (":" if style.indent is None else ": ")
 
 fn itemsWritten(items: List[Value], n: int, style: Style, start: bytes) -> bytes:
     decreases size(items), 0, n
@@ -446,15 +435,12 @@ fn itemsWritten(items: List[Value], n: int, style: Style, start: bytes) -> bytes
 fn deeper(start: bytes, style: Style) -> bytes:
     return start if style.indent is None else start + style.indent.value
 
-fn membersWritten(members: List[Member], n: int, style: Style, start: bytes) -> bytes:
+fn membersWritten(members: Map[string, Value], n: int, style: Style, start: bytes) -> bytes:
     decreases size(members), 0, n
     if n <= 0 or n > len(members):
         return ""
     return membersWritten(members, n - 1, style, start)
-        + ("," if n > 1 else "")
-        + start
-        + quoted(members[n - 1].name, style.isAscii)
-        + (":" if style.indent is None else ": ")
+        + memberWritten(members[n - 1].key, n, style, start)
         + written(members[n - 1].value, style, start)
 
 fn quoted(text: string, isAscii: bool) -> bytes:

@@ -73,12 +73,6 @@ fn sliced(given: value.Value, bounds: List[value.Member]) -> Result[value.Value,
     start = memberOr(bounds, "start", value.Null)
     return slice(given, start, memberOr(bounds, "end", value.Null))
 
-impl memberOr(members: List[value.Member], name: string, missing: value.Value) -> value.Value:
-    found = value.member(members, name)
-    if found is None:
-        return missing.clone()
-    return found.value.clone()
-
 impl itemAt(items: List[value.Value], i: int) -> value.Value:
     at = i + len(items) if i < 0 else i
     if 0 <= at < len(items):
@@ -201,3 +195,9 @@ fn flattenInto(mut out: List[value.Value], item: value.Value, depth: int):
                 return
             out.push(item.clone())
         case _: out.push(item.clone())
+
+impl memberOr(members: List[value.Member], name: string, missing: value.Value) -> value.Value:
+    found = value.member(members, name)
+    if found is None:
+        return missing.clone()
+    return found.value.clone()
