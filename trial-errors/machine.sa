@@ -1,10 +1,3 @@
-lemma followedKeepsLeft(first: Outcome, second: Outcome):
-    require first.failure is Some
-    ensure followed(first, second) == first
-
-lemma coversIsReflexive(first: Told):
-    ensure covers(first, first)
-
 lemma coversJoinedOnRight(second: Told, first: Told, first2: Told):
     require covers(first, first2)
     ensure covers(joined(second, first), joined(second, first2))
@@ -671,7 +664,9 @@ lemma countedEachByCovers(right: int, next: Next, lefts: List[int], n: int):
     )
     decreases n
     if n == 0:
-        pass
+        assert countedEachBy(lefts, right, 0) == failing(None)
+        assert onwardAll(RightIs(right, Share(next)), lefts, 0) == failing(None)
+        coversIsReflexive(failing(None))
     else:
         given = lefts[n - 1]
         before = countedEachBy(lefts, right, n - 1)
@@ -696,6 +691,9 @@ lemma countedEachByCovers(right: int, next: Next, lefts: List[int], n: int):
             middle,
             onwardAll(RightIs(right, Share(next)), lefts, n)
         )
+
+lemma coversIsReflexive(first: Told):
+    ensure covers(first, first)
 
 lemma forwardTick(next: Next, told: Told):
     ensure forward(next, tick(told)) == tick(forward(next, told))
@@ -975,7 +973,10 @@ lemma forwardCoversPipeTo(second: Filter, next: Next, values: List[int], n: int)
     )
     decreases n
     if n == 0:
-        pass
+        forwardFailing(next, None)
+        assert countedThrough(second, values, 0) == failing(None)
+        assert onwardAll(PipeTo(second, Share(next)), values, 0) == failing(None)
+        coversIsReflexive(failing(None))
     else:
         given = values[n - 1]
         before = countedThrough(second, values, n - 1)
@@ -1071,7 +1072,10 @@ lemma countedQuotientsCovers(left: Filter, input: int, next: Next, rights: List[
     )
     decreases n
     if n == 0:
-        pass
+        forwardFailing(next, None)
+        assert countedQuotients(counted(left, input), rights, 0) == failing(None)
+        assert onwardAll(LeftOf(left, input, Share(next)), rights, 0) == failing(None)
+        coversIsReflexive(failing(None))
     else:
         given = rights[n - 1]
         lefts = counted(left, input)
