@@ -17,9 +17,16 @@ type Options(
     isRaw: bool,
     isJoined: bool,
     hasExitStatus: bool,
+    endsWithNul: bool,
     style: value.Style,
-    variables: evaluation.Variables
+    variables: evaluation.Variables,
+    positional: List[value.Value],
+    files: List[Named]
 ) implements Clone
+
+type Named(name: string, path: bytes, isText: bool) implements Clone
+
+type Rest = Files | Texts | Values
 
 type Misuse = UnknownOption(option: bytes)
     | MissingName(option: bytes)
@@ -35,11 +42,22 @@ type State = Unused | Finished | Failed
 
 fn usualOptions() -> Options:
     return Options(
-        false, false, false, false, false, false, false, value.Style(Some("  "), false, false), []
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        value.Style(Some("  "), false, false),
+        [],
+        [],
+        []
     )
 
 fn readCommand(args: List[bytes]) -> Result[Command, Misuse]:
-    return commandFrom(args, usualOptions(), [])
+    return commandFrom(args, usualOptions(), [], Files)
 
 law optionsAreRead():
     ensure readCommand([".a", "-rc", "f"])
@@ -60,29 +78,79 @@ law otherOptionsAreRefused():
 law restIsNoOption():
     ensure readCommand(["--", "-r"]) == Ok(Run(usualOptions(), ["-r"]))
 
-fn commandFrom(args: List[bytes], options: Options, before: List[bytes]) -> Result[Command, Misuse]:
+law argumentsAreRead():
+    one = value.String("1")
+    two = value.Number(2.0)
+    ensure readCommand([".", "f", "--args", "1", "--jsonargs", "2"])
+        == Ok(Run(usualOptions().with(positional = [one, two]), [".", "f"]))
+    ensure readCommand(["--args", ".", "--", "1"])
+        == Ok(Run(usualOptions().with(positional = [one]), ["."]))
+    ensure readCommand([".", "--jsonargs", "["]) == Err(NoJson("--jsonargs"))
+
+fn commandFrom(
+    args: List[bytes], options: Options, before: List[bytes], rest: Rest
+) -> Result[Command, Misuse]:
     decreases len(args)
     if len(args) == 0:
         return Ok(Run(options, before))
     if args[0] == "--":
-        return Ok(Run(options, before + args[1:]))
+        return withRest(args[1:], options, before, rest)
     if args[0] == "--help" or args[0] == "-h":
         return Ok(Help)
     if args[0] == "--version" or args[0] == "-V":
         return Ok(Version)
+    if args[0] == "--args":
+        return commandFrom(args[1:], options, before, Texts)
+    if args[0] == "--jsonargs":
+        return commandFrom(args[1:], options, before, Values)
     if args[0] == "--arg" or args[0] == "--argjson":
         if len(args) < 3:
             return Err(MissingName(args[0]))
         given = try variable(args[0], args[1], args[2])
         known = withFirst(options.variables, given.key, given.value)
-        return commandFrom(args[3:], options.with(variables = known), before)
+        return commandFrom(args[3:], options.with(variables = known), before, rest)
+    if args[0] == "--slurpfile" or args[0] == "--rawfile":
+        if len(args) < 3:
+            return Err(MissingName(args[0]))
+        return commandFrom(args[3:], try withFile(options, args[0], args[1], args[2]), before, rest)
     if args[0] == "--indent":
         if len(args) < 2:
             return Err(BadIndent)
-        return commandFrom(args[2:], withIndent(options, Some(try spaces(args[1]))), before)
+        return commandFrom(args[2:], withIndent(options, Some(try spaces(args[1]))), before, rest)
     if isOption(args[0]):
-        return commandFrom(args[1:], try withOption(options, args[0]), before)
-    return commandFrom(args[1:], options, before + [args[0]])
+        return commandFrom(args[1:], try withOption(options, args[0]), before, rest)
+    if rest is Files or len(before) == 0:
+        return commandFrom(args[1:], options, before + [args[0]], rest)
+    return commandFrom(args[1:], try withPositional(options, args[0], rest), before, rest)
+
+fn withRest(
+    args: List[bytes], options: Options, before: List[bytes], rest: Rest
+) -> Result[Command, Misuse]:
+    decreases len(args)
+    if rest is Files:
+        return Ok(Run(options, before + args))
+    if len(args) == 0:
+        return Ok(Run(options, before))
+    if len(before) == 0:
+        return withRest(args[1:], options, [args[0]], rest)
+    return withRest(args[1:], try withPositional(options, args[0], rest), before, rest)
+
+fn withPositional(options: Options, text: bytes, rest: Rest) -> Result[Options, Misuse]:
+    given = try argument("--jsonargs" if rest is Values else "--args", text, rest is Values)
+    return Ok(options.with(positional = options.positional + [given]))
+
+fn withFile(options: Options, option: bytes, name: bytes, path: bytes) -> Result[Options, Misuse]:
+    if not string.isText(name):
+        return Err(NoText(option))
+    text = string.fromValid(name)
+    if options.variables.has(text):
+        return Ok(options)
+    return Ok(
+        options.with(
+            variables = options.variables.put(text, value.Null),
+            files = options.files + [Named(text, path, option == "--rawfile")]
+        )
+    )
 
 fn withFirst(
     variables: evaluation.Variables, name: string, given: value.Value
@@ -97,15 +165,18 @@ fn isOption(arg: bytes) -> bool:
 fn variable(
     option: bytes, name: bytes, text: bytes
 ) -> Result[Map.Entry[string, value.Value], Misuse]:
-    if not string.isText(name) or not string.isText(text):
+    if not string.isText(name):
         return Err(NoText(option))
-    if option == "--arg":
-        return Ok(Map.Entry(string.fromValid(name), value.String(string.fromValid(text))))
+    return Ok(Map.Entry(string.fromValid(name), try argument(option, text, option == "--argjson")))
+
+fn argument(option: bytes, text: bytes, isJson: bool) -> Result[value.Value, Misuse]:
+    if not string.isText(text):
+        return Err(NoText(option))
+    if not isJson:
+        return Ok(value.String(string.fromValid(text)))
     match value.next(text, 0):
         case value.Found(given, end):
-            if value.next(text, end) is value.End:
-                return Ok(Map.Entry(string.fromValid(name), given))
-            return Err(NoJson(option))
+            return Ok(given) if value.next(text, end) is value.End else Err(NoJson(option))
         case _: return Err(NoJson(option))
 
 fn spaces(count: bytes) -> Result[string, Misuse]:
@@ -132,6 +203,8 @@ fn withOption(options: Options, option: bytes) -> Result[Options, Misuse]:
         case "--monochrome-output": return withLetter(options, option, 'M')
         case "--exit-status": return withLetter(options, option, 'e')
         case "--from-file": return withLetter(options, option, 'f')
+        case "--raw-output0": return Ok(options.with(isRaw = true, endsWithNul = true))
+        case "--binary" | "--unbuffered": return Ok(options)
         case "--tab": return Ok(withIndent(options, Some("\t")))
         case _: return withLetters(options, option, len(option))
 
@@ -151,7 +224,7 @@ fn withLetter(options: Options, option: bytes, letter: int) -> Result[Options, M
         case 'j': return Ok(options.with(isRaw = true, isJoined = true))
         case 'a': return Ok(options.with(style = options.style.with(isAscii = true)))
         case 'S': return Ok(options.with(style = options.style.with(isSorted = true)))
-        case 'M': return Ok(options)
+        case 'M' | 'b': return Ok(options)
         case 'e': return Ok(options.with(hasExitStatus = true))
         case 'f': return Ok(options.with(isFilterInFile = true))
         case _: return Err(UnknownOption(option))
@@ -240,11 +313,35 @@ fn followed(first: Reply, second: Reply) -> Reply:
 fn unreadable(at: int) -> Reply:
     return Reply("", Ending("jiku: parse error at byte " + at.decimal() + "\n", None, Failed))
 
+fn contentOf(text: bytes, isText: bool) -> Option[value.Value]:
+    require len(text) <= longestInput
+    if isText:
+        return Some(valueOfText(text))
+    return Some(value.Array(try valuesFrom(text, markEnd(text))))
+
+fn valuesFrom(text: bytes, at: int) -> Option[List[value.Value]]:
+    decreases len(text) - at
+    require 0 <= at <= len(text)
+    match value.next(text, at):
+        case value.End: return Some([])
+        case value.Malformed(_): return None
+        case value.Found(given, end):
+            rest = try valuesFrom(text, end)
+            return Some([given] + rest)
+
+fn argumentsShown(options: Options) -> value.Value:
+    return value.pairOf(
+        "positional", value.Array(options.positional), "named", value.Object(options.variables)
+    )
+
 fn answer(program: filter.Filter, options: Options, input: value.Value) -> Reply:
     found = evaluation.run(program, input, evaluation.scopeOf(options.variables))
-    count = len(found.values)
+    count = writable(found.values, len(found.values), options)
     last = Some(found.values[count - 1]) if count > 0 else None
     output = written(found.values, count, options)
+    if count < len(found.values):
+        why = "Cannot dump a string containing NUL with --raw-output0 option"
+        return Reply(output, Ending(failureText(value.String(why)), last, Failed))
     if found.failure is None:
         return Reply(output, Ending("", last, Finished))
     return Reply(output, Ending(failureText(found.failure.value), last, Failed))
@@ -255,14 +352,32 @@ fn written(values: List[value.Value], n: int, options: Options) -> bytes:
         return ""
     return written(values, n - 1, options) + shown(values[n - 1], options)
 
+fn writable(values: List[value.Value], n: int, options: Options) -> count: int:
+    decreases n
+    require 0 <= n <= len(values)
+    ensure 0 <= count <= n
+    if n <= 0 or not options.endsWithNul:
+        return n
+    before = writable(values, n - 1, options)
+    if before < n - 1 or hasNul(values[n - 1]):
+        return before
+    return n
+
+fn hasNul(given: value.Value) -> bool:
+    return given is value.String and 0 in given.text.bytes
+
 fn shown(given: value.Value, options: Options) -> bytes:
-    end: bytes = "" if options.isJoined else "\n"
     match given:
         case value.String(text):
-            return text.bytes + end
-                if options.isRaw and not options.style.isAscii
-                else value.write(given, options.style) + end
-        case _: return value.write(given, options.style) + end
+            if options.isRaw and not options.style.isAscii:
+                return text.bytes + endOf(options)
+        case _: pass
+    return value.write(given, options.style) + endOf(options)
+
+fn endOf(options: Options) -> bytes:
+    if options.endsWithNul:
+        return "\0"
+    return "" if options.isJoined else "\n"
 
 fn failureText(why: value.Value) -> bytes:
     match why:

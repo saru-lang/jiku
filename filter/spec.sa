@@ -836,6 +836,7 @@ fn definitionOfNone(name: string) -> Option[Filter]:
     match name:
         case "empty": return Some(Nothing)
         case "now": return Some(Variable("*now"))
+        case "env": return Some(Variable("ENV"))
         case "localtime": return Some(Binary(LocalTime, Identity, Variable("*zone")))
         case "todate" | "todateiso8601":
             return Some(Binary(FormatTime, Identity, textConstant(isoTime)))
