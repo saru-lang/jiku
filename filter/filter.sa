@@ -61,12 +61,14 @@ impl primaryAt(source: Source, token: Token, depth: int) -> Result[Parsed, Probl
                     Constant(value.number(textOf(source.text, token.start, token.end))), token.end
                 )
             )
-        case Quote: return textFrom(source, token.end, textConstant(""), depth - 1)
+        case Quote: return textFrom(source, token.end, textConstant(""), "text", depth - 1)
         case Binding: return variableAt(source, token)
         case Word: return wordAt(source, token, depth)
         case _: return signAt(source, token, depth)
 
-impl textFrom(source: Source, at: int, move before: Filter, depth: int) -> Result[Parsed, Problem]:
+impl textFrom(
+    source: Source, at: int, move before: Filter, format: string, depth: int
+) -> Result[Parsed, Problem]:
     decreases depth, 10
     if depth <= 0:
         return Err(TooDeep(at))
@@ -83,7 +85,8 @@ impl textFrom(source: Source, at: int, move before: Filter, depth: int) -> Resul
     after = try expect(source, inner.end, ")")
     match move inner:
         case Parsed(rest, _):
-            return textFrom(source, after, Binary(Plus, left, Unary(ToString, rest)), depth - 1)
+            whole = Binary(Plus, left, formatted(format, rest))
+            return textFrom(source, after, whole, format, depth - 1)
 
 fn piece(s: bytes, start: int, end: int) -> bytes:
     ensure result == s[start:end]
@@ -184,7 +187,7 @@ lemma joinedTexts():
     )
     source = Source("\"a\\(.)b\"".bytes, [])
     assert pipeAt(source, 4, deepest - 3) == Ok(Parsed(Identity, 5))
-    assert textFrom(source, 1, textConstant(""), deepest - 2) == Ok(Parsed(whole, 8))
+    assert textFrom(source, 1, textConstant(""), "text", deepest - 2) == Ok(Parsed(whole, 8))
     assert primaryAt(source, tokenAt(source.text, 0), deepest - 1) == Ok(Parsed(whole, 8))
     assert termAt(source, 0, deepest) == Ok(Parsed(whole, 8))
     assert operationAt(source, 0, 0, deepest) == Ok(Parsed(whole, 8))
@@ -451,7 +454,7 @@ impl keyAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
             if token.start < len(source.text):
                 name = textOf(source.text, token.start + 1, token.end)
             return Ok(Parsed(textConstant(name), token.end))
-        case Quote: return textFrom(source, token.end, textConstant(""), depth - 1)
+        case Quote: return textFrom(source, token.end, textConstant(""), "text", depth - 1)
         case _:
             if not isSign(source, token, "("):
                 return Err(Unexpected(token.start))
@@ -505,7 +508,7 @@ impl afterTerm(source: Source, move left: Parsed, depth: int) -> Result[Parsed, 
                     source, try bracketAt(source, inner, after.end, depth - 1), depth - 1
                 )
             if isSign(source, token, ".") and after.kind is Quote:
-                key = try textFrom(source, after.end, textConstant(""), depth - 1)
+                key = try textFrom(source, after.end, textConstant(""), "text", depth - 1)
                 keyEnd = key.end
                 match move key:
                     case Parsed(whole, _):
