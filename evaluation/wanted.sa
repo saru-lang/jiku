@@ -2,6 +2,21 @@ use filter
 use functions
 use value
 
+lemma cutOfCommaFailing(
+    first: filter.Filter,
+    second: filter.Filter,
+    input: value.Value,
+    scope: Scope,
+    wanted: int,
+    before: Outcome
+):
+    require wanted >= 1
+    require before == cut(run(first, input, deeper(scope)), wanted)
+    require before.failure is Some
+    ensure cut(run(filter.Comma(first, second), input, scope), wanted) == before
+    runOfCommaFailing(first, second, input, scope)
+    pass
+
 fn cut(move found: Outcome, wanted: int) -> Outcome:
     if len(found.values) < wanted:
         return found
@@ -9,10 +24,65 @@ fn cut(move found: Outcome, wanted: int) -> Outcome:
         return Outcome([], None)
     return Outcome(found.values[:wanted].clone(), None)
 
+lemma runOfCommaFailing(
+    first: filter.Filter, second: filter.Filter, input: value.Value, scope: Scope
+):
+    require run(first, input, deeper(scope)).failure is Some
+    ensure run(filter.Comma(first, second), input, scope) == run(first, input, deeper(scope))
+
+lemma cutOfCommaEnough(
+    first: filter.Filter,
+    second: filter.Filter,
+    input: value.Value,
+    scope: Scope,
+    wanted: int,
+    before: Outcome
+):
+    require wanted >= 1
+    require before == cut(run(first, input, deeper(scope)), wanted)
+    require len(before.values) >= wanted
+    ensure cut(run(filter.Comma(first, second), input, scope), wanted) == before
+    if run(first, input, deeper(scope)).failure is Some:
+        runOfCommaFailing(first, second, input, scope)
+    else:
+        runOfCommaWorking(first, second, input, scope)
+        cutOfFollowedEnough(run(first, input, deeper(scope)), run(second, input, scope), wanted)
+    pass
+
+lemma runOfCommaWorking(
+    first: filter.Filter, second: filter.Filter, input: value.Value, scope: Scope
+):
+    require run(first, input, deeper(scope)).failure is None
+    ensure run(filter.Comma(first, second), input, scope)
+        == followed(run(first, input, deeper(scope)), run(second, input, scope))
+
 lemma cutOfFollowedEnough(a: Outcome, b: Outcome, n: int):
     require n >= 0
     require len(a.values) >= n or a.failure is Some
     ensure cut(followed(a, b), n) == cut(a, n)
+
+lemma cutOfCommaShort(
+    first: filter.Filter,
+    second: filter.Filter,
+    input: value.Value,
+    scope: Scope,
+    wanted: int,
+    before: Outcome
+):
+    require wanted >= 1
+    require before == cut(run(first, input, deeper(scope)), wanted)
+    require len(before.values) < wanted and before.failure is None
+    ensure cut(run(filter.Comma(first, second), input, scope), wanted)
+        == followed(before, cut(run(second, input, scope), wanted - len(before.values)))
+    cutOfNoFailure(run(first, input, deeper(scope)), wanted)
+    runOfCommaWorking(first, second, input, scope)
+    cutOfFollowedShort(run(first, input, deeper(scope)), run(second, input, scope), wanted)
+    pass
+
+lemma cutOfNoFailure(found: Outcome, n: int):
+    require cut(found, n).failure is None
+    require len(cut(found, n).values) < n
+    ensure found.failure is None
 
 lemma cutOfFollowedShort(a: Outcome, b: Outcome, n: int):
     require n >= 0
@@ -28,19 +98,6 @@ fn firstOf(program: filter.Filter) -> filter.Filter:
         case filter.Pipe(first, _) | filter.If(first, _, _) | filter.Bind(first, _, _):
             return first.clone()
         case _: return program.clone()
-
-lemma runOfCommaFailing(
-    first: filter.Filter, second: filter.Filter, input: value.Value, scope: Scope
-):
-    require run(first, input, deeper(scope)).failure is Some
-    ensure run(filter.Comma(first, second), input, scope) == run(first, input, deeper(scope))
-
-lemma runOfCommaWorking(
-    first: filter.Filter, second: filter.Filter, input: value.Value, scope: Scope
-):
-    require run(first, input, deeper(scope)).failure is None
-    ensure run(filter.Comma(first, second), input, scope)
-        == followed(run(first, input, deeper(scope)), run(second, input, scope))
 
 lemma runOfDefine(
     name: string,
@@ -94,6 +151,10 @@ lemma runOfSecondOne(
     require step == passedOn(program, given, input, scope)
     ensure step is Next
     ensure run(program, input, scope) == run(step.now, step.value, step.here)
+    assert turn(program, input, scope) == passedOn(program, given, input, scope)
+    assert run(program, input, scope)
+        == followed(Outcome([], None), run(step.now, step.value, step.here))
+    pass
 
 fn firstResults(
     program: filter.Filter, move input: value.Value, scope: Scope, wanted: int
@@ -224,7 +285,7 @@ fn wantingComma(
 ) -> step: Turn:
     require wanted >= 1
     require program == filter.Comma(first, second)
-    decreases scope.calls, size(second), 5, 0
+    decreases scope.calls, size(program), 5, 0
     ensure step is Done implies cut(run(program, input, scope), wanted) == step.found
     ensure step is Next
         implies cut(run(program, input, scope), wanted)
@@ -238,24 +299,17 @@ fn wantingComma(
                 or step.here.calls == scope.calls and size(step.now) < size(program)
         )
     before = firstResults(first, input.clone(), deeper(scope), wanted)
+    proof:
+        assert before == cut(run(first, input.clone(), deeper(scope)), wanted)
+        runCloneInput(first, input, deeper(scope))
     if before.failure is Some:
         proof:
-            runOfCommaFailing(first, second, input, scope)
+            cutOfCommaFailing(first, second, input, scope, wanted, before)
         return Done(before)
     if len(before.values) >= wanted:
         proof:
-            runOfCommaWorking(first, second, input, scope)
-            cutOfFollowedEnough(
-                Outcome(run(first, input, deeper(scope)).values, None),
-                run(second, input, scope),
-                wanted
-            )
+            cutOfCommaEnough(first, second, input, scope, wanted, before)
         return Done(before)
     proof:
-        runOfCommaWorking(first, second, input, scope)
-        cutOfFollowedShort(
-            Outcome(run(first, input, deeper(scope)).values, None),
-            run(second, input, scope),
-            wanted
-        )
+        cutOfCommaShort(first, second, input, scope, wanted, before)
     return Next(before.values, second.clone(), input.clone(), scope.clone())
