@@ -46,7 +46,3 @@ $x
 if 1 then 2
 1 == 1 == 1
 reduce
-reduce .[] as [$a] (0;.)
-.a = .b = 1
-reduce 1 as $x (0)
-foreach

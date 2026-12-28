@@ -278,3 +278,7 @@ reduce (1,error("x")) as $x (0;.)
 [[1,2],[3]]|.[][0]=0
 null|.[1e9]=1
 to_entries|map(.value|=[.])|from_entries
+.a = .b = 1
+reduce 1 as $x (0)
+foreach
+.a |= 
