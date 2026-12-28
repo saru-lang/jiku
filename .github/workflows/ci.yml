@@ -10,7 +10,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/saru
@@ -19,7 +19,7 @@ jobs:
 
   compare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/saru
@@ -32,5 +32,5 @@ jobs:
           329689763b651096989bd8260b643731083fc5fd17f6bd7834d158713f738cbd  $RUNNER_TEMP/jq.test
           EOF
           chmod +x "$RUNNER_TEMP/jq"
-      - run: saru build -o "$RUNNER_TEMP/jiku" .
+      - run: saru build --check-memory -o "$RUNNER_TEMP/jiku" .
       - run: python3 tests/compare.py --jq "$RUNNER_TEMP/jq" --jiku "$RUNNER_TEMP/jiku" --suite "$RUNNER_TEMP/jq.test"
