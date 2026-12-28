@@ -192,83 +192,31 @@ fn sumObjectsFrom(items: List[value.Value], n: int, start: int) -> Result[value.
     require all(items[k] is value.Null for k in range(start))
     require items[start] is value.Object
     ensure result == sumOfFirst(items, n)
-    second = nextPresent(items, n, start + 1)
-    if second >= n:
-        proof:
-            sumOfNulls(items, start)
-            sumOfFirstNullsAfter(items, n, start + 1)
-        return Ok(items[start].clone())
-    match items[second]:
-        case value.Object(more):
-            mut collected: List[value.Member] = []
-            match items[start]:
-                case value.Object(members): collected = members.list().clone()
-                case _: pass
-            collected.append(more.list())
-            proof:
-                sumOfNulls(items, start)
-                sumOfFirstNullsAfter(items, second, start + 1)
-                assert sumOfFirst(items, start + 1) == Ok(items[start])
-                assert sumOfFirst(items, second) == Ok(items[start])
-                assert sumOfFirst(items, second + 1)
-                    == Ok(value.Object(value.Members.of(value.joined(collected))))
-            mut i = second + 1
-            while i < n:
-                invariant second < i and i <= n
-                invariant sumOfFirst(items, i)
-                    == Ok(value.Object(value.Members.of(value.joined(collected))))
-                decreases n - i
-                match items[i]:
-                    case value.Object(again):
+    proof:
+        sumOfNulls(items, start)
+    mut total = items[start].clone()
+    mut i = start + 1
+    while i < n:
+        invariant start < i and i <= n
+        invariant sumOfFirst(items, i) == Ok(total)
+        decreases n - i
+        match items[i]:
+            case value.Null: pass
+            case _:
+                step = plus(total.clone(), items[i])
+                match step:
+                    case Ok(grown):
                         proof:
-                            value.joinedInSteps(collected, again)
-                        collected.append(again.list())
-                    case value.Null: pass
-                    case _:
+                            sumOfFirstStepOk(items, i, total, grown)
+                        total = grown.clone()
+                    case Err(_):
                         proof:
-                            plusOfObjectAndOther(
-                                value.Object(value.Members.of(value.joined(collected))), items[i]
-                            )
+                            sumOfFirstStepErr(items, i, total)
                             if i + 1 < n:
                                 sumOfFirstPropagates(items, n, i + 1)
-                        return plus(
-                            value.Object(value.Members.of(value.joined(collected.clone()))),
-                            items[i].clone()
-                        )
-                i += 1
-            return Ok(value.Object(value.Members.of(value.joined(collected))))
-        case _:
-            proof:
-                sumOfNulls(items, start)
-                sumOfFirstNullsAfter(items, second, start + 1)
-                plusOfObjectAndOther(items[start], items[second])
-                if second + 1 < n:
-                    sumOfFirstPropagates(items, n, second + 1)
-            return plus(items[start].clone(), items[second].clone())
-
-fn nextPresent(items: List[value.Value], n: int, at: int) -> found: int:
-    require 0 <= at and at <= n and n <= len(items)
-    ensure found == n or at <= found < n and not items[found] is value.Null
-    ensure all(items[k] is value.Null for k in range(at, found))
-    mut i = at
-    while i < n and items[i] is value.Null:
-        invariant at <= i and i <= n
-        invariant all(items[k] is value.Null for k in range(at, i))
-        decreases n - i
+                        return plus(total.clone(), items[i])
         i += 1
-    return i
-
-lemma sumOfFirstNullsAfter(items: List[value.Value], n: int, at: int):
-    require at <= n and n <= len(items)
-    require all(items[k] is value.Null for k in range(at, n))
-    ensure sumOfFirst(items, n) == sumOfFirst(items, at)
-    decreases n - at
-    pass
-
-lemma plusOfObjectAndOther(a: value.Value, b: value.Value):
-    require a is value.Object and not b is value.Object and not b is value.Null
-    ensure plus(a, b) is Err
-    pass
+    return Ok(total)
 
 fn sumRestFrom(items: List[value.Value], n: int, start: int) -> Result[value.Value, value.Value]:
     require 0 <= start and start < n and n <= len(items)
@@ -340,8 +288,8 @@ pub impl plus(move a: value.Value, b: value.Value) -> Result[value.Value, value.
                 case value.Null: return Ok(value.Object(ms))
                 case value.Object(ns):
                     mut together = ms.taken()
-                    together.append(ns.list())
-                    return Ok(value.Object(value.Members.of(value.joined(together))))
+                    together.putAll(ns.map())
+                    return Ok(value.Object(value.Members.of(together)))
                 case _:
                     proof:
                         assert value.Object(ms) == a
@@ -444,11 +392,7 @@ pub impl slice(
             from = startOf(start, len(cs))
             return Ok(value.String(joined(cs[from:max(from, endOf(end, len(cs)))])))
         case _:
-            bounds = value.Object(
-                value.Members.of(
-                    [value.Member("start", start.clone()), value.Member("end", end.clone())]
-                )
-            )
+            bounds = value.pairOf("start", start.clone(), "end", end.clone())
             return failure("Cannot index " + typeName(given) + " with " + described(bounds))
 
 impl within(i: int, count: int) -> int:

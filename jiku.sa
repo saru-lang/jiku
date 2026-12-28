@@ -4,6 +4,19 @@ use std::errors
 use std::io
 use value
 
+impl usualOptions() -> Options:
+    return Options(
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        value.Style(Some("  "), false, false),
+        Map.new()
+    )
+
 proof optionsAreRead():
     pass
 
@@ -34,7 +47,7 @@ impl commandFrom(
         if len(args) < 3:
             return Err(MissingName(args[0].clone()))
         given = try variable(args[0], args[1], args[2])
-        known = withFirst(options.variables, given)
+        known = withFirst(options.variables, given.key, given.value)
         return commandFrom(args[3:], keepVariables(options, known), items)
     if args[0] == "--indent":
         if len(args) < 2:
@@ -45,7 +58,7 @@ impl commandFrom(
     items.push(args[0].clone())
     return commandFrom(args[1:], options, items)
 
-fn keepVariables(options: Options, move variables: List[value.Member]) -> Options:
+fn keepVariables(options: Options, move variables: evaluation.Variables) -> Options:
     ensure result
         == Options(
             options.isInputNull,
@@ -70,25 +83,29 @@ fn keepVariables(options: Options, move variables: List[value.Member]) -> Option
         variables
     )
 
-impl withFirst(variables: List[value.Member], given: value.Member) -> List[value.Member]:
+impl withFirst(
+    variables: evaluation.Variables, name: string, given: value.Value
+) -> evaluation.Variables:
     mut out = variables.clone()
-    if not any(m.name == given.name for m in variables):
-        out.push(given.clone())
+    if not out.has(name):
+        out.put(name, given.clone())
     return out
 
-impl variable(option: bytes, name: bytes, text: bytes) -> Result[value.Member, Misuse]:
+impl variable(
+    option: bytes, name: bytes, text: bytes
+) -> Result[Map.Entry[string, value.Value], Misuse]:
     if not string.isText(name) or not string.isText(text):
         return Err(NoText(option.clone()))
     if option == "--arg":
         return Ok(
-            value.Member(
+            Map.Entry(
                 string.fromValid(name.clone()), value.String(string.fromValid(text.clone()))
             )
         )
     match value.next(text, 0):
         case value.Found(given, end):
             if value.next(text, end) is value.End:
-                return Ok(value.Member(string.fromValid(name.clone()), given))
+                return Ok(Map.Entry(string.fromValid(name.clone()), given))
             return Err(NoJson(option.clone()))
         case _: return Err(NoJson(option.clone()))
 
@@ -567,7 +584,7 @@ impl unreadable(at: int) -> Reply:
     return Reply("", Ending(f"jiku: parse error at byte {at}\n", None, Failed))
 
 impl answer(program: filter.Filter, options: Options, move input: value.Value) -> Reply:
-    found = evaluation.run(program, input, known(options.variables))
+    found = evaluation.run(program, input, options.variables)
     count = len(found.values)
     mut last: Option[value.Value] = None
     if count > 0:
@@ -605,13 +622,6 @@ impl failureText(why: value.Value) -> bytes:
     match why:
         case value.String(text): return f"jiku: error: {text}\n"
         case _: return f"jiku: error (not a string): {value.write(why)}\n"
-
-impl known(variables: List[value.Member]) -> evaluation.Variables:
-    mut result: evaluation.Variables = Map.new()
-    for i, variable in variables:
-        invariant result == known(variables[:i])
-        result.put(variable.name.clone(), variable.value.clone())
-    return result
 
 lemma followedIsAssociative(a: Reply, b: Reply, c: Reply):
     ensure followed(followed(a, b), c) == followed(a, followed(b, c))

@@ -34,6 +34,14 @@ impl Value:
     impl finished(move self) -> Value:
         return self
 
+pub impl pairOf(first: string, one: Value, second: string, other: Value) -> Value:
+    mut members: Map[string, Value] = Map.new()
+    members.put(first, one.clone())
+    proof:
+        assert members == [Map.Entry(first, one)]
+    members.put(second, other.clone())
+    return Object(Members.of(members))
+
 pub impl next(s: bytes, at: int) -> n: Next:
     start = spacesEnd(s, at)
     if start >= len(s):

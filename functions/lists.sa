@@ -12,20 +12,16 @@ impl keys(given: value.Value, areSorted: bool) -> Result[value.Value, value.Valu
         case value.Array(items):
             return Ok(value.Array(value.Items.of([numberOf(i) for i in range(len(items.list()))])))
         case value.Object(members):
+            found = members.map().clone()
+            mut out: List[value.Value] = []
             if areSorted:
-                return Ok(
-                    value.Array(
-                        value.Items.of(
-                            [
-                                value.String(m.name.clone())
-                                for m in value.sorted(members.list().clone())
-                            ]
-                        )
-                    )
-                )
-            return Ok(
-                value.Array(value.Items.of([value.String(m.name.clone()) for m in members.list()]))
-            )
+                for name in value.sortedNames(found):
+                    out.push(value.String(name.clone()))
+                return Ok(value.Array(value.Items.of(out)))
+            for i, name, _ in found:
+                invariant out == [value.String(found[j].key) for j in range(i)]
+                out.push(value.String(name.clone()))
+            return Ok(value.Array(value.Items.of(out)))
         case _: return failure(described(given) + " has no keys")
 
 impl reverse(given: value.Value) -> Result[value.Value, value.Value]:
@@ -43,7 +39,8 @@ impl index(given: value.Value, key: value.Value) -> Result[value.Value, value.Va
     match given:
         case value.Object(members):
             match key:
-                case value.String(name): return Ok(memberOr(members.list(), name, value.Null))
+                case value.String(name):
+                    return Ok(members.map().getOr(name, value.Null).clone())
                 case _: return indexFailure(given, key)
         case value.Null:
             match key:
@@ -54,24 +51,27 @@ impl index(given: value.Value, key: value.Value) -> Result[value.Value, value.Va
             match key:
                 case value.Number(_) | value.Literal(_):
                     return Ok(itemAt(items.list(), wholeOf(key)))
-                case value.Object(bounds): return sliced(given, bounds.list())
+                case value.Object(bounds): return sliced(given, bounds.map())
                 case value.Array(part):
                     return Ok(value.Array(value.Items.of(startsOf(items.list(), part.list()))))
                 case _: return indexFailure(given, key)
         case value.String(_):
             match key:
-                case value.Object(bounds): return sliced(given, bounds.list())
+                case value.Object(bounds): return sliced(given, bounds.map())
                 case _: return indexFailure(given, key)
         case _: return indexFailure(given, key)
 
 fn indexFailure(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
     return failure("Cannot index " + typeName(given) + " with " + described(key))
 
-fn sliced(given: value.Value, bounds: List[value.Member]) -> Result[value.Value, value.Value]:
+fn sliced(
+    given: value.Value, bounds: Map[string, value.Value]
+) -> Result[value.Value, value.Value]:
     if not hasBounds(bounds):
         return failure("Array/string slice indices must be integers")
-    start = memberOr(bounds, "start", value.Null)
-    return slice(given, start, memberOr(bounds, "end", value.Null))
+    missing = value.Null
+    start = bounds.getOr("start", missing)
+    return slice(given, start, bounds.getOr("end", missing))
 
 impl itemAt(items: List[value.Value], i: int) -> value.Value:
     at = i + len(items) if i < 0 else i
@@ -95,7 +95,7 @@ impl minus(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
 impl valuesOf(given: value.Value) -> Result[List[value.Value], value.Value]:
     match given:
         case value.Array(items): return Ok(items.list().clone())
-        case value.Object(members): return Ok([m.value.clone() for m in members.list()])
+        case value.Object(members): return Ok(members.map().values())
         case _: return Err(value.String("Cannot iterate over " + described(given)))
 
 impl search(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
@@ -120,8 +120,7 @@ impl hasKey(given: value.Value, key: value.Value) -> Result[value.Value, value.V
     match given:
         case value.Object(members):
             match key:
-                case value.String(name):
-                    return Ok(value.Bool(value.member(members.list(), name) is Some))
+                case value.String(name): return Ok(value.Bool(members.map().has(name)))
                 case _: return keyFailure(given, key)
         case value.Array(items):
             match key:
@@ -145,6 +144,11 @@ impl contains(a: value.Value, b: value.Value) -> Result[value.Value, value.Value
         )
     return Ok(value.Bool(isIn(b, a)))
 
+lemma objectPartsAreSmaller(members: Map[string, value.Value], i: int):
+    require 0 <= i < len(members)
+    ensure size(members[i].value) < size(value.Object(value.Members.of(members)))
+    pass
+
 impl isIn(b: value.Value, a: value.Value) -> bool:
     decreases size(b)
     match a:
@@ -160,10 +164,29 @@ impl isIn(b: value.Value, a: value.Value) -> bool:
         case value.Object(ms):
             match b:
                 case value.Object(ns):
-                    return all(
-                        any(m.name == n.name and isIn(n.value, m.value) for m in ms.list())
-                        for n in ns.list()
-                    )
+                    mine = ms.map()
+                    other = ns.map()
+                    missing = value.Null
+                    mut found = true
+                    for i, name, item in other:
+                        invariant found
+                            == all(
+                                mine.has(other[j].key)
+                                    and isIn(other[j].value, mine.getOr(other[j].key, missing))
+                                for j in range(i)
+                            )
+                        given = mine.getOr(name, missing)
+                        proof:
+                            objectPartsAreSmaller(other, i)
+                            assert name == other[i].key
+                            assert item == other[i].value
+                        if not mine.has(name) or not isIn(item, given):
+                            found = false
+                        else:
+                            proof:
+                                assert mine.has(other[i].key)
+                                    and isIn(other[i].value, mine.getOr(other[i].key, missing))
+                    return found
                 case _: return value.order(a, b) is value.Same
         case _: return value.order(a, b) is value.Same
 
@@ -195,9 +218,3 @@ fn flattenInto(mut out: List[value.Value], item: value.Value, depth: int):
                 return
             out.push(item.clone())
         case _: out.push(item.clone())
-
-impl memberOr(members: List[value.Member], name: string, missing: value.Value) -> value.Value:
-    found = value.member(members, name)
-    if found is None:
-        return missing.clone()
-    return found.value.clone()

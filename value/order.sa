@@ -1,64 +1,50 @@
 pub impl order(a: Value, b: Value) -> Order:
     decreases size(a) + size(b), 1, 0
-    proof:
-        rankOfSorted(a)
-        rankOfSorted(b)
-    match a:
-        case Null:
-            match b:
-                case Null: return Same
-                case _: return orderOfKinds(a, b)
-        case Bool(isTrue):
-            match b:
-                case Bool(isOther): return Same if isTrue == isOther else orderOfKinds(a, b)
-                case _: return orderOfKinds(a, b)
-        case String(first):
-            match b:
-                case String(second): return orderOfBytes(first, second)
-                case _: return orderOfKinds(a, b)
-        case Array(xs):
-            match b:
-                case Array(ys):
-                    if len(xs.list()) == 1 and len(ys.list()) == 1:
-                        proof:
-                            assert withSortedNames(Array(xs)) == Array([withSortedNames(xs[0])])
-                            assert withSortedNames(Array(ys)) == Array([withSortedNames(ys[0])])
-                            assert orderOfItems(
-                                [withSortedNames(xs[0])], [withSortedNames(ys[0])], 0
-                            )
-                                == orderOfSorted(withSortedNames(xs[0]), withSortedNames(ys[0]))
-                        return order(xs.list()[0], ys.list()[0])
-                    return orderOfItemsAsTheyAre(xs.list(), ys.list(), 0)
-                case _: return orderOfKinds(a, b)
-        case Object(_):
-            match b:
-                case Object(_): return orderOfObjects(a, b)
-                case _: return orderOfKinds(a, b)
-        case Number(_) | Literal(_):
-            match b:
-                case Number(_) | Literal(_): return orderOfNumbers(a, b)
-                case _: return orderOfKinds(a, b)
+    if rank(a) != rank(b):
+        return orderOfKinds(a, b)
+    match (a, b):
+        case(Null, _) |(Bool(_), _): return Same
+        case(String(first), String(second)): return orderOfBytes(first, second)
+        case(Array(xs), Array(ys)):
+            if len(xs.list()) == 1 and len(ys.list()) == 1:
+                proof:
+                    orderOfOneItem(xs.list()[0], ys.list()[0])
+                return order(xs.list()[0], ys.list()[0])
+            return orderOfItemsAsTheyAre(xs.list(), ys.list(), 0)
+        case(Object(ms), Object(ns)):
+            names = sortedNames(ms.map())
+            here = orderOfNames(names, sortedNames(ns.map()), 0)
+            return orderOfMembers(ms.map(), ns.map(), names, 0) if here is Same else here
+        case _: return orderOfNumbers(a, b)
 
-lemma rankOfSorted(given: Value):
-    ensure rank(withSortedNames(given)) == rank(given)
-    decreases size(given)
+lemma orderOfOneItem(x: Value, y: Value):
+    ensure orderOfItems([x], [y], 0) == order(x, y)
+    if order(x, y) is Same:
+        assert orderOfItems([x], [y], 1) == orderOfSizes(1, 1)
+        assert orderOfSizes(1, 1) is Same
+    else:
+        assert orderOfItems([x], [y], 0) == order(x, y)
     pass
 
 fn orderOfKinds(a: Value, b: Value) -> Order:
     return Before if rank(a) < rank(b) else After
 
+pub impl sortedNames(members: Map[string, Value]) -> List[string]:
+    mut out: List[string] = []
+    for i, name, _ in members:
+        invariant out == [m.key for m in members[:i]]
+        out.push(name.clone())
+    out.sortBy(fn(name) = name)
+    return out
+
 fn orderOfItemsAsTheyAre(xs: List[Value], ys: List[Value], i: int) -> Order:
     require 0 <= i and i <= len(xs) and i <= len(ys)
-    ensure result
-        == orderOfItems([withSortedNames(x) for x in xs], [withSortedNames(y) for y in ys], i)
+    ensure result == orderOfItems(xs, ys, i)
     decreases size(xs) + size(ys), 0, len(xs) - i
     mut j = i
     while j < len(xs) and j < len(ys):
         invariant i <= j and j <= len(xs) and j <= len(ys)
-        invariant orderOfItems(
-            [withSortedNames(x) for x in xs], [withSortedNames(y) for y in ys], i
-        )
-            == orderOfItems([withSortedNames(x) for x in xs], [withSortedNames(y) for y in ys], j)
+        invariant orderOfItems(xs, ys, i) == orderOfItems(xs, ys, j)
         decreases len(xs) - j
         first = order(xs[j], ys[j])
         if first is not Same:
@@ -67,10 +53,6 @@ fn orderOfItemsAsTheyAre(xs: List[Value], ys: List[Value], i: int) -> Order:
     if len(xs) == len(ys):
         return Same
     return Before if len(xs) < len(ys) else After
-
-fn orderOfObjects(a: Value, b: Value) -> Order:
-    ensure result == orderOfSorted(withSortedNames(a), withSortedNames(b))
-    return orderOfSorted(withSortedNames(a), withSortedNames(b))
 
 impl orderOfBytes(a: bytes, b: bytes) -> Order:
     mut i = 0
@@ -101,39 +83,3 @@ impl orderOfNumbers(a: Value, b: Value) -> Order:
                     return orderOfFloats(size, floatOf(b))
                 case _: return orderOfFloats(floatOf(a), floatOf(b))
         case _: return orderOfFloats(floatOf(a), floatOf(b))
-
-impl orderOfSorted(a: Value, b: Value) -> Order:
-    decreases size(a) + size(b), 1, 0
-    if rank(a) != rank(b):
-        return Before if rank(a) < rank(b) else After
-    match a:
-        case Null | Bool(_): return Same
-        case String(first):
-            match b:
-                case String(second): return orderOfBytes(first, second)
-                case _: return orderOfNumbers(a, b)
-        case Array(xs):
-            match b:
-                case Array(ys): return orderOfItems(xs.list(), ys.list(), 0)
-                case _: return orderOfNumbers(a, b)
-        case Object(ms):
-            match b:
-                case Object(ns):
-                    names = orderOfNames(ms.list(), ns.list(), 0)
-                    return orderOfMembers(ms.list(), ns.list(), 0) if names is Same else names
-                case _: return orderOfNumbers(a, b)
-        case _: return orderOfNumbers(a, b)
-
-impl withSortedNames(given: Value) -> Value:
-    decreases size(given)
-    match given:
-        case Array(items): return Array(Items.of([withSortedNames(x) for x in items.list()]))
-        case Object(members):
-            return Object(
-                Members.of(
-                    sorted(
-                        [Member(m.name.clone(), withSortedNames(m.value)) for m in members.list()]
-                    )
-                )
-            )
-        case _: return given.clone()

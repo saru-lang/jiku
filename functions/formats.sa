@@ -14,17 +14,12 @@ impl row(
         case _: return failure(described(given) + " cannot be " + name + "-formatted, only array")
 
 impl firstNested(items: List[value.Value], i: int) -> Option[value.Value]:
+    decreases len(items) - i
     if i < 0 or i >= len(items):
         return None
-    mut at = i
-    while at < len(items):
-        invariant i <= at and at <= len(items)
-        invariant firstNested(items, i) == firstNested(items, at)
-        decreases len(items) - at
-        if items[at] is value.Array or items[at] is value.Object:
-            return Some(items[at].clone())
-        at += 1
-    return None
+    if items[i] is value.Array or items[i] is value.Object:
+        return Some(items[i].clone())
+    return firstNested(items, i + 1)
 
 impl uri(text: string) -> string:
     proof:

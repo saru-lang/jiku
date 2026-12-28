@@ -1,12 +1,5 @@
 use value
 
-const manyKeys = 16
-
-impl hasBounds(bounds: List[value.Member]) -> bool:
-    start = value.member(bounds, "start")
-    end = value.member(bounds, "end")
-    return start is Some and end is Some
-
 pub impl getPath(given: value.Value, path: value.Value) -> Result[value.Value, value.Value]:
     match path:
         case value.Array(keys): return valueAt(given, keys.list(), 0)
@@ -151,73 +144,18 @@ impl withoutParts(
 proof siblingsGoAtOnce():
     pass
 
-fn withoutNames(move members: List[value.Member], keys: List[value.Value]) -> List[value.Member]:
-    ensure result == [m for m in members if not value.String(m.name) in keys]
-    if len(keys) > manyKeys:
-        chosen = Set.from(keys.clone())
-        proof:
-            assert all(
-                (value.String(m.name) in chosen) == (value.String(m.name) in keys) for m in members
-            )
-        return withoutNamesBySet(members, keys, chosen)
-    return withoutNamesBySearch(members, keys)
-
-fn withoutNamesBySet(
-    move members: List[value.Member], keys: List[value.Value], chosen: Set[value.Value]
-) -> List[value.Member]:
-    require all(
-        (value.String(members[i].name) in chosen) == (value.String(members[i].name) in keys)
-        for i in range(len(members))
-    )
-    ensure result == [m for m in members if not value.String(m.name) in keys]
-    proof:
-        was = members
+fn withoutNames(
+    move members: Map[string, value.Value], keys: List[value.Value]
+) -> Map[string, value.Value]:
+    ensure result == [m for m in members if not value.String(m.key) in keys]
     mut out = members
-    mut kept = 0
-    mut i = 0
-    while i < len(out):
-        invariant 0 <= i and i <= len(out)
-        invariant kept <= i
-        invariant len(out) == len(was)
-        invariant out[:kept] == [m for m in was[:i] if not value.String(m.name) in keys]
-        invariant all(out[j] == was[j] for j in range(i, len(out)))
-        decreases len(out) - i
-        name = out[i].name.clone()
-        proof:
-            assert out[i] == members[i]
-            assert i < len(members)
-            assert (value.String(out[i].name) in chosen) == (value.String(out[i].name) in keys)
-        if not (value.String(name) in chosen):
-            out.swap(kept, i)
-            kept += 1
-        i += 1
-    out.truncate(kept)
+    out.removeWhere(fn(e) = isWanted(e, keys))
     return out
 
-fn withoutNamesBySearch(
-    move members: List[value.Member], keys: List[value.Value]
-) -> List[value.Member]:
-    ensure result == [m for m in members if not value.String(m.name) in keys]
-    proof:
-        was = members
-    mut out = members
-    mut kept = 0
-    mut i = 0
-    while i < len(out):
-        invariant 0 <= i and i <= len(out)
-        invariant kept <= i
-        invariant len(out) == len(was)
-        invariant out[:kept] == [m for m in was[:i] if not value.String(m.name) in keys]
-        invariant all(out[j] == was[j] for j in range(i, len(out)))
-        decreases len(out) - i
-        name = out[i].name.clone()
-        skipped = value.String(name)
-        if not (skipped in keys):
-            out.swap(kept, i)
-            kept += 1
-        i += 1
-    out.truncate(kept)
-    return out
+fn isWanted(entry: Map.Entry[string, value.Value], keys: List[value.Value]) -> bool:
+    ensure result == (value.String(entry.key) in keys)
+    nameValue = value.String(entry.key.clone())
+    return nameValue in keys
 
 fn withoutPlaces(move items: List[value.Value], keys: List[value.Value]) -> List[value.Value]:
     ensure result
@@ -281,8 +219,8 @@ fn markKey(mut marks: List[bool], key: value.Value, count: int):
     ensure all(marks[i] == (old(marks)[i] or isPlaceOf(key, i, count)) for i in range(len(marks)))
     match key:
         case value.Object(bounds):
-            from = startOf(memberOr(bounds.list(), "start", value.Null), count)
-            to = endOf(memberOr(bounds.list(), "end", value.Null), count)
+            from = startOf(bounds.map().getOr("start", value.Null), count)
+            to = endOf(bounds.map().getOr("end", value.Null), count)
             stop = max(from, to)
             mut i = from
             while i < stop:
@@ -307,9 +245,17 @@ impl firstWrong(keys: List[value.Value], i: int, areNames: bool) -> Option[value
     isRight = match keys[i]:
         case value.String(_): areNames
         case value.Number(_) | value.Literal(_): not areNames
-        case value.Object(bounds): not areNames and hasBounds(bounds.list())
+        case value.Object(_): not areNames and isBoundsKey(keys[i])
         case _: false
     return firstWrong(keys, i + 1, areNames) if isRight else Some(keys[i].clone())
+
+fn isBoundsKey(key: value.Value) -> bool:
+    ensure result == (key is value.Object and hasBounds(key.members))
+    match key:
+        case value.Object(bounds):
+            given = bounds.map()
+            return hasBounds(given)
+        case _: return false
 
 impl longest(paths: List[List[value.Value]], n: int) -> int:
     if n <= 0 or n > len(paths):
@@ -327,14 +273,15 @@ impl longest(paths: List[List[value.Value]], n: int) -> int:
     return best
 
 impl withSlice(
-    move items: List[value.Value], bounds: List[value.Member], move part: value.Value
+    move items: List[value.Value], bounds: Map[string, value.Value], move part: value.Value
 ) -> Result[value.Value, value.Value]:
-    start = memberOr(bounds, "start", value.Null)
-    end = memberOr(bounds, "end", value.Null)
+    missing = value.Null
+    start = bounds.getOr("start", missing)
+    end = bounds.getOr("end", missing)
     if not (hasBounds(bounds) and isBound(start) and isBound(end)):
         return failure("Array/string slice indices must be integers")
     from = startOf(start, len(items))
-    to = max(from, endOf(end, len(items)))
+    to = max[int](from, endOf(end, len(items)))
     match move part:
         case value.Array(new):
             mut out = items
@@ -349,10 +296,12 @@ impl withPart(
         case value.String(name):
             match move given:
                 case value.Null:
-                    return Ok(value.Object(value.Members.of([value.Member(name.clone(), part)])))
+                    return Ok(
+                        value.Object(value.Members.of(putMember(Map.new(), name.clone(), part)))
+                    )
                 case value.Object(members):
                     return Ok(
-                        value.Object(value.Members.of(putMember(members.taken(), name, part)))
+                        value.Object(value.Members.of(putMember(members.taken(), name.clone(), part)))
                     )
                 case other:
                     return failure(
@@ -376,8 +325,8 @@ impl withPart(
                     )
         case value.Object(bounds):
             match move given:
-                case value.Null: return withSlice([], bounds.list(), part)
-                case value.Array(items): return withSlice(items.taken(), bounds.list(), part)
+                case value.Null: return withSlice([], bounds.map(), part)
+                case value.Array(items): return withSlice(items.taken(), bounds.map(), part)
                 case value.String(_): return failure("Cannot update string slices")
                 case other:
                     return failure(
@@ -389,40 +338,11 @@ impl withPart(
             )
 
 fn putMember(
-    move members: List[value.Member], name: string, move part: value.Value
-) -> List[value.Member]:
-    ensure result == value.put(members, name, part)
+    move members: Map[string, value.Value], name: string, move part: value.Value
+) -> Map[string, value.Value]:
     mut out = members
-    mut i = 0
-    while i < len(out) and out[i].name != name:
-        invariant i <= len(out)
-        invariant out == members
-        invariant all(out[j].name != name for j in range(i))
-        decreases len(out) - i
-        i += 1
-    if i == len(out):
-        proof:
-            putAppendsLast(members, name, part)
-        out.push(value.Member(name.clone(), part))
-        return out
-    proof:
-        putReplacesFirst(members, name, part, i)
-    _ = out[i].value.replace(part)
+    out.put(name, part)
     return out
-
-lemma putAppendsLast(members: List[value.Member], name: string, part: value.Value):
-    require all(m.name != name for m in members)
-    ensure value.put(members, name, part) == members + [value.Member(name, part)]
-    decreases len(members)
-    pass
-
-lemma putReplacesFirst(members: List[value.Member], name: string, part: value.Value, i: int):
-    require 0 <= i < len(members)
-    require members[i].name == name
-    require all(members[j].name != name for j in range(i))
-    ensure value.put(members, name, part) == set(members, i, value.Member(name, part))
-    decreases i
-    pass
 
 impl withItem(
     move items: List[value.Value], i: int, move part: value.Value
