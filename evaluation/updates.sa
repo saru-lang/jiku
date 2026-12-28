@@ -1,0 +1,136 @@
+use filter
+use functions
+use value
+
+type Step(whole: value.Value, dropped: List[value.Value], why: Option[value.Value], added: bool)
+
+impl replacements(input: value.Value, paths: Outcome, news: Outcome) -> Outcome:
+    proof:
+        replacementsSame(input, paths, news)
+    return each(paths, fn(p) = each(news, fn(new) = setPathOutcome(input, p, new)))
+
+lemma replacementsSame(input: value.Value, paths: Outcome, news: Outcome):
+    ensure each(paths, fn(p) = each(news, fn(new) = setPathOutcome(input, p, new)))
+        == each(paths, fn(p) = each(news, fn(new) = outcome(functions.setPath(input, p, new))))
+    replacementsFirstSame(paths.values, len(paths.values), input, news)
+
+lemma replacementsFirstSame(values: List[value.Value], n: int, input: value.Value, news: Outcome):
+    require 0 <= n and n <= len(values)
+    ensure eachFirst(values, n, fn(p) = each(news, fn(new) = setPathOutcome(input, p, new)))
+        == eachFirst(
+            values, n, fn(p) = each(news, fn(new) = outcome(functions.setPath(input, p, new)))
+        )
+    decreases n
+    if n > 0:
+        setPathSame(input, values[n - 1], news)
+    pass
+
+lemma setPathSame(input: value.Value, path: value.Value, news: Outcome):
+    ensure each(news, fn(new) = setPathOutcome(input, path, new))
+        == each(news, fn(new) = outcome(functions.setPath(input, path, new)))
+    setPathFirstSame(news.values, len(news.values), input, path)
+
+lemma setPathFirstSame(values: List[value.Value], n: int, input: value.Value, path: value.Value):
+    require 0 <= n and n <= len(values)
+    ensure eachFirst(values, n, fn(new) = setPathOutcome(input, path, new))
+        == eachFirst(values, n, fn(new) = outcome(functions.setPath(input, path, new)))
+    decreases n
+    pass
+
+fn setPathOutcome(input: value.Value, path: value.Value, new: value.Value) -> Outcome:
+    ensure result == outcome(functions.setPath(input, path, new))
+    return outcome(functions.setPath(input.clone(), path, new.clone()))
+
+impl updatedFirst(
+    program: filter.Filter, found: List[Place], n: int, input: value.Value, variables: Variables
+) -> Result[Changed, value.Value]:
+    decreases size(program), 1, n
+    if n <= 0 or n > len(found):
+        return Ok(Changed(input.clone(), []))
+    if program is not filter.Update:
+        proof:
+            updatedFirstOfOther(program, found, n, input, variables)
+        return Ok(Changed(input.clone(), []))
+    updater = match program:
+        case filter.Update(_, change): change.clone()
+        case _: filter.Nothing
+    mut whole = input.clone()
+    mut dropped: List[value.Value] = []
+    mut why = value.Null
+    mut failed = false
+    mut i = 0
+    while i < n:
+        invariant 0 <= i and i <= n and n <= len(found)
+        invariant updatedFirst(program, found, i, input, variables)
+            == (Err(why) if failed else Ok(Changed(whole, dropped)))
+        decreases n - i
+        if not failed:
+            made = updatedAt(program, updater, found, n, i, input, variables, whole, dropped)
+            whole = made.whole
+            dropped = made.dropped
+            match made.why:
+                case Some(given):
+                    why = given.clone()
+                    failed = true
+                case None: pass
+        i += 1
+    proof:
+        assert i == n
+        assert updatedFirst(program, found, n, input, variables)
+            == (Err(why) if failed else Ok(Changed(whole, dropped)))
+    if failed:
+        return Err(why)
+    return Ok(Changed(whole, dropped))
+
+lemma updatedFirstOfOther(
+    program: filter.Filter, found: List[Place], n: int, input: value.Value, variables: Variables
+):
+    require program is not filter.Update
+    require 0 <= n and n <= len(found)
+    ensure updatedFirst(program, found, n, input, variables) == Ok(Changed(input, []))
+    decreases n
+    pass
+
+fn updatedAt(
+    program: filter.Filter,
+    updater: filter.Filter,
+    found: List[Place],
+    n: int,
+    i: int,
+    input: value.Value,
+    variables: Variables,
+    move whole: value.Value,
+    move dropped: List[value.Value]
+) -> Step:
+    require program is filter.Update
+    require updater == program.change
+    require 0 <= i and i < n and n <= len(found)
+    require updatedFirst(program, found, i, input, variables) == Ok(Changed(whole, dropped))
+    decreases size(program), 1, i
+    ensure result.why is Some
+        implies updatedFirst(program, found, i + 1, input, variables) == Err(result.why.value)
+    ensure result.why is None
+        implies updatedFirst(program, found, i + 1, input, variables)
+            == Ok(Changed(result.whole, result.dropped))
+    path = value.Array(found[i].path.clone())
+    match functions.binary(filter.GetPath, whole, path.clone()):
+        case Err(why): return Step(value.Null, dropped, Some(why), false)
+        case Ok(part):
+            new = run(updater, part, variables)
+            if len(new.values) > 0:
+                made = afterSet(whole, path, new.values[0].clone())
+                if made.why is Some:
+                    return Step(value.Null, dropped, made.why, false)
+                return Step(made.whole, dropped, None, false)
+            if new.failure is Some:
+                return Step(value.Null, dropped, Some(new.failure.value.clone()), false)
+            mut more = dropped
+            more.push(path.clone())
+            return Step(whole, more, None, true)
+
+fn afterSet(move whole: value.Value, path: value.Value, move new: value.Value) -> Step:
+    ensure result.why is None implies functions.setPath(whole, path, new) == Ok(result.whole)
+    ensure result.why is Some implies functions.setPath(whole, path, new) == Err(result.why.value)
+    match functions.setPath(whole, path, new):
+        case Err(why): return Step(value.Null, [], Some(why), false)
+        case Ok(made): return Step(made, [], None, false)

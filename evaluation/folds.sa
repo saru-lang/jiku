@@ -1,0 +1,113 @@
+use filter
+use value
+
+impl reduced(
+    program: filter.Filter, found: Outcome, start: value.Value, variables: Variables
+) -> Outcome:
+    decreases size(program), 1, 0
+    ended = steps(program, found.values, len(found.values), start, variables)
+    match move ended:
+        case Steps(outcome, state):
+            if outcome.failure is Some:
+                return outcome
+            return one(state) if found.failure is None else Outcome([], found.failure.clone())
+
+impl steps(
+    program: filter.Filter,
+    items: List[value.Value],
+    n: int,
+    start: value.Value,
+    variables: Variables
+) -> Steps:
+    decreases size(program), 0, n
+    if n <= 0 or n > len(items):
+        return Steps(Outcome([], None), start.clone())
+    mut state = start.clone()
+    mut acc = Outcome([], None)
+    mut i = 0
+    while i < n:
+        invariant 0 <= i and i <= n and n <= len(items)
+        invariant Steps(acc, state) == steps(program, items, i, start, variables)
+        decreases n - i
+        if acc.failure is None:
+            inner = variables.clone().put(foldName(program), items[i].clone())
+            match program:
+                case filter.Reduce(_, _, _, update):
+                    found = run(update, state, inner)
+                    match move found:
+                        case Outcome(values, failure):
+                            state = lastOf(values)
+                            acc = followed(acc, Outcome([], failure))
+                case filter.Foreach(_, _, _, update, extract):
+                    found = run(update, state, inner)
+                    proof:
+                        eachSame(
+                            found,
+                            fn(s) = run(extract, s.clone(), inner),
+                            fn(s) = run(extract, s, inner)
+                        )
+                    shown = each(found, fn(s) = run(extract, s.clone(), inner))
+                    match move found:
+                        case Outcome(values, _):
+                            state = lastOf(values)
+                            acc = followed(acc, shown)
+                case _:
+                    proof:
+                        stepsOfOther(program, items, i + 1, i, start, variables)
+        else:
+            proof:
+                stepsStopsAfterFailure(program, items, i + 1, i, start, variables)
+        i += 1
+    proof:
+        assert i == n
+        assert Steps(acc, state) == steps(program, items, n, start, variables)
+    return Steps(acc, state)
+
+fn foldName(program: filter.Filter) -> string:
+    match program:
+        case filter.Reduce(_, name, _, _): return name.clone()
+        case filter.Foreach(_, name, _, _, _): return name.clone()
+        case _: return ""
+
+lemma stepsOfOther(
+    program: filter.Filter,
+    items: List[value.Value],
+    n: int,
+    i: int,
+    start: value.Value,
+    variables: Variables
+):
+    require not program is filter.Reduce and not program is filter.Foreach
+    require 0 <= i and i <= n and n <= len(items)
+    ensure steps(program, items, n, start, variables) == steps(program, items, i, start, variables)
+    decreases n - i
+    pass
+
+lemma stepsStopsAfterFailure(
+    program: filter.Filter,
+    items: List[value.Value],
+    n: int,
+    i: int,
+    start: value.Value,
+    variables: Variables
+):
+    require 0 <= i and i <= n and n <= len(items)
+    require steps(program, items, i, start, variables).outcome.failure is Some
+    ensure steps(program, items, n, start, variables) == steps(program, items, i, start, variables)
+    decreases n - i
+    pass
+
+impl lastOf(move values: List[value.Value]) -> value.Value:
+    mut rest = values
+    if len(rest) == 0:
+        return value.Null
+    return rest.pop()
+
+impl traced(
+    program: filter.Filter, found: Outcome, start: value.Value, variables: Variables
+) -> Outcome:
+    decreases size(program), 1, 0
+    ended = steps(program, found.values, len(found.values), start, variables)
+    match move ended:
+        case Steps(outcome, _):
+            return followed(outcome, Outcome([], found.failure.clone()))

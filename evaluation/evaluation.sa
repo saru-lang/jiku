@@ -63,6 +63,42 @@ pub impl run(program: filter.Filter, move input: value.Value, variables: Variabl
                 run(to, input.clone(), variables),
                 run(step, input, variables)
             )
+        case filter.Limit(count, body):
+            counts = run(count, input.clone(), variables)
+            proof:
+                eachSame(
+                    counts,
+                    fn(n) = limited(n, run(body, input.clone(), variables)),
+                    fn(n) = limited(n, run(body, input, variables))
+                )
+            return each(counts, fn(n) = limited(n, run(body, input.clone(), variables)))
+        case filter.Reduce(source, _, start, _):
+            found = run(source, input.clone(), variables)
+            return each(
+                run(start, input, variables), fn(state) = reduced(program, found, state, variables)
+            )
+        case filter.Foreach(source, _, start, _, _):
+            found = run(source, input.clone(), variables)
+            return each(
+                run(start, input, variables), fn(state) = traced(program, found, state, variables)
+            )
+        case filter.PathsOf(body):
+            found = places(body, Place([], input), variables)
+            return Outcome([value.Array(p.path.clone()) for p in found.found], found.failure)
+        case filter.SetPath(path, new):
+            paths = run(path, input.clone(), variables)
+            news = run(new, input.clone(), variables)
+            return replacements(input, paths, news)
+        case filter.Update(target, _):
+            found = places(target, Place([], input.clone()), variables)
+            if found.failure is Some:
+                return Outcome([], found.failure)
+            match updatedFirst(program, found.found, len(found.found), input, variables):
+                case Err(why): return Outcome([], Some(why))
+                case Ok(Changed(whole, dropped)):
+                    return outcome(
+                        functions.binary(filter.DeletePaths, whole, value.Array(dropped))
+                    )
         case filter.Pipe(first, _):
             match run(first, input, variables):
                 case Outcome(values, failure):

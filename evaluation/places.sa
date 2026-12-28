@@ -1,0 +1,385 @@
+use filter
+use functions
+use value
+
+impl places(program: filter.Filter, at: Place, variables: Variables) -> Places:
+    decreases size(program), 3, 0
+    match program:
+        case filter.Identity: return Places([at.clone()], None)
+        case filter.Descendants: return Places(placesWithin(at.path, at.given), None)
+        case filter.Nothing: return Places([], None)
+        case filter.Pipe(first, second):
+            return eachPlace(places(first, at, variables), fn(p) = places(second, p, variables))
+        case filter.Comma(first, second):
+            return placesFollowed(places(first, at, variables), places(second, at, variables))
+        case filter.If(condition, then, otherwise):
+            found = run(condition, at.given.clone(), variables)
+            proof:
+                chosenSame(found, then, otherwise, at, variables)
+            return placesFor(
+                found,
+                fn(v) = places(chooseFilter(functions.isTrue(v), then, otherwise), at, variables)
+            )
+        case filter.Bind(source, name, body):
+            found = run(source, at.given.clone(), variables)
+            proof:
+                boundSame(found, body, name, at, variables)
+            return placesFor(
+                found, fn(v) = places(body, at, variables.clone().put(name.clone(), v.clone()))
+            )
+        case filter.Iterate(from):
+            return eachPlace(places(from, at, variables), fn(p) = partsOf(p))
+        case filter.Binary(filter.Index, from, key):
+            found = places(from, at, variables)
+            keys = run(key, at.given.clone(), variables)
+            proof:
+                keyedSame(keys, found)
+            return placesFor(keys, fn(k) = eachPlace(found, fn(p) = partAt(p, keyList(k))))
+        case filter.Binary(filter.GetPath, from, path):
+            found = places(from, at, variables)
+            return placesFor(
+                run(path, at.given.clone(), variables),
+                fn(k) = eachPlace(found, fn(p) = placeAlong(p, k))
+            )
+        case filter.Slice(from, start, end):
+            found = places(from, at, variables)
+            bounds = boundsOf(
+                run(start, at.given.clone(), variables), run(end, at.given.clone(), variables)
+            )
+            proof:
+                keyedSame(bounds, found)
+            return placesFor(bounds, fn(k) = eachPlace(found, fn(p) = partAt(p, keyList(k))))
+        case filter.Alternative(left, right):
+            found = [
+                p.clone() for p in places(left, at, variables).found if functions.isTrue(p.given)
+            ]
+            return Places(found, None) if len(found) > 0 else places(right, at, variables)
+        case filter.First(body):
+            return placesFirst(places(body, at, variables))
+        case filter.Limit(count, body):
+            found = places(body, at, variables)
+            return placesFor(
+                run(count, at.given.clone(), variables), fn(n) = placesLimited(n, found)
+            )
+        case filter.Try(body, handler):
+            found = places(body, at, variables)
+            if found.failure is None:
+                return found
+            failure = Place(at.path.clone(), found.failure.value.clone())
+            return placesFollowed(Places(found.found, None), places(handler, failure, variables))
+        case _:
+            found = run(program, at.given.clone(), variables)
+            if len(found.values) == 0:
+                return Places([], found.failure)
+            text = "Invalid path expression with result " + functions.shown(found.values[0])
+            return Places([], Some(value.String(text)))
+
+lemma chosenSame(
+    from: Outcome, then: filter.Filter, otherwise: filter.Filter, at: Place, variables: Variables
+):
+    ensure placesFor(
+        from, fn(v) = places(chooseFilter(functions.isTrue(v), then, otherwise), at, variables)
+    )
+        == placesFor(
+            from, fn(v) = places(then if functions.isTrue(v) else otherwise, at, variables)
+        )
+    chosenFirstSame(from.values, len(from.values), then, otherwise, at, variables)
+
+lemma chosenFirstSame(
+    values: List[value.Value],
+    n: int,
+    then: filter.Filter,
+    otherwise: filter.Filter,
+    at: Place,
+    variables: Variables
+):
+    require 0 <= n and n <= len(values)
+    ensure placesForFirst(
+        values, n, fn(v) = places(chooseFilter(functions.isTrue(v), then, otherwise), at, variables)
+    )
+        == placesForFirst(
+            values, n, fn(v) = places(then if functions.isTrue(v) else otherwise, at, variables)
+        )
+    decreases n
+    pass
+
+fn chooseFilter(isThen: bool, then: filter.Filter, otherwise: filter.Filter) -> filter.Filter:
+    ensure result == (then if isThen else otherwise)
+    if isThen:
+        return then.clone()
+    return otherwise.clone()
+
+lemma boundSame(from: Outcome, body: filter.Filter, name: string, at: Place, variables: Variables):
+    ensure placesFor(from, fn(v) = places(body, at, variables.clone().put(name.clone(), v.clone())))
+        == placesFor(from, fn(v) = places(body, at, variables.put(name, v)))
+    boundFirstSame(from.values, len(from.values), body, name, at, variables)
+
+lemma boundFirstSame(
+    values: List[value.Value],
+    n: int,
+    body: filter.Filter,
+    name: string,
+    at: Place,
+    variables: Variables
+):
+    require 0 <= n and n <= len(values)
+    ensure placesForFirst(
+        values, n, fn(v) = places(body, at, variables.clone().put(name.clone(), v.clone()))
+    )
+        == placesForFirst(values, n, fn(v) = places(body, at, variables.put(name, v)))
+    decreases n
+    pass
+
+lemma keyedSame(from: Outcome, found: Places):
+    ensure placesFor(from, fn(k) = eachPlace(found, fn(p) = partAt(p, keyList(k))))
+        == placesFor(from, fn(k) = eachPlace(found, fn(p) = partAt(p, [k])))
+    keyedFirstSame(from.values, len(from.values), found)
+
+lemma keyedFirstSame(values: List[value.Value], n: int, found: Places):
+    require 0 <= n and n <= len(values)
+    ensure placesForFirst(values, n, fn(k) = eachPlace(found, fn(p) = partAt(p, keyList(k))))
+        == placesForFirst(values, n, fn(k) = eachPlace(found, fn(p) = partAt(p, [k])))
+    decreases n
+    if n > 0:
+        keyedPlaceSame(found, values[n - 1])
+    pass
+
+lemma keyedPlaceSame(found: Places, key: value.Value):
+    ensure eachPlace(found, fn(p) = partAt(p, keyList(key)))
+        == eachPlace(found, fn(p) = partAt(p, [key]))
+    keyedPlaceFirstSame(found.found, len(found.found), key)
+
+lemma keyedPlaceFirstSame(found: List[Place], n: int, key: value.Value):
+    require 0 <= n and n <= len(found)
+    ensure eachPlaceFirst(found, n, fn(p) = partAt(p, keyList(key)))
+        == eachPlaceFirst(found, n, fn(p) = partAt(p, [key]))
+    decreases n
+    pass
+
+fn keyList(key: value.Value) -> List[value.Value]:
+    ensure result == [key]
+    return [key.clone()]
+
+fn placesFirst(move found: Places) -> Places:
+    ensure result == (found if len(found.found) == 0 else Places([found.found[0]], None))
+    if len(found.found) == 0:
+        return found
+    return Places([found.found[0].clone()], None)
+
+impl placesWithin(path: List[value.Value], given: value.Value) -> List[Place]:
+    decreases size(given), 1, 0
+    mut out: List[Place] = [Place(path.clone(), given.clone())]
+    match given:
+        case value.Array(items):
+            mut i = 0
+            while i < len(items):
+                invariant 0 <= i and i <= len(items)
+                invariant out == [Place(path, given)] + placesOfItems(path, items, i)
+                decreases len(items) - i
+                proof:
+                    placesOfItemsStep(path, items, i + 1)
+                mut next = path.clone()
+                next.push(value.Number(f64(i)))
+                out.append(placesWithin(next, items[i]))
+                i += 1
+        case value.Object(members):
+            mut i = 0
+            while i < len(members):
+                invariant 0 <= i and i <= len(members)
+                invariant out == [Place(path, given)] + placesOfMembers(path, members, i)
+                decreases len(members) - i
+                proof:
+                    placesOfMembersStep(path, members, i + 1)
+                mut next = path.clone()
+                next.push(value.String(members[i].name.clone()))
+                out.append(placesWithin(next, members[i].value))
+                i += 1
+        case _: pass
+    return out
+
+lemma placesOfItemsStep(path: List[value.Value], items: List[value.Value], n: int):
+    require 0 < n and n <= len(items)
+    ensure placesOfItems(path, items, n)
+        == placesOfItems(path, items, n - 1)
+            + placesWithin(path + [value.Number(f64(n - 1))], items[n - 1])
+    decreases size(items), 0, n
+    pass
+
+lemma placesOfMembersStep(path: List[value.Value], members: List[value.Member], n: int):
+    require 0 < n and n <= len(members)
+    ensure placesOfMembers(path, members, n)
+        == placesOfMembers(path, members, n - 1)
+            + placesWithin(path + [value.String(members[n - 1].name)], members[n - 1].value)
+    decreases size(members), 0, n
+    pass
+
+impl eachPlace(from: Places, step: fn(Place) -> Places) -> Places:
+    return placesFollowed(
+        eachPlaceFirst(from.found, len(from.found), step), Places([], from.failure.clone())
+    )
+
+impl eachPlaceFirst(found: List[Place], n: int, step: fn(Place) -> Places) -> Places:
+    decreases n
+    if n <= 0 or n > len(found):
+        return Places([], None)
+    mut out = Places([], None)
+    mut i = 0
+    while i < n:
+        invariant 0 <= i and i <= n and n <= len(found)
+        invariant out == eachPlaceFirst(found, i, step)
+        decreases n - i
+        out = placesFollowed(out, step(found[i].clone()))
+        i += 1
+    return out
+
+impl placesFollowed(move first: Places, move second: Places) -> Places:
+    match move first:
+        case Places(found, failure):
+            if failure is Some:
+                return Places(found, failure)
+            match move second:
+                case Places(more, why):
+                    mut whole = found
+                    whole.append(more)
+                    return Places(whole, why)
+
+impl placesFor(from: Outcome, step: fn(value.Value) -> Places) -> Places:
+    return placesFollowed(
+        placesForFirst(from.values, len(from.values), step), Places([], from.failure.clone())
+    )
+
+impl placesForFirst(values: List[value.Value], n: int, step: fn(value.Value) -> Places) -> Places:
+    decreases n
+    if n <= 0 or n > len(values):
+        return Places([], None)
+    mut out = Places([], None)
+    mut i = 0
+    while i < n:
+        invariant 0 <= i and i <= n and n <= len(values)
+        invariant out == placesForFirst(values, i, step)
+        decreases n - i
+        out = placesFollowed(out, step(values[i].clone()))
+        i += 1
+    return out
+
+impl partsOf(at: Place) -> Places:
+    match at.given:
+        case value.Array(items):
+            mut out: List[Place] = []
+            mut i = 0
+            while i < len(items):
+                invariant 0 <= i and i <= len(items)
+                invariant out
+                    == [Place(at.path + [value.Number(f64(j))], items[j]) for j in range(i)]
+                decreases len(items) - i
+                proof:
+                    assert [Place(at.path + [value.Number(f64(j))], items[j]) for j in range(i + 1)]
+                        == [Place(at.path + [value.Number(f64(j))], items[j]) for j in range(i)]
+                            + [Place(at.path + [value.Number(f64(i))], items[i])]
+                mut next = at.path.clone()
+                next.push(value.Number(f64(i)))
+                out.push(Place(next, items[i].clone()))
+                i += 1
+            return Places(out, None)
+        case value.Object(members):
+            mut seen: List[Place] = []
+            mut i = 0
+            while i < len(members):
+                invariant 0 <= i and i <= len(members)
+                invariant seen
+                    == [Place(at.path + [value.String(m.name)], m.value) for m in members[:i]]
+                decreases len(members) - i
+                proof:
+                    assert [
+                        Place(at.path + [value.String(m.name)], m.value) for m in members[:i + 1]
+                    ]
+                        == [Place(at.path + [value.String(m.name)], m.value) for m in members[:i]]
+                            + [Place(at.path + [value.String(members[i].name)], members[i].value)]
+                mut next = at.path.clone()
+                next.push(value.String(members[i].name.clone()))
+                seen.push(Place(next, members[i].value.clone()))
+                i += 1
+            return Places(seen, None)
+        case _:
+            return Places(
+                [], Some(value.String("Cannot iterate over " + functions.described(at.given)))
+            )
+
+impl partAt(at: Place, keys: List[value.Value]) -> Places:
+    match functions.binary(filter.GetPath, at.given, value.Array(keys.clone())):
+        case Ok(part):
+            mut next = at.path.clone()
+            next.append(keys.clone())
+            return Places([Place(next, part)], None)
+        case Err(why): return Places([], Some(why))
+
+impl placeAlong(at: Place, path: value.Value) -> Places:
+    match path:
+        case value.Array(keys): return partAt(at, keys)
+        case _: return Places([], Some(value.String("Path must be specified as an array")))
+
+impl boundsOf(starts: Outcome, ends: Outcome) -> Outcome:
+    proof:
+        boundsOfClosure(starts, ends)
+    return each(starts, fn(start) = each(ends, fn(end) = boundsPair(start, end)))
+
+lemma boundsOfClosure(starts: Outcome, ends: Outcome):
+    ensure each(starts, fn(start) = each(ends, fn(end) = boundsPair(start, end)))
+        == each(
+            starts,
+            fn(start) = each(
+                ends,
+                fn(end) = one(
+                    value.Object([value.Member("start", start), value.Member("end", end)])
+                )
+            )
+        )
+    boundsOfFirstSame(starts.values, len(starts.values), ends)
+
+lemma boundsOfFirstSame(values: List[value.Value], n: int, ends: Outcome):
+    require 0 <= n and n <= len(values)
+    ensure eachFirst(values, n, fn(start) = each(ends, fn(end) = boundsPair(start, end)))
+        == eachFirst(
+            values,
+            n,
+            fn(start) = each(
+                ends,
+                fn(end) = one(
+                    value.Object([value.Member("start", start), value.Member("end", end)])
+                )
+            )
+        )
+    decreases n
+    if n > 0:
+        boundsPairSame(values[n - 1], ends)
+    pass
+
+lemma boundsPairSame(given: value.Value, ends: Outcome):
+    ensure each(ends, fn(end) = boundsPair(given, end))
+        == each(
+            ends,
+            fn(end) = one(value.Object([value.Member("start", given), value.Member("end", end)]))
+        )
+    boundsPairFirstSame(given, ends.values, len(ends.values))
+
+lemma boundsPairFirstSame(given: value.Value, values: List[value.Value], n: int):
+    require 0 <= n and n <= len(values)
+    ensure eachFirst(values, n, fn(end) = boundsPair(given, end))
+        == eachFirst(
+            values,
+            n,
+            fn(end) = one(value.Object([value.Member("start", given), value.Member("end", end)]))
+        )
+    decreases n
+    pass
+
+fn boundsPair(start: value.Value, end: value.Value) -> Outcome:
+    ensure result == one(value.Object([value.Member("start", start), value.Member("end", end)]))
+    return Outcome(
+        [value.Object([value.Member("start", start.clone()), value.Member("end", end.clone())])],
+        None
+    )
+
+impl placesLimited(count: value.Value, found: Places) -> Places:
+    size = limited(count, Outcome([p.given.clone() for p in found.found], found.failure.clone()))
+    return Places(found.found[:len(size.values)].clone(), size.failure)
