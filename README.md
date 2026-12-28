@@ -8,7 +8,7 @@ It is written in [Saru](https://github.com/saru-lang/saru), whose compiler prove
 - each filter ends,
 - nothing outside of the data is read, and no number overflows unnoticed.
 
-That jq gives the same is no proof but [a comparison](tests/jq.sa), of 568 commands on 73 inputs each and of jq's own tests.
+That jq gives the same is no proof but [a comparison](tests/jq.sa), of 591 commands on 73 inputs each and of jq's own tests.
 
 ## Install
 
@@ -40,10 +40,10 @@ salt, tea
 - `=`, `|=`, `+=`, `-=`, `*=`, `/=`, `%=`, `//=`
 - `if`, `try`, `catch`, `error`, `. as $x`, `. as [$a, {b: $c}]`, `?//`, `reduce`, `foreach`, `$x` from `--arg` and `--argjson`
 - `def`, also within another one, with filters or `$values` as arguments, and calling itself
-- `abs acos add all any arrays ascii_downcase ascii_upcase asin atan atan2 booleans bsearch cbrt ceil combinations contains cos cosh del delpaths empty endswith exp exp10 exp2 explode fabs finites first flatten floor fmax fmin fmod from_entries fromjson fromstream getpath group_by has implode IN in INDEX index indices infinite inside isempty isinfinite isnan isnormal iterables join keys keys_unsorted last length limit log log10 log2 ltrim ltrimstr map map_values max max_by min min_by nan nearbyint normals nth nulls numbers objects path paths pick pow range recurse repeat reverse rindex rint round rtrim rtrimstr scalars select setpath sin sinh skip sort sort_by split sqrt startswith strings tan tanh to_entries toboolean tojson tonumber tostream tostring transpose trim trimstr trunc truncate_stream type unique unique_by until utf8bytelength values walk while with_entries`
+- `abs acos add all any arrays ascii_downcase ascii_upcase asin atan atan2 booleans bsearch capture cbrt ceil combinations contains cos cosh del delpaths empty endswith exp exp10 exp2 explode fabs finites first flatten floor fmax fmin fmod from_entries fromjson fromstream getpath group_by gsub has implode IN in INDEX index indices infinite inside isempty isinfinite isnan isnormal iterables join keys keys_unsorted last length limit log log10 log2 ltrim ltrimstr map map_values match max max_by min min_by nan nearbyint normals nth nulls numbers objects path paths pick pow range recurse repeat reverse rindex rint round rtrim rtrimstr scalars scan select setpath sin sinh skip sort sort_by split splits sqrt startswith strings sub tan tanh test to_entries toboolean tojson tonumber tostream tostring transpose trim trimstr trunc truncate_stream type unique unique_by until utf8bytelength values walk while with_entries`
 - `@text @json @csv @tsv @html @uri @urid @sh @base64 @base64d`, also before a text
 
-`label` and `break`, regular expressions, dates, `input`, `debug`, `env` and `halt` are not there yet. A filter that uses them is refused.
+`label` and `break`, dates, `input`, `debug`, `env` and `halt` are not there yet. A filter that uses them is refused.
 
 ## Where it differs on purpose
 
@@ -56,6 +56,16 @@ salt, tea
 - The last digit of `sin`, `exp` and the like can be another one, as it can between two builds of jq.
 - A range has at most 100,000,000 numbers, and all are made before the first is used: `limit(3; range(1; infinite))` gives the right answer and takes 6 GB. Inputs nest at most 1000 levels deep, and brackets in a filter about 500.
 - Calls of functions nest at most 1000 levels deep, counted with the filters around them, so `walk` ends with an error at values of some 400 levels. A call that comes last does not count: `def f: if . > 1000000 then . else . + 1 | f end; 0 | f` works.
+
+### Regular expressions
+
+`test`, `match`, `capture`, `scan`, `split`, `splits`, `sub` and `gsub` search in time that grows with the text and never faster, also for expressions from others. That is why look-ahead, look-behind and `\1` are refused. Apart from that:
+
+- `\w`, `\d`, `\s`, `\b` and `[[:alpha:]]` know only ASCII. `\p{L}` stands for the letters of all languages.
+- An empty match directly after another match is left out: `"b" | gsub("b*"; "X")` gives `"X"`, and with jq `"XX"`.
+- `$` stands for the end of the text, and not also for the place ahead of a line break at the end.
+- The flag `l` is refused. `n` leaves out empty matches, and does not look for a longer one in their place.
+- The messages for a wrong expression are others.
 
 ## Speed
 
@@ -70,7 +80,7 @@ Milliseconds and megabytes for 200,000 records in 32 MB, on an Apple silicon Mac
 | `group_by(.owner.login) \| map({login: .[0].owner.login, count: length})` | 325 ms, 328 MB | 854 ms, 362 MB | 413 ms, 452 MB |
 | `sort_by(.name) \| .[0]` | 311 ms, 329 MB | 832 ms, 373 MB | 416 ms, 443 MB |
 
-jiku loses where a function calls itself: `[1 | until(. > 1000000; . + 1)]` takes twice the instructions of jq. `first` and `limit` may ask a filter that never ends several times: `first(1 | recurse(. + 1) | select(. > 100000))` takes five times the instructions of jq. A text within an object is copied each time it grows, as with `.a += "abc"`.
+jiku loses where a function calls itself: `[1 | until(. > 1000000; . + 1)]` takes twice the instructions of jq. `first` and `limit` may ask a filter that never ends several times: `first(1 | recurse(. + 1) | select(. > 100000))` takes five times the instructions of jq. A text within an object is copied each time it grows, as with `.a += "abc"`. So is a text in a variable, for [each variable bound after it](https://github.com/saru-lang/jiku/issues/27). `test` on many short texts takes a tenth more instructions than with jaq, since the expression is read again for each.
 
 ## Development
 

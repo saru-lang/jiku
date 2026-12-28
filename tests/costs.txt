@@ -43,3 +43,12 @@
 2000	[range(N) | {id: ., name: "gamma \(. * 7919 % 9973) alpha", price: (. * 31 % 100000 / 100), tags: ["a", "b", "c"], active: (. % 2 == 0), owner: {login: "beta\(. % 97)", email: null}}]	map(.price) | add
 2000	[range(N) | {id: ., name: "gamma \(. * 7919 % 9973) alpha", price: (. * 31 % 100000 / 100), tags: ["a", "b", "c"], active: (. % 2 == 0), owner: {login: "beta\(. % 97)", email: null}}]	group_by(.owner.login) | map({login: .[0].owner.login, count: length})
 2000	[range(N) | {id: ., name: "gamma \(. * 7919 % 9973) alpha", price: (. * 31 % 100000 / 100), tags: ["a", "b", "c"], active: (. % 2 == 0), owner: {login: "beta\(. % 97)", email: null}}]	sort_by(.name) | .[0]
+2000	-	[range(N) | "user\(.)@example.com" | select(test("^[a-z]+[0-9]+@"))] | length
+2000	-	[range(N) | "user\(.)@example.com" | capture("(?<name>[a-z]+)(?<id>[0-9]+)@")] | length
+2000	-	[range(N) | "a-\(.)" | sub("(?<x>[0-9]+)"; "<\(.x)>")] | length
+2000	[range(N) | "é\(.)"] | join(",")	[scan("[0-9]+")] | length
+2000	[range(N) | "é\(.)"] | join(",")	[match("[0-9]+"; "g").offset] | length
+2000	[range(N) | "é\(.)"] | join(",")	gsub(","; "; ") | length
+2000	[range(N) | "é\(.)"] | join(",")	[splits(", *")] | length
+2000	[range(N) | "é\(.)"] | join(",")	[capture("(?<n>[0-9])"; "g")] | length
+2000	[range(N) | "é\(.)"] | join(",")	[match("(?<n>[0-9]+)(,|$)"; "g").captures[0].offset] | length

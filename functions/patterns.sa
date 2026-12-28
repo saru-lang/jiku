@@ -1,0 +1,278 @@
+use filter
+use std::regex
+use value
+
+impl searchOf(given: value.Value, sought: value.Value) -> Result[Search, value.Value]:
+    match sought:
+        case value.String(_): return searchWith(given, sought, value.Null)
+        case value.Array(items):
+            if len(items.list()) > 1:
+                return searchWith(given, items.list()[0], items.list()[1])
+            if len(items.list()) == 1:
+                return searchWith(given, items.list()[0], value.Null)
+        case _: pass
+    return Err(value.String(typeName(sought) + " not a string or array"))
+
+impl searchWith(
+    given: value.Value, expression: value.Value, flags: value.Value
+) -> Result[Search, value.Value]:
+    if given is not value.String:
+        return Err(value.String(described(given) + " cannot be matched, as it is not a string"))
+    if expression is not value.String:
+        return Err(value.String(described(expression) + " is not a string"))
+    if flags is not value.String and flags is not value.Null:
+        return Err(value.String(described(flags) + " is not a string"))
+    mut letters: string = ""
+    if flags is value.String:
+        letters = flags.text.clone()
+    if not all(byte in knownFlags for byte in letters.bytes):
+        return Err(value.String(letters + " is not a valid modifier string"))
+    if len(given.text.bytes) > longestText:
+        return Err(value.String("The text is too long for a regular expression"))
+    match regex.compile(expressionOf(expression.text, letters)):
+        case Ok(pattern): return Ok(Search(given.text.clone(), pattern, letters))
+        case Err(regex.Malformed(_)):
+            return Err(value.String("Regex failure: " + expression.text + " is malformed"))
+        case Err(regex.TooLong):
+            return Err(value.String("Regex failure: " + expression.text + " is too long"))
+
+impl expressionOf(text: string, flags: string) -> bytes:
+    mut out: bytes = ""
+    if 'i' in flags.bytes:
+        out.append("(?i)")
+    if 'p' in flags.bytes:
+        out.append("(?s)")
+    if 'x' in flags.bytes:
+        out.append(compact(text.bytes, 0, false))
+    else:
+        out.append(text.bytes)
+    return out
+
+impl compact(s: bytes, at: int, isInClass: bool) -> bytes:
+    if at < 0 or at >= len(s):
+        return ""
+    mut out: bytes = ""
+    mut i = at
+    mut inClass = isInClass
+    while i < len(s):
+        invariant at <= i and i <= len(s)
+        invariant compact(s, at, isInClass) == out + compact(s, i, inClass)
+        decreases len(s) - i
+        if s[i] == '\\' and i + 1 < len(s):
+            out.append(s[i:i + 2])
+            i += 2
+        elif inClass:
+            out.append(s[i:i + 1])
+            inClass = s[i] != ']'
+            i += 1
+        elif s[i] == '#':
+            i = lineEnd(s, i + 1)
+        elif s[i] in blanks:
+            i += 1
+        else:
+            out.append(s[i:i + 1])
+            inClass = s[i] == '['
+            i += 1
+    return out
+
+proof layoutIsLeftOut():
+    pass
+
+impl matchesOf(search: Search) -> List[regex.Match]:
+    if not 'g' in search.flags.bytes and not 'n' in search.flags.bytes:
+        first = search.pattern.find(search.text)
+        match move first:
+            case Some(found): return [found]
+            case None: return []
+    skipsEmpty = 'n' in search.flags.bytes
+    found = [
+        m.clone()
+        for m in search.pattern.findAll(search.text)
+        if not skipsEmpty or spanOf(m, 0).start < spanOf(m, 0).end
+    ]
+    if 'g' in search.flags.bytes:
+        return found.clone()
+    if len(found) == 0:
+        return []
+    return found[:1].clone()
+
+impl matches(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
+    search = try searchOf(given, sought)
+    names = search.pattern.names()
+    found = matchesOf(search)
+    mut out: List[value.Value] = []
+    mut cut = 0
+    mut base = 0
+    for i, one in found:
+        invariant out == [matchShown(search.text, found[j], names) for j in range(i)]
+        invariant 0 <= cut and cut <= len(search.text.bytes)
+        invariant base == charactersTo(search.text.bytes, cut)
+        span = spanOf(one, 0)
+        startAt = countedFrom(search.text.bytes, cut, base, span.start)
+        endAt = countedFrom(search.text.bytes, cut, base, span.end)
+        out.push(matchShownAt(search.text, one, names, startAt, endAt))
+        if cut < span.end and span.end <= len(search.text.bytes):
+            cut = span.end
+            base = endAt
+    return Ok(value.Array(value.Items.of(out)))
+
+fn countedFrom(s: bytes, middle: int, before: int, end: int) -> int:
+    require 0 <= middle <= len(s) and before == charactersTo(s, middle)
+    ensure result == charactersTo(s, end)
+    if not middle <= end <= len(s):
+        return charactersTo(s, end)
+    proof:
+        charactersToSplits(s, middle, end)
+    return before + charactersTo(s[middle:], end - middle)
+
+lemma charactersToSplits(s: bytes, middle: int, end: int):
+    require 0 <= middle <= end <= len(s)
+    ensure charactersTo(s, end) == charactersTo(s, middle) + charactersTo(s[middle:], end - middle)
+    decreases end - middle
+    if end > middle:
+        charactersToSplits(s, middle, end - 1)
+    pass
+
+fn matchShownAt(
+    text: string, found: regex.Match, names: List[string], startAt: int, endAt: int
+) -> value.Value:
+    require startAt == charactersTo(text.bytes, spanOf(found, 0).start)
+    require endAt == charactersTo(text.bytes, spanOf(found, 0).end)
+    ensure result == matchShown(text, found, names)
+    span = spanOf(found, 0)
+    groups = capturesShown(text, found, names, span.start, startAt)
+    mut members: Map[string, value.Value] = Map.new()
+    members.put("offset", numberOf(startAt))
+    members.put("length", numberOf(endAt - startAt))
+    members.put("string", value.String(partOf(text, span)))
+    members.put("captures", value.Array(value.Items.of(groups)))
+    proof:
+        assert endAt - startAt == charactersIn(text.bytes, span)
+    return value.Object(value.Members.of(members))
+
+fn capturesShown(
+    text: string, found: regex.Match, names: List[string], start: int, before: int
+) -> List[value.Value]:
+    require before == charactersTo(text.bytes, start)
+    ensure result == [captureShown(text, found, names, i) for i in range(1, len(found.groups))]
+    mut out: List[value.Value] = []
+    for i in range(1, len(found.groups)):
+        invariant out == [captureShown(text, found, names, j) for j in range(1, i)]
+        out.push(captureShownAt(text, found, names, i, start, before))
+    return out
+
+fn captureShownAt(
+    text: string, found: regex.Match, names: List[string], group: int, start: int, before: int
+) -> value.Value:
+    require before == charactersTo(text.bytes, start)
+    ensure result == captureShown(text, found, names, group)
+    name = nameShown(names, group)
+    if group < 0 or group >= len(found.groups) or found.groups[group] is None:
+        mut missing: Map[string, value.Value] = Map.new()
+        missing.put("offset", value.Number(-1.0))
+        missing.put("string", value.Null)
+        missing.put("length", value.Number(0.0))
+        missing.put("name", name)
+        return value.Object(value.Members.of(missing))
+    span = found.groups[group].value
+    middle = start if 0 <= start <= len(text.bytes) else 0
+    counted = before if 0 <= start <= len(text.bytes) else 0
+    startAt = countedFrom(text.bytes, middle, counted, span.start)
+    offset = numberOf(startAt)
+    length = numberOf(countedFrom(text.bytes, middle, counted, span.end) - startAt)
+    part = value.String(partOf(text, span))
+    mut members: Map[string, value.Value] = Map.new()
+    members.put("offset", offset)
+    if span.start >= span.end:
+        members.put("string", part)
+        members.put("length", length)
+    else:
+        members.put("length", length)
+        members.put("string", part)
+    members.put("name", name)
+    return value.Object(value.Members.of(members))
+
+impl charactersTo(s: bytes, end: int) -> int:
+    if end <= 0 or end > len(s):
+        return 0
+    mut n = 0
+    for i in range(end):
+        invariant n == charactersTo(s, i)
+        if not 0x80 <= s[i] < 0xc0:
+            n += 1
+    return n
+
+impl nameShown(names: List[string], group: int) -> value.Value:
+    if group < 0 or group >= len(names) or names[group] == "":
+        return value.Null
+    return value.String(names[group].clone())
+
+impl captures(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
+    search = try searchOf(given, sought)
+    names = search.pattern.names()
+    return Ok(
+        value.Array(value.Items.of([namedParts(search.text, m, names) for m in matchesOf(search)]))
+    )
+
+impl namedParts(text: string, found: regex.Match, names: List[string]) -> value.Value:
+    return value.Object(
+        value.Members.of(namedFirst(text, found, names, min(len(names), len(found.groups))))
+    )
+
+impl namedFirst(
+    text: string, found: regex.Match, names: List[string], n: int
+) -> Map[string, value.Value]:
+    decreases n
+    if n <= 0 or n > len(names):
+        return Map.new()
+    before = namedFirst(text, found, names, n - 1)
+    if names[n - 1] == "":
+        return before
+    mut next = before
+    next.put(names[n - 1].clone(), groupShown(text, found, n - 1))
+    return next
+
+impl scan(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
+    search = try searchOf(given, sought)
+    return Ok(value.Array(value.Items.of([scanned(search.text, m) for m in matchesOf(search)])))
+
+impl scanned(text: string, found: regex.Match) -> value.Value:
+    if len(found.groups) <= 1:
+        return value.String(partOf(text, spanOf(found, 0)))
+    return value.Array(
+        value.Items.of([groupShown(text, found, i) for i in range(1, len(found.groups))])
+    )
+
+impl pieces(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
+    search = try searchOf(given, sought)
+    found = matchesOf(search)
+    mut gaps = [value.String(gapAhead(search.text, found, i)) for i in range(len(found))]
+    gaps.push(value.String(rest(search.text, found)))
+    return Ok(value.Array(value.Items.of(gaps)))
+
+impl edits(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
+    search = try searchOf(given, sought)
+    found = matchesOf(search)
+    names = search.pattern.names()
+    each = [edited(search.text, found, names, i) for i in range(len(found))]
+    return Ok(
+        value.pairOf(
+            "edits",
+            value.Array(value.Items.of(each)),
+            "rest",
+            value.String(rest(search.text, found))
+        )
+    )
+
+fn edited(text: string, found: List[regex.Match], names: List[string], i: int) -> value.Value:
+    require 0 <= i < len(found)
+    ensure result
+        == value.pairOf(
+            "gap",
+            value.String(gapAhead(text, found, i)),
+            "captures",
+            namedParts(text, found[i], names)
+        )
+    gap = value.String(gapAhead(text, found, i))
+    captures = namedParts(text, found[i], names)
+    return value.pairOf("gap", gap, "captures", captures)

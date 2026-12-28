@@ -190,6 +190,12 @@ pub type Binary = Plus
     | DeletePaths
     | Indices
     | Search
+    | IsMatch
+    | Matches
+    | Captures
+    | Scan
+    | Pieces
+    | Edits
     | Power
     | AngleOf
     | Smaller
@@ -661,11 +667,18 @@ fn called(
     found = definition(name, arguments)
     if found is Some:
         return Ok(Parsed(found.value, end))
+    return fromLibrary(token.start, name, arguments, end, depth)
+
+fn fromLibrary(
+    at: int, name: string, arguments: List[Filter], end: int, depth: int
+) -> Result[Parsed, Problem]:
+    decreases depth, 12
+    title = titleOf(name, len(arguments))
     text = libraryText(title)
     if text is None:
-        return Err(Undefined(token.start, name, len(arguments)))
+        return Err(Undefined(at, name, len(arguments)))
     if depth <= 0:
-        return Err(TooDeep(token.start))
+        return Err(TooDeep(at))
     library = Source(text.value, [], [])
     function = try functionAt(library, tokenAt(library.text, 0).end, depth - 1)
     rest = Call(title, arguments)
@@ -701,6 +714,13 @@ fn libraryText(title: string) -> Option[string]:
             return Some(
                 "def truncate_stream(stream): . as $n | null | stream | . as $input | if (.[0] | length) > $n then setpath([0]; .[0][$n:]) else empty end;"
             )
+        case "sub/3":
+            return Some(
+                "def sub($re; s; $flags): _edits([$re, $flags]) as $found | [$found.edits[] | .gap as $gap | [.captures | s | $gap + .]] as $rows | (range($rows | map(length) | max // 0) as $i | ([$rows[][$i]] | add) + $found.rest) // .;"
+            )
+        case "sub/2": return Some("def sub($re; s): sub($re; s; null);")
+        case "gsub/2": return Some("def gsub($re; s): sub($re; s; \"g\");")
+        case "gsub/3": return Some("def gsub($re; s; $flags): sub($re; s; $flags + \"g\");")
         case "finites/0": return Some("def finites: select(isinfinite | not);")
         case "normals/0": return Some("def normals: select(isnormal);")
         case _: return None
@@ -923,6 +943,10 @@ fn definitionOfOne(name: string, argument: Filter) -> Option[Filter]:
         case "map_values": return Some(Update(Iterate(Identity), argument))
         case "pick": return Some(picked(argument))
         case "add": return Some(Unary(Add, Collect(argument)))
+        case "match": return Some(Iterate(Binary(Matches, Identity, argument)))
+        case "capture": return Some(Iterate(Binary(Captures, Identity, argument)))
+        case "scan": return Some(everywhere(Scan, argument, textConstant("g")))
+        case "splits": return Some(everywhere(Pieces, argument, textConstant("g")))
         case "first": return Some(First(argument))
         case "nth": return Some(Binary(Index, Identity, argument))
         case "isempty": return Some(isEmpty(argument))
@@ -962,7 +986,23 @@ fn binaryNamed(name: string) -> Option[Binary]:
         case "delpaths": return Some(DeletePaths)
         case "indices": return Some(Indices)
         case "bsearch": return Some(Search)
+        case "test": return Some(IsMatch)
+        case "_edits": return Some(Edits)
         case _: return None
+
+fn everywhere(function: Binary, expression: Filter, flags: Filter) -> Filter:
+    return Iterate(Binary(function, Identity, thenFlags(expression, flags)))
+
+fn withFlags(expression: Filter, flags: Filter) -> Filter:
+    both = Collect(Comma(Variable("*expression"), Variable("*flags")))
+    return Bind(flags, "*flags", Bind(expression, "*expression", both))
+
+fn thenFlags(expression: Filter, flags: Filter) -> Filter:
+    both = Collect(Comma(Variable("*expression"), Variable("*flags")))
+    return Bind(expression, "*expression", Bind(flags, "*flags", both))
+
+fn globally(flags: Filter) -> Filter:
+    return Binary(Plus, flags, textConstant("g"))
 
 fn lastOf(body: Filter) -> Filter:
     isNone = Binary(Equal, Unary(Length, Identity), numberConstant(0.0))
@@ -1007,6 +1047,13 @@ fn definitionOfTwo(name: string, first: Filter, second: Filter) -> Option[Filter
         case "nth": return Some(nthOf(first, second))
         case "IN": return Some(anyOf(Binary(Equal, first, second), Identity))
         case "INDEX": return Some(indexed(first, second))
+        case "test": return Some(Binary(IsMatch, Identity, withFlags(first, second)))
+        case "match": return Some(Iterate(Binary(Matches, Identity, withFlags(first, second))))
+        case "capture": return Some(Iterate(Binary(Captures, Identity, withFlags(first, second))))
+        case "scan": return Some(everywhere(Scan, first, globally(second)))
+        case "splits": return Some(everywhere(Pieces, first, globally(second)))
+        case "split":
+            return Some(Binary(Pieces, Identity, thenFlags(first, globally(second))))
         case "pow": return Some(Binary(Power, first, second))
         case "atan2": return Some(Binary(AngleOf, first, second))
         case "fmin": return Some(Binary(Smaller, first, second))

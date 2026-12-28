@@ -90,21 +90,31 @@ impl called(
     decreases depth, 13
     name = textOf(source.text, token.start, token.end)
     title = titleOf(name, len(arguments))
-    parts = partsOf(arguments)
     if title in source.functions:
-        return Ok(Parsed(Call(title, parts), end))
+        return Ok(Parsed(Call(title, partsOf(arguments)), end))
     found = definition(name, arguments.clone())
     match move found:
         case Some(whole): return Ok(Parsed(whole, end))
         case None: pass
+    return fromLibrary(token.start, name, arguments, end, depth)
+
+fn partsOf(filters: List[Filter]) -> List[Part]:
+    ensure result == filters
+    return [Part.of(whole.clone()) for whole in filters]
+
+impl fromLibrary(
+    at: int, name: string, arguments: List[Filter], end: int, depth: int
+) -> Result[Parsed, Problem]:
+    decreases depth, 12
+    title = titleOf(name.clone(), len(arguments))
     text = libraryText(title)
     if text is None:
-        return Err(Undefined(token.start, name, len(arguments)))
+        return Err(Undefined(at, name.clone(), len(arguments)))
     if depth <= 0:
-        return Err(TooDeep(token.start))
+        return Err(TooDeep(at))
     library = Source(text.value.clone(), [], [])
     function = try functionAt(library, tokenAt(library.text, 0).end, depth - 1)
-    rest = Call(title.clone(), parts)
+    rest = Call(title.clone(), partsOf(arguments))
     return Ok(
         Parsed(
             Define(
@@ -113,10 +123,6 @@ impl called(
             end
         )
     )
-
-fn partsOf(filters: List[Filter]) -> List[Part]:
-    ensure result == filters
-    return [Part.of(whole.clone()) for whole in filters]
 
 impl libraryText(title: string) -> Option[string]:
     match title:
@@ -148,6 +154,13 @@ impl libraryText(title: string) -> Option[string]:
             return Some(
                 "def truncate_stream(stream): . as $n | null | stream | . as $input | if (.[0] | length) > $n then setpath([0]; .[0][$n:]) else empty end;"
             )
+        case "sub/3":
+            return Some(
+                "def sub($re; s; $flags): _edits([$re, $flags]) as $found | [$found.edits[] | .gap as $gap | [.captures | s | $gap + .]] as $rows | (range($rows | map(length) | max // 0) as $i | ([$rows[][$i]] | add) + $found.rest) // .;"
+            )
+        case "sub/2": return Some("def sub($re; s): sub($re; s; null);")
+        case "gsub/2": return Some("def gsub($re; s): sub($re; s; \"g\");")
+        case "gsub/3": return Some("def gsub($re; s; $flags): sub($re; s; $flags + \"g\");")
         case "finites/0": return Some("def finites: select(isinfinite | not);")
         case "normals/0": return Some("def normals: select(isnormal);")
         case _: return None

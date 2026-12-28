@@ -1,12 +1,14 @@
 """Counts the instructions of jiku for each filter of costs.txt, at a size N and at 4 N, beside those of jq and jaq.
 
 A line has N, a filter of jq that makes the input or "-" for none, and the filter. A filter that takes more than
-GROWTH times as much for 4 N does not grow in step with N, and fails. One that is known to do so has the number of its
+GROWTH times as much for 4 N does not grow in step with N, and fails. The others are stopped after LIMIT seconds, shown as "-". One that is known to do so has the number of its
 issue at the end of the line, and fails when it is repaired, so that the number goes.
 """
 
 import argparse
+import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -15,16 +17,27 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 GROWTH = 5.5
+LIMIT = 20
 
 
-def instructions(program, arguments):
+def instructions(program, arguments, limit=None):
     """Counted, so other work on the machine changes nothing. Linux on a virtual machine has no counter but valgrind."""
     if sys.platform == "darwin":
         command, pattern = ["/usr/bin/time", "-l"], r"(\d+)\s+instructions retired"
     else:
         command, pattern = ["valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null"], r"I\s+refs:\s+([\d,]+)"
-    done = subprocess.run([*command, program, *arguments], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-    found = re.search(pattern, done.stderr)
+    # A session of its own, so that the program ends with the one that counts for it.
+    done = subprocess.Popen(
+        [*command, program, *arguments],
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, start_new_session=True,
+    )
+    try:
+        _, told = done.communicate(timeout=limit)
+    except subprocess.TimeoutExpired:
+        os.killpg(done.pid, signal.SIGKILL)
+        done.communicate()
+        return None
+    found = re.search(pattern, told)
     if done.returncode or not found:
         return None
     return int(found[1].replace(",", ""))
@@ -36,7 +49,7 @@ def cost(options, directory, case, program, size):
     if source != "-":
         path = directory / f"{number}-{size}.json"
         arguments = ["-c", arguments[1], str(path)]
-    return instructions(program, arguments)
+    return instructions(program, arguments, None if program == options.jiku else LIMIT)
 
 
 def prepare(options, directory, case):
@@ -50,12 +63,12 @@ def prepare(options, directory, case):
 def measure(options, directory, idle, case):
     prepare(options, directory, case)
     size, _, text, known = case[1]
-    few = {name: cost(options, directory, case, name, size) for name in idle}
+    few = cost(options, directory, case, options.jiku, size)
     many = {name: cost(options, directory, case, name, 4 * size) for name in idle}
     jiku = options.jiku
-    if few[jiku] is None or many[jiku] is None:
+    if few is None or many[jiku] is None:
         return f"{text}: no result", True
-    growth = (many[jiku] - idle[jiku]) / max(few[jiku] - idle[jiku], idle[jiku] / 10)
+    growth = (many[jiku] - idle[jiku]) / max(few - idle[jiku], idle[jiku] / 10)
     counts = " | ".join("-" if many[name] is None else f"{many[name] / 1e6:.1f}" for name in idle)
     shown = text.replace("|", "\\|")
     return f"| `{shown}` | {4 * size} | {counts} | {growth:.1f} {known} |", (growth > GROWTH) != bool(known)
