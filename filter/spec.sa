@@ -3,23 +3,31 @@ use value
 
 pub const deepest = 1000
 
-const levels = 6
+const levels = 7
 
 const operators = [
     Operator("//", 0, None),
-    Operator("or", 1, None),
-    Operator("and", 2, None),
-    Operator("==", 3, Some(Equal)),
-    Operator("!=", 3, Some(NotEqual)),
-    Operator("<", 3, Some(Less)),
-    Operator("<=", 3, Some(LessOrEqual)),
-    Operator(">", 3, Some(Greater)),
-    Operator(">=", 3, Some(GreaterOrEqual)),
-    Operator("+", 4, Some(Plus)),
-    Operator("-", 4, Some(Minus)),
-    Operator("*", 5, Some(Times)),
-    Operator("/", 5, Some(Divide)),
-    Operator("%", 5, Some(Remainder))
+    Operator("=", 1, None),
+    Operator("|=", 1, None),
+    Operator("//=", 1, None),
+    Operator("+=", 1, Some(Plus)),
+    Operator("-=", 1, Some(Minus)),
+    Operator("*=", 1, Some(Times)),
+    Operator("/=", 1, Some(Divide)),
+    Operator("%=", 1, Some(Remainder)),
+    Operator("or", 2, None),
+    Operator("and", 3, None),
+    Operator("==", 4, Some(Equal)),
+    Operator("!=", 4, Some(NotEqual)),
+    Operator("<", 4, Some(Less)),
+    Operator("<=", 4, Some(LessOrEqual)),
+    Operator(">", 4, Some(Greater)),
+    Operator(">=", 4, Some(GreaterOrEqual)),
+    Operator("+", 5, Some(Plus)),
+    Operator("-", 5, Some(Minus)),
+    Operator("*", 6, Some(Times)),
+    Operator("/", 6, Some(Divide)),
+    Operator("%", 6, Some(Remainder))
 ]
 
 const keywords = [
@@ -44,7 +52,7 @@ const keywords = [
 ]
 
 const longSigns = [
-    "?//", "//=", "|=", "+=", "-=", "*=", "/=", "%=", "==", "!=", "<=", ">=", "//", ".."
+    "|=", "+=", "-=", "*=", "/=", "%=", "==", "!=", "<=", ">=", "//", "..", "?//", "//="
 ]
 
 pub type Filter = Identity
@@ -68,6 +76,12 @@ pub type Filter = Identity
     | Bind(source: Filter, name: string, body: Filter)
     | First(body: Filter)
     | Range(from: Filter, to: Filter, step: Filter)
+    | Limit(count: Filter, body: Filter)
+    | Reduce(source: Filter, name: string, start: Filter, update: Filter)
+    | Foreach(source: Filter, name: string, start: Filter, update: Filter, extract: Filter)
+    | PathsOf(body: Filter)
+    | SetPath(path: Filter, new: Filter)
+    | Update(target: Filter, change: Filter)
 
 pub type Pair(key: Filter, value: Filter)
 
@@ -130,6 +144,8 @@ pub type Binary = Plus
     | UniqueBy
     | MinBy
     | MaxBy
+    | GetPath
+    | DeletePaths
 
 pub type Problem = Unexpected(at: int)
     | Undefined(at: int, name: string, count: int)
@@ -164,15 +180,20 @@ law functionsAreNamed():
     ensure parse("map", []) == Err(Undefined(0, "map", 0))
     ensure parse("$x", []) == Err(Unbound(0, "x"))
 
+law assignmentsBindBetweenAlternativesAndOr():
+    one = Constant(value.Null)
+    ensure parse(". = null // null", [])
+        == Ok(Alternative(Bind(one, "*change", Update(Identity, Variable("*change"))), one))
+
 fn pipeAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
-    decreases depth, 10
+    decreases depth, 11
     if depth <= 0:
         return Err(TooDeep(at))
     first = try boundAt(source, at, depth)
     return afterComma(source, first, depth)
 
 fn boundAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
-    decreases depth, 8
+    decreases depth, 9
     first = try operationAt(source, at, 0, depth)
     if not isNext(source, first.end, "as"):
         return Ok(first)
@@ -309,6 +330,7 @@ fn wordAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
         case "true": return Ok(Parsed(Constant(value.Bool(true)), token.end))
         case "false": return Ok(Parsed(Constant(value.Bool(false)), token.end))
         case "if": return conditionAt(source, token.end, depth - 1)
+        case "reduce" | "foreach": return foldAt(source, name, token.end, depth - 1)
         case "try":
             body = try termAt(source, token.end, depth - 1)
             if not isNext(source, body.end, "catch"):
@@ -323,6 +345,28 @@ fn wordAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
                     source, token, tokenAt(source.text, token.end).end, [], depth - 1
                 )
             return called(token, name, [], token.end)
+
+fn foldAt(source: Source, word: string, at: int, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 11
+    if depth <= 0:
+        return Err(TooDeep(at))
+    first = try operationAt(source, at, 0, depth - 1)
+    name = tokenAt(source.text, try expect(source, first.end, "as"))
+    if name.kind is not Binding:
+        return Err(Unexpected(name.start))
+    start = try pipeAt(source, try expect(source, name.end, "("), depth - 1)
+    bound = textOf(source.text, name.start + 1, name.end)
+    inner = Source(source.text, source.variables + [bound])
+    update = try pipeAt(inner, try expect(source, start.end, ";"), depth - 1)
+    if word == "reduce":
+        end = try expect(source, update.end, ")")
+        return Ok(Parsed(Reduce(first.filter, bound, start.filter, update.filter), end))
+    if not isNext(source, update.end, ";"):
+        whole = Foreach(first.filter, bound, start.filter, update.filter, Identity)
+        return Ok(Parsed(whole, try expect(source, update.end, ")")))
+    extract = try pipeAt(inner, tokenAt(source.text, update.end).end, depth - 1)
+    whole = Foreach(first.filter, bound, start.filter, update.filter, extract.filter)
+    return Ok(Parsed(whole, try expect(source, extract.end, ")")))
 
 fn conditionAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 10
@@ -381,6 +425,7 @@ fn definitionOfNone(name: string) -> Option[Filter]:
     match name:
         case "empty": return Some(Nothing)
         case "recurse": return Some(Descendants)
+        case "paths": return Some(pathsWhere(Descendants))
         case "first": return Some(Binary(Index, Identity, numberConstant(0.0)))
         case "last": return Some(Binary(Index, Identity, numberConstant(-1.0)))
         case "any" | "all": return definitionOfOne(name, Identity)
@@ -441,6 +486,10 @@ fn ofType(name: string) -> Filter:
 fn isOfType(name: string) -> Filter:
     return Binary(Equal, Unary(TypeName, Identity), textConstant(name))
 
+fn pathsWhere(body: Filter) -> Filter:
+    isDeep = Binary(Greater, Unary(Length, Identity), numberConstant(0.0))
+    return Pipe(PathsOf(body), select(isDeep))
+
 fn select(body: Filter) -> Filter:
     return If(body, Identity, Nothing)
 
@@ -452,6 +501,11 @@ fn definitionOfOne(name: string, argument: Filter) -> Option[Filter]:
         case "map": return Some(map(argument))
         case "select": return Some(select(argument))
         case "error": return Some(Unary(Fail, argument))
+        case "path": return Some(PathsOf(argument))
+        case "paths": return Some(pathsWhere(Pipe(Descendants, select(argument))))
+        case "del": return Some(Binary(DeletePaths, Identity, Collect(PathsOf(argument))))
+        case "map_values": return Some(Update(Iterate(Identity), argument))
+        case "pick": return Some(picked(argument))
         case "add": return Some(Unary(Add, Collect(argument)))
         case "first": return Some(First(argument))
         case "nth": return Some(Binary(Index, Identity, argument))
@@ -480,7 +534,14 @@ fn binaryNamed(name: string) -> Option[Binary]:
         case "endswith": return Some(EndsWith)
         case "ltrimstr": return Some(TrimPrefix)
         case "rtrimstr": return Some(TrimSuffix)
+        case "getpath": return Some(GetPath)
+        case "delpaths": return Some(DeletePaths)
         case _: return None
+
+fn picked(body: Filter) -> Filter:
+    part = Pipe(Variable("*input"), Binary(GetPath, Identity, Variable("*path")))
+    update = SetPath(Variable("*path"), part)
+    return Bind(Identity, "*input", Reduce(PathsOf(body), "*path", Constant(value.Null), update))
 
 fn map(body: Filter) -> Filter:
     return Collect(Pipe(Iterate(Identity), body))
@@ -496,6 +557,8 @@ fn definitionOfTwo(name: string, first: Filter, second: Filter) -> Option[Filter
     no = Constant(value.Bool(false))
     match name:
         case "range": return Some(Range(first, second, numberConstant(1.0)))
+        case "limit": return Some(Limit(first, second))
+        case "setpath": return Some(SetPath(first, second))
         case "any": return Some(First(Comma(Pipe(first, If(second, yes, Nothing)), no)))
         case "all": return Some(First(Comma(Pipe(first, If(second, Nothing, no)), yes)))
         case _: return None
@@ -643,7 +706,7 @@ fn afterOperand(source: Source, left: Parsed, level: int, depth: int) -> Result[
         return Err(TooDeep(token.start))
     right = try operationAt(source, token.end, level if level == 0 else level + 1, depth - 1)
     whole = Parsed(operation(operator.value, left.filter, right.filter), right.end)
-    return Ok(whole) if level == 0 or level == 3 else afterOperand(source, whole, level, depth - 1)
+    return Ok(whole) if level in [0, 1, 4] else afterOperand(source, whole, level, depth - 1)
 
 fn operatorOf(sign: string, level: int, n: int) -> Option[Operator]:
     decreases n
@@ -654,18 +717,27 @@ fn operatorOf(sign: string, level: int, n: int) -> Option[Operator]:
     return operatorOf(sign, level, n - 1)
 
 fn operation(operator: Operator, left: Filter, right: Filter) -> Filter:
-    if operator.function is Some:
-        return Binary(operator.function.value, left, right)
-    match operator.level:
-        case 0: return Alternative(left, right)
-        case 1: return Or(left, right)
-        case _: return And(left, right)
+    change = Variable("*change")
+    match operator.sign:
+        case "//": return Alternative(left, right)
+        case "=": return Bind(right, "*change", Update(left, change))
+        case "|=": return Update(left, right)
+        case "//=": return Bind(right, "*change", Update(left, Alternative(Identity, change)))
+        case "or": return Or(left, right)
+        case "and": return And(left, right)
+        case _:
+            if operator.function is None:
+                return Nothing
+            function = operator.function.value
+            if operator.level != 1:
+                return Binary(function, left, right)
+            return Bind(right, "*change", Update(left, Binary(function, Identity, change)))
 
 fn textOf(s: bytes, start: int, end: int) -> string:
     return string.fromValid(s[start:end]) if string.isText(s[start:end]) else ""
 
 fn afterComma(source: Source, left: Parsed, depth: int) -> Result[Parsed, Problem]:
-    decreases depth, 9
+    decreases depth, 10
     if depth <= 0:
         return Err(TooDeep(left.end))
     if isNext(source, left.end, ","):

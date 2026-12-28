@@ -36,33 +36,55 @@ pub impl run(program: filter.Filter, move input: value.Value, variables: Variabl
                         function, run(left, input.clone(), variables), run(right, input, variables)
                     )
         case filter.Alternative(left, right):
-            found = [
-                given.clone()
-                for given in run(left, input.clone(), variables).values
-                if functions.isTrue(given)
-            ]
-            if len(found) > 0:
-                return Outcome(found, None)
-            return run(right, input, variables)
+            before = run(left, input.clone(), variables)
+            found = [given.clone() for given in before.values if functions.isTrue(given)]
+            if len(found) == 0 and before.failure is None:
+                return run(right, input, variables)
+            return Outcome(found, before.failure.clone())
         case filter.Try(body, handler):
             match run(body, input, variables):
                 case Outcome(values, None): return Outcome(values, None)
                 case Outcome(values, Some(why)):
                     return followed(Outcome(values, None), run(handler, why, variables))
         case filter.First(body):
-            match run(body, input, variables):
-                case Outcome(values, failure):
-                    if len(values) == 0:
-                        return Outcome(values, failure)
-                    mut rest = values
-                    moved = rest[0].replace(value.Null)
-                    return Outcome([moved], None)
+            return firstOf(run(body, input, variables))
         case filter.Range(from, to, step):
             return ranges(
                 run(from, input.clone(), variables),
                 run(to, input.clone(), variables),
                 run(step, input, variables)
             )
+        case filter.Limit(count, body):
+            counts = run(count, input.clone(), variables)
+            proof:
+                eachSame(
+                    counts,
+                    fn(n) = limited(n, run(body, input.clone(), variables)),
+                    fn(n) = limited(n, run(body, input, variables))
+                )
+            return each(counts, fn(n) = limited(n, run(body, input.clone(), variables)))
+        case filter.Reduce(source, _, start, _):
+            found = run(source, input.clone(), variables)
+            return each(
+                run(start, input, variables), fn(state) = reduced(program, found, state, variables)
+            )
+        case filter.Foreach(source, _, start, _, _):
+            found = run(source, input.clone(), variables)
+            return each(
+                run(start, input, variables), fn(state) = traced(program, found, state, variables)
+            )
+        case filter.PathsOf(body):
+            found = pathsOnly(places(body, Place([], input, true), variables))
+            return Outcome([value.Array(p.path.clone()) for p in found.found], found.failure)
+        case filter.SetPath(path, new):
+            paths = run(path, input.clone(), variables)
+            news = run(new, input.clone(), variables)
+            return replacements(input, paths, news)
+        case filter.Update(target, _):
+            found = pathsOnly(places(target, Place([], input.clone(), true), variables))
+            if found.failure is Some:
+                return Outcome([], found.failure)
+            return trimmedOf(updatedFirst(program, found.found, len(found.found), input, variables))
         case filter.Pipe(first, _):
             match run(first, input, variables):
                 case Outcome(values, failure):
@@ -81,6 +103,16 @@ pub impl run(program: filter.Filter, move input: value.Value, variables: Variabl
                     rest = restFirst(program, values, count, input, variables)
                     return followed(rest, Outcome([], failure))
 
+fn firstOf(move found: Outcome) -> Outcome:
+    ensure result == (found if len(found.values) == 0 else one(found.values[0]))
+    match move found:
+        case Outcome(values, failure):
+            if len(values) == 0:
+                return Outcome(values, failure)
+            mut rest = values
+            moved = rest[0].replace(value.Null)
+            return one(moved)
+
 lemma restFirstIgnoresInput(
     program: filter.Filter,
     values: List[value.Value],
@@ -94,17 +126,38 @@ lemma restFirstIgnoresInput(
     decreases n
     pass
 
+impl trimmedOf(move updated: Result[Changed, value.Value]) -> Outcome:
+    match move updated:
+        case Err(why): return Outcome([], Some(why))
+        case Ok(Changed(whole, dropped)):
+            return outcome(functions.deletePaths(whole, value.Array(dropped)))
+
 pub impl built(
-    members: List[filter.Pair], n: int, input: value.Value, variables: Variables
+    members: List[filter.Pair], n: int, move input: value.Value, variables: Variables
 ) -> Outcome:
     decreases size(members), 1, n
     if n <= 0 or n > len(members):
         return one(value.Object([]))
-    return extended(
-        built(members, n - 1, input, variables),
-        run(members[n - 1].key, input.clone(), variables),
-        run(members[n - 1].value, input.clone(), variables)
-    )
+    pair: view filter.Pair = members[n - 1]
+    proof:
+        assert size(pair.key) < size(members)
+        assert size(pair.value) < size(members)
+    before = match n - 1 > 0:
+        case true: built(members, n - 1, input.clone(), variables)
+        case false: built(members, n - 1, value.Null, variables)
+    keys = match pair.key:
+        case filter.Constant(_) | filter.Variable(_) | filter.Nothing:
+            run(pair.key, value.Null, variables)
+        case _: run(pair.key, input.clone(), variables)
+    values = match pair.value:
+        case filter.Constant(_) | filter.Variable(_) | filter.Nothing:
+            run(pair.value, value.Null, variables)
+        case _: run(pair.value, input, variables)
+    proof:
+        assert before == built(members, n - 1, input, variables)
+        assert keys == run(members[n - 1].key, input, variables)
+        assert values == run(members[n - 1].value, input, variables)
+    return extended(before, keys, values)
 
 pub impl one(move given: value.Value) -> Outcome:
     return Outcome([given], None)

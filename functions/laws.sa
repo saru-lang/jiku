@@ -28,3 +28,6 @@ proof longValuesAreCutShort():
 
 proof partsAreTaken():
     pass
+
+proof partsAreReplaced():
+    pass

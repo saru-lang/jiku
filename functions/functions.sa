@@ -45,6 +45,8 @@ impl textOf(s: bytes) -> string:
         return string.fromValid(s.clone())
     return ""
 
+pub impl whole(size: f64) -> n: int
+
 impl sumOfFirst(items: List[value.Value], n: int) -> Result[value.Value, value.Value]:
     if n <= 0 or n > len(items):
         return Ok(value.Null)
@@ -328,6 +330,8 @@ pub impl binary(
         case filter.UniqueBy: return uniqueBy(a, b)
         case filter.MinBy: return leastBy(a, b)
         case filter.MaxBy: return mostBy(a, b)
+        case filter.GetPath: return getPath(a, b)
+        case filter.DeletePaths: return deletePaths(a.clone(), b)
 
 pub impl isTrue(given: value.Value) -> bool:
     match given:
@@ -345,7 +349,9 @@ pub impl failure(message: string) -> Result[value.Value, value.Value]:
     return Err(value.String(message.clone()))
 
 pub impl described(given: value.Value) -> string:
-    return typeName(given) + " (" + shortened(json(given)) + ")"
+    return typeName(given) + " (" + shown(given) + ")"
+
+pub impl shown(given: value.Value) -> string
 
 impl shortened(text: string) -> string:
     content: view bytes = text.bytes

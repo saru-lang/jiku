@@ -3,10 +3,13 @@ use std::math
 use value
 
 const longestText = 1_000_000_000
+const largestPlace = 536_870_911
 const largestInt = 0x7fffffffffffffff
 const mostShown = 29
 
 type Entry(key: value.Value, item: value.Value)
+
+type Trimmed(whole: value.Value, dropped: List[value.Value])
 
 fn unary(function: filter.Unary, given: value.Value) -> Result[value.Value, value.Value]:
     match function:
@@ -258,6 +261,14 @@ fn index(given: value.Value, key: value.Value) -> Result[value.Value, value.Valu
             return Ok(value.Null)
         case(value.Array(items), value.Number(_) | value.Literal(_)):
             return Ok(itemAt(items, wholeOf(key)))
+        case(value.Null | value.Array(_) | value.String(_), value.Object(bounds)):
+            if given is value.Null:
+                return Ok(value.Null)
+            if not hasBounds(bounds):
+                return failure("Array/string slice indices must be integers")
+            start = memberOr(bounds, "start", value.Null)
+            return slice(given, start, memberOr(bounds, "end", value.Null))
+        case(value.Array(items), value.Array(part)): return Ok(value.Array(startsOf(items, part)))
         case _:
             return failure("Cannot index " + typeName(given) + " with " + described(key))
 
@@ -265,6 +276,17 @@ fn wholeOf(given: value.Value) -> n: int:
     ensure -largestInt - 1 <= n <= largestInt
     size = toFloat(given)
     return 0 if size is None else whole(size.value)
+
+fn startsOf(items: List[value.Value], part: List[value.Value]) -> List[value.Value]:
+    return [value.Number(f64(i)) for i in range(len(items)) if isPartAt(items, part, i)]
+
+fn isPartAt(items: List[value.Value], part: List[value.Value], at: int) -> bool:
+    return 0 <= at
+        and 0 < len(part) <= len(items) - at
+        and all(value.order(items[at + j], part[j]) is value.Same for j in range(len(part)))
+
+fn hasBounds(bounds: List[value.Member]) -> bool:
+    return value.member(bounds, "start") is Some and value.member(bounds, "end") is Some
 
 fn whole(size: f64) -> n: int:
     ensure -largestInt - 1 <= n <= largestInt
@@ -424,12 +446,191 @@ fn binary(
         case filter.UniqueBy: return uniqueBy(a, b)
         case filter.MinBy: return leastBy(a, b)
         case filter.MaxBy: return mostBy(a, b)
+        case filter.GetPath: return getPath(a, b)
+        case filter.DeletePaths: return deletePaths(a, b)
 
 fn flatten(given: value.Value, depth: value.Value) -> Result[value.Value, value.Value]:
     if value.order(depth, value.Number(0.0)) is value.Before:
         return failure("flatten depth must not be negative")
     items = try valuesOf(given)
     return Ok(value.Array(flat(items, len(items), wholeOf(depth))))
+
+fn getPath(given: value.Value, path: value.Value) -> Result[value.Value, value.Value]:
+    match path:
+        case value.Array(keys): return valueAt(given, keys, 0)
+        case _: return failure("Path must be specified as an array")
+
+fn valueAt(given: value.Value, keys: List[value.Value], i: int) -> Result[value.Value, value.Value]:
+    decreases len(keys) - i
+    if i < 0 or i >= len(keys) or given is value.Null:
+        return Ok(given)
+    return valueAt(try index(given, keys[i]), keys, i + 1)
+
+fn deletePaths(given: value.Value, paths: value.Value) -> Result[value.Value, value.Value]:
+    match paths:
+        case value.Array(found):
+            ordered = inOrder(found)
+            keys = try keysOfFirst(ordered, len(ordered))
+            if len(keys) > 0 and len(keys[0]) == 0:
+                return Ok(value.Null)
+            return withoutPaths(given, keys, 0, longest(keys, len(keys)))
+        case _: return failure("Paths must be specified as an array")
+
+fn keysOfFirst(paths: List[value.Value], n: int) -> Result[List[List[value.Value]], value.Value]:
+    decreases n
+    if n <= 0 or n > len(paths):
+        return Ok([])
+    before = try keysOfFirst(paths, n - 1)
+    match paths[n - 1]:
+        case value.Array(keys): return Ok(before + [keys])
+        case _:
+            text = "Path must be specified as array, not " + typeName(paths[n - 1])
+            return Err(value.String(text))
+
+fn withoutPaths(
+    given: value.Value, paths: List[List[value.Value]], depth: int, left: int
+) -> Result[value.Value, value.Value]:
+    decreases left, 2, 0
+    trimmed = try withoutGroups(Trimmed(given, []), paths, 0, depth, left)
+    return withoutParts(trimmed.whole, trimmed.dropped)
+
+fn withoutGroups(
+    before: Trimmed, paths: List[List[value.Value]], start: int, depth: int, left: int
+) -> Result[Trimmed, value.Value]:
+    decreases left, 1, len(paths) - start
+    if start < 0 or start >= len(paths) or left <= 0:
+        return Ok(before)
+    end = groupEnd(paths, start + 1, depth)
+    key = keyAt(paths[start], depth)
+    if len(paths[start]) <= depth + 1:
+        return withoutGroups(Trimmed(before.whole, before.dropped + [key]), paths, end, depth, left)
+    part = try index(before.whole, key)
+    if part is value.Null:
+        return withoutGroups(before, paths, end, depth, left)
+    new = try withoutPaths(part, paths[start:end], depth + 1, left - 1)
+    whole = try withPart(before.whole, key, new)
+    return withoutGroups(Trimmed(whole, before.dropped), paths, end, depth, left)
+
+fn keyAt(keys: List[value.Value], depth: int) -> value.Value:
+    return keys[depth] if 0 <= depth < len(keys) else value.Null
+
+fn groupEnd(paths: List[List[value.Value]], n: int, depth: int) -> end: int:
+    decreases len(paths) - n
+    ensure n <= end and (n <= len(paths) implies end <= len(paths))
+    if n <= 0 or n >= len(paths):
+        return n
+    isSame = value.order(keyAt(paths[n - 1], depth), keyAt(paths[n], depth)) is value.Same
+    return groupEnd(paths, n + 1, depth) if isSame else n
+
+fn withoutParts(given: value.Value, keys: List[value.Value]) -> Result[value.Value, value.Value]:
+    if len(keys) == 0:
+        return Ok(given)
+    match given:
+        case value.Null: return Ok(value.Null)
+        case value.Object(members):
+            wrong = firstWrong(keys, 0, true)
+            if wrong is Some:
+                return failure("Cannot delete " + typeName(wrong.value) + " field of object")
+            return Ok(value.Object([m for m in members if not value.String(m.name) in keys]))
+        case value.Array(items):
+            wrong = firstWrong(keys, 0, false)
+            if wrong is Some:
+                return failure("Cannot delete " + typeName(wrong.value) + " element of array")
+            kept = [
+                items[i]
+                for i in range(len(items))
+                if not any(isPlaceOf(k, i, len(items)) for k in keys)
+            ]
+            return Ok(value.Array(kept))
+        case _: return failure("Cannot delete fields from " + typeName(given))
+
+law siblingsGoAtOnce():
+    three = value.Array([value.Null, value.Bool(true), value.Bool(false)])
+    keys = [value.Object([value.Member("start", value.Null), value.Member("end", value.Null)])]
+    ensure withoutParts(three, keys) == Ok(value.Array([]))
+
+fn isPlaceOf(key: value.Value, i: int, count: int) -> bool:
+    match key:
+        case value.Object(bounds):
+            return startOf(memberOr(bounds, "start", value.Null), count)
+                <= i
+                < endOf(memberOr(bounds, "end", value.Null), count)
+        case _:
+            at = wholeOf(key)
+            return i == (at + count if at < 0 else at)
+
+fn startOf(given: value.Value, count: int) -> at: int:
+    ensure 0 <= count implies 0 <= at <= count
+    size = toFloat(given)
+    return 0 if size is None else within(whole(f64.floor(size.value)), count)
+
+fn endOf(given: value.Value, count: int) -> at: int:
+    ensure 0 <= count implies 0 <= at <= count
+    size = toFloat(given)
+    return max(count, 0) if size is None else within(whole(f64.ceil(size.value)), count)
+
+fn firstWrong(keys: List[value.Value], i: int, areNames: bool) -> Option[value.Value]:
+    decreases len(keys) - i
+    if i < 0 or i >= len(keys):
+        return None
+    isRight = match keys[i]:
+        case value.String(_): areNames
+        case value.Number(_) | value.Literal(_): not areNames
+        case value.Object(bounds): not areNames and hasBounds(bounds)
+        case _: false
+    return firstWrong(keys, i + 1, areNames) if isRight else Some(keys[i])
+
+fn longest(paths: List[List[value.Value]], n: int) -> int:
+    decreases n
+    return 0 if n <= 0 or n > len(paths) else max(longest(paths, n - 1), len(paths[n - 1]))
+
+fn withSlice(
+    items: List[value.Value], bounds: List[value.Member], part: value.Value
+) -> Result[value.Value, value.Value]:
+    start = memberOr(bounds, "start", value.Null)
+    end = memberOr(bounds, "end", value.Null)
+    if not (hasBounds(bounds) and isBound(start) and isBound(end)):
+        return failure("Array/string slice indices must be integers")
+    from = startOf(start, len(items))
+    match part:
+        case value.Array(new):
+            return Ok(value.Array(items[:from] + new + items[max(from, endOf(end, len(items))):]))
+        case _: return failure("A slice of an array can only be assigned another array")
+
+fn isBound(given: value.Value) -> bool:
+    return given is value.Null or toFloat(given) is Some
+
+fn withPart(
+    given: value.Value, key: value.Value, part: value.Value
+) -> Result[value.Value, value.Value]:
+    match (given, key):
+        case(value.Null, value.String(name)):
+            return Ok(value.Object([value.Member(name, part)]))
+        case(value.Object(members), value.String(name)):
+            return Ok(value.Object(value.put(members, name, part)))
+        case(value.Null, value.Number(_) | value.Literal(_)):
+            return withItem([], wholeOf(key), part)
+        case(value.Array(items), value.Number(_) | value.Literal(_)):
+            return withItem(items, wholeOf(key), part)
+        case(value.Null, value.Object(bounds)): return withSlice([], bounds, part)
+        case(value.Array(items), value.Object(bounds)): return withSlice(items, bounds, part)
+        case(value.String(_), value.Object(_)): return failure("Cannot update string slices")
+        case _:
+            return failure(
+                "Cannot update field at " + typeName(key) + " index of " + typeName(given)
+            )
+
+fn withItem(
+    items: List[value.Value], i: int, part: value.Value
+) -> Result[value.Value, value.Value]:
+    at = i + len(items) if i < 0 else i
+    if at < 0:
+        return failure("Out of bounds negative array index")
+    if at > largestPlace:
+        return failure("Array index too large")
+    if at < len(items):
+        return Ok(value.Array(items[:at] + [part] + items[at + 1:]))
+    return Ok(value.Array(items + [value.Null for _ in range(at - len(items))] + [part]))
 
 fn times(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
     match (a, b):
@@ -620,7 +821,10 @@ fn failure(message: string) -> Result[value.Value, value.Value]:
     return Err(value.String(message))
 
 fn described(given: value.Value) -> string:
-    return typeName(given) + " (" + shortened(json(given)) + ")"
+    return typeName(given) + " (" + shown(given) + ")"
+
+fn shown(given: value.Value) -> string:
+    return shortened(json(given))
 
 fn shortened(text: string) -> string:
     content = text.bytes
@@ -668,19 +872,6 @@ law partsAreTaken():
     ensure slice(value.Array(items), value.Null, value.Null) == Ok(value.Array(items))
     ensure slice(value.String("aéb"), value.Null, value.Null) == Ok(value.String("aéb"))
 
-fn isBound(given: value.Value) -> bool:
-    return given is value.Null or toFloat(given) is Some
-
-fn startOf(given: value.Value, count: int) -> at: int:
-    ensure 0 <= count implies 0 <= at <= count
-    size = toFloat(given)
-    return 0 if size is None else within(whole(f64.floor(size.value)), count)
-
-fn endOf(given: value.Value, count: int) -> at: int:
-    ensure 0 <= count implies 0 <= at <= count
-    size = toFloat(given)
-    return max(count, 0) if size is None else within(whole(f64.ceil(size.value)), count)
-
 fn within(i: int, count: int) -> at: int:
     ensure 0 <= count implies 0 <= at <= count
     return max(0, min(i + count if i < 0 else i, count))
@@ -688,3 +879,24 @@ fn within(i: int, count: int) -> at: int:
 fn joined(cs: List[char]) -> string:
     decreases len(cs)
     return "" if len(cs) == 0 else joined(cs[:len(cs) - 1]) + cs[len(cs) - 1].text()
+
+fn setPath(
+    given: value.Value, path: value.Value, new: value.Value
+) -> Result[value.Value, value.Value]:
+    match path:
+        case value.Array(keys): return withValueAt(given, keys, 0, new)
+        case _: return failure("Path must be specified as an array")
+
+law partsAreReplaced():
+    made = setPath(value.Null, value.Array([value.String("a"), value.String("b")]), value.Null)
+    ensure made
+        == Ok(value.Object([value.Member("a", value.Object([value.Member("b", value.Null)]))]))
+
+fn withValueAt(
+    given: value.Value, keys: List[value.Value], i: int, new: value.Value
+) -> Result[value.Value, value.Value]:
+    decreases len(keys) - i
+    if i < 0 or i >= len(keys):
+        return Ok(new)
+    part = try index(given, keys[i])
+    return withPart(given, keys[i], try withValueAt(part, keys, i + 1, new))

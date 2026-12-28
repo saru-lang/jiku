@@ -1,3 +1,18 @@
 tojson | fromjson
 map(try implode catch .)
 try fromjson catch .
+.[] = 1
+reduce range(9999) as $_ ([];[.]) | tojson | fromjson | flatten
+reduce range(10000) as $_ ([];[.]) | tojson | try (fromjson) catch . | (contains("<skipped: too deep>") | not) and contains("Exceeds depth limit for parsing")
+reduce range(10001) as $_ ([];[.]) | tojson | contains("<skipped: too deep>")
+try setpath([range(10001) | 0]; 0) catch .
+try getpath([range(10001) | 0]) catch .
+try delpaths([[range(10001) | 0]]) catch .
+try (reduce range(10001) as $_ ([]; [.]) as $x | $x | contains($x)) catch .
+try (reduce range(10001) as $_ ({}; {a: .}) as $x | $x * $x) catch .
+try ((reduce range(10001) as $_ ([]; [.])) as $x | (reduce range(10001) as $_ ([]; [.])) as $y | $x == $y) catch .
+try ((reduce range(10001) as $_ ([]; [.])) as $x | [$x, $x] | sort) catch .
+try ((reduce range(10001) as $_ ([]; [.])) as $x | [$x, $x] | unique) catch .
+try ((reduce range(10001) as $_ ({}; {a: .})) as $x | [$x, $x] | sort) catch .
+try ((reduce range(10001) as $_ ({}; {a: .})) as $x | [$x, $x] | unique) catch .
+reduce range(10000) as $_ ({}; {a: .}) as $x | $x * $x | length
