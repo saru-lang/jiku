@@ -1,0 +1,60 @@
+lemma placeIsWhereNamed(scope: List[Entry], name: string, n: int):
+    require 0 <= n <= len(scope)
+    ensure placeOf(namesOf(scope), name, n) == n - 1 - lastNamed(scope, name, n)
+    decreases n
+    pass
+
+lemma placeWithin(scope: List[Entry], n: int, place: int):
+    require 0 <= place <= n <= len(scope)
+    ensure entryAt(Share(envOf(scope, n)), place).value == envOf(scope, n - place)
+    decreases place
+    pass
+
+fn entryAt(env: Share[Env], place: int) -> Share[Env]:
+    decreases place
+    if place <= 0:
+        return env.clone()
+    match env.value:
+        case Bottom: return env.clone()
+        case Value(_, rest) | Body(_, _, rest) | Argument(_, _, rest):
+            return entryAt(rest, place - 1)
+
+lemma envWithValue(scope: List[Entry], name: string, given: int):
+    ensure envOf(scope + [Held(name, given)], len(scope) + 1)
+        == Value(given, Share(envOf(scope, len(scope))))
+    envOfPrefix(scope + [Held(name, given)], scope, len(scope))
+
+lemma envOfPrefix(a: List[Entry], b: List[Entry], n: int):
+    require 0 <= n <= len(a) and n <= len(b) and a[:n] == b[:n]
+    ensure envOf(a, n) == envOf(b, n)
+    decreases n
+    if n > 0:
+        assert a[:n][n - 1] == b[:n][n - 1]
+        assert a[:n][:n - 1] == a[:n - 1] and b[:n][:n - 1] == b[:n - 1]
+        envOfPrefix(a, b, n - 1)
+        sameEntry(a, b, n)
+
+lemma sameEntry(a: List[Entry], b: List[Entry], n: int):
+    require 0 < n <= len(a) and n <= len(b)
+    require a[n - 1] == b[n - 1] and a[:n - 1] == b[:n - 1]
+    require envOf(a, n - 1) == envOf(b, n - 1)
+    ensure envOf(a, n) == envOf(b, n)
+    pass
+
+lemma envWithBody(scope: List[Entry], name: string, parameters: List[string], body: Filter):
+    ensure envOf(scope + [Defined(name, parameters, body)], len(scope) + 1)
+        == Body(
+            bodyOf(name, parameters, body, scope), len(parameters), Share(envOf(scope, len(scope)))
+        )
+    more = scope + [Defined(name, parameters, body)]
+    envOfPrefix(more, scope, len(scope))
+    assert more[:len(scope)] == scope
+
+lemma envWithArgument(scope: List[Entry], name: string, body: Filter, home: List[Entry]):
+    ensure envOf(scope + [Passed(name, body, home)], len(scope) + 1)
+        == Argument(
+            Share(codeOf(body, namesOf(home))),
+            Share(envOf(home, len(home))),
+            Share(envOf(scope, len(scope)))
+        )
+    envOfPrefix(scope + [Passed(name, body, home)], scope, len(scope))

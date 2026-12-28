@@ -1,0 +1,218 @@
+type Filter = Identity
+    | Constant(value: int)
+    | Variable(name: string)
+    | Pipe(first: Filter, second: Filter)
+    | Comma(first: Filter, second: Filter)
+    | Bind(source: Filter, name: string, body: Filter)
+    | Define(name: string, parameters: List[string], body: Filter, rest: Filter)
+    | Call(name: string, arguments: List[Filter])
+
+type Entry = Held(name: string, value: int)
+    | Defined(name: string, parameters: List[string], body: Filter)
+    | Passed(name: string, body: Filter, home: List[Entry])
+
+type Code = Same
+    | Fixed(value: int)
+    | Local(place: int)
+    | Then(first: Share[Code], second: Share[Code])
+    | Both(first: Share[Code], second: Share[Code])
+    | Let(source: Share[Code], body: Share[Code])
+    | Function(body: Share[Code], count: int, rest: Share[Code])
+    | Invoke(place: int, arguments: List[Share[Code]])
+
+type Env = Bottom
+    | Value(value: int, rest: Share[Env])
+    | Body(code: Share[Code], count: int, rest: Share[Env])
+    | Argument(code: Share[Code], home: Share[Env], rest: Share[Env])
+
+type Next = End
+    | PipeTo(second: Filter, scope: List[Entry], calls: int, next: Next)
+    | BindTo(name: string, body: Filter, input: int, scope: List[Entry], calls: int, next: Next)
+
+type Plan = Run(program: Filter, input: int, scope: List[Entry], calls: int, next: Next)
+    | Give(value: int, next: Next)
+
+type Link = Last
+    | Onto(code: Share[Code], env: Share[Env], calls: int, next: Share[Link])
+    | Binding(code: Share[Code], input: int, env: Share[Env], calls: int, next: Share[Link])
+
+type Task = Work(code: Share[Code], input: int, env: Share[Env], calls: int, next: Share[Link])
+    | Ready(value: int, next: Share[Link])
+
+fn run(program: Filter, input: int, scope: List[Entry], calls: int) -> List[int]:
+    decreases calls, size(program), 0, 0
+    match program:
+        case Identity: return [input]
+        case Constant(given): return [given]
+        case Variable(name):
+            at = lastNamed(scope, name, len(scope))
+            return [scope[at].value] if at >= 0 and scope[at] is Held else []
+        case Comma(first, second):
+            return run(first, input, scope, calls) + run(second, input, scope, calls)
+        case Pipe(first, second):
+            found = run(first, input, scope, calls)
+            return through(second, found, len(found), scope, calls)
+        case Bind(source, name, body):
+            found = run(source, input, scope, calls)
+            return bound(name, body, input, found, len(found), scope, calls)
+        case Define(name, parameters, body, rest):
+            return run(rest, input, scope + [Defined(name, parameters, body)], calls)
+        case Call(name, arguments):
+            at = lastNamed(scope, name, len(scope))
+            if at < 0 or calls <= 0:
+                return []
+            return called(scope, at, arguments, input, calls)
+
+fn called(
+    scope: List[Entry], at: int, arguments: List[Filter], input: int, calls: int
+) -> List[int]:
+    decreases calls, size(arguments), 2, 0
+    if calls <= 0 or at < 0 or at >= len(scope):
+        return []
+    match scope[at]:
+        case Held(_, _): return []
+        case Defined(_, parameters, body):
+            return run(body, input, within(scope, at, parameters, arguments), calls - 1)
+        case Passed(_, body, home): return run(body, input, home, calls - 1)
+
+fn within(
+    scope: List[Entry], at: int, parameters: List[string], arguments: List[Filter]
+) -> List[Entry]:
+    given = [
+        Passed(parameters[i], arguments[i], scope)
+        for i in range(min(len(parameters), len(arguments)))
+    ]
+    return scope[:at + 1] + given
+
+fn lastNamed(scope: List[Entry], name: string, n: int) -> at: int:
+    decreases n
+    ensure -1 <= at < max(n, 0)
+    if n <= 0 or n > len(scope):
+        return -1
+    return n - 1 if nameOf(scope[n - 1]) == name else lastNamed(scope, name, n - 1)
+
+fn through(program: Filter, values: List[int], n: int, scope: List[Entry], calls: int) -> List[int]:
+    decreases calls, size(program), 1, n
+    if n <= 0 or n > len(values):
+        return []
+    return through(program, values, n - 1, scope, calls) + run(program, values[n - 1], scope, calls)
+
+fn bound(
+    name: string,
+    body: Filter,
+    input: int,
+    values: List[int],
+    n: int,
+    scope: List[Entry],
+    calls: int
+) -> List[int]:
+    decreases calls, size(body), 1, n
+    if n <= 0 or n > len(values):
+        return []
+    return bound(name, body, input, values, n - 1, scope, calls)
+        + run(body, input, scope + [Held(name, values[n - 1])], calls)
+
+fn codeOf(program: Filter, names: List[string]) -> Code:
+    decreases size(program)
+    match program:
+        case Identity: return Same
+        case Constant(given): return Fixed(given)
+        case Variable(name): return Local(placeOf(names, name, len(names)))
+        case Comma(first, second):
+            return Both(Share(codeOf(first, names)), Share(codeOf(second, names)))
+        case Pipe(first, second):
+            return Then(Share(codeOf(first, names)), Share(codeOf(second, names)))
+        case Bind(source, name, body):
+            return Let(Share(codeOf(source, names)), Share(codeOf(body, names + [name])))
+        case Define(name, parameters, body, rest):
+            return Function(
+                Share(codeOf(body, names + [name] + parameters)),
+                len(parameters),
+                Share(codeOf(rest, names + [name]))
+            )
+        case Call(name, arguments):
+            codes = [Share(codeOf(argument, names)) for argument in arguments]
+            return Invoke(placeOf(names, name, len(names)), codes)
+
+fn placeOf(names: List[string], name: string, n: int) -> int:
+    decreases n
+    if n <= 0 or n > len(names) or names[n - 1] == name:
+        return 0
+    return 1 + placeOf(names, name, n - 1)
+
+fn envOf(scope: List[Entry], n: int) -> Env:
+    decreases size(scope), n
+    if n <= 0 or n > len(scope):
+        return Bottom
+    rest = Share(envOf(scope, n - 1))
+    match scope[n - 1]:
+        case Held(_, given): return Value(given, rest)
+        case Defined(name, parameters, body):
+            return Body(bodyOf(name, parameters, body, scope[:n - 1]), len(parameters), rest)
+        case Passed(_, body, home):
+            return Argument(Share(codeOf(body, namesOf(home))), Share(envOf(home, len(home))), rest)
+
+fn bodyOf(name: string, parameters: List[string], body: Filter, scope: List[Entry]) -> Share[Code]:
+    return Share(codeOf(body, namesOf(scope) + [name] + parameters))
+
+fn namesOf(scope: List[Entry]) -> List[string]:
+    return [nameOf(entry) for entry in scope]
+
+fn nameOf(entry: Entry) -> string:
+    match entry:
+        case Held(name, _) | Defined(name, _, _) | Passed(name, _, _): return name
+
+fn begun(program: Filter, input: int, scope: List[Entry], calls: int, next: Next) -> List[Plan]:
+    match program:
+        case Identity: return [Give(input, next)]
+        case Constant(given): return [Give(given, next)]
+        case Variable(name):
+            at = lastNamed(scope, name, len(scope))
+            return [Give(scope[at].value, next)] if at >= 0 and scope[at] is Held else []
+        case Comma(first, second):
+            return [Run(second, input, scope, calls, next), Run(first, input, scope, calls, next)]
+        case Pipe(first, second):
+            return [Run(first, input, scope, calls, PipeTo(second, scope, calls, next))]
+        case Bind(source, name, body):
+            return [Run(source, input, scope, calls, BindTo(name, body, input, scope, calls, next))]
+        case Define(name, parameters, body, rest):
+            return [Run(rest, input, scope + [Defined(name, parameters, body)], calls, next)]
+        case Call(name, arguments):
+            at = lastNamed(scope, name, len(scope))
+            if at < 0 or calls <= 0:
+                return []
+            match scope[at]:
+                case Held(_, _): return []
+                case Defined(_, parameters, body):
+                    return [
+                        Run(body, input, within(scope, at, parameters, arguments), calls - 1, next)
+                    ]
+                case Passed(_, body, home): return [Run(body, input, home, calls - 1, next)]
+
+fn delivered(given: int, next: Next) -> List[Plan]:
+    match next:
+        case End: return []
+        case PipeTo(second, scope, calls, more): return [Run(second, given, scope, calls, more)]
+        case BindTo(name, body, input, scope, calls, more):
+            return [Run(body, input, scope + [Held(name, given)], calls, more)]
+
+fn linkOf(next: Next) -> Link:
+    decreases size(next)
+    match next:
+        case End: return Last
+        case PipeTo(second, scope, calls, more):
+            code = Share(codeOf(second, namesOf(scope)))
+            return Onto(code, Share(envOf(scope, len(scope))), calls, Share(linkOf(more)))
+        case BindTo(name, body, input, scope, calls, more):
+            code = Share(codeOf(body, namesOf(scope) + [name]))
+            return Binding(code, input, Share(envOf(scope, len(scope))), calls, Share(linkOf(more)))
+
+fn taskOf(plan: Plan) -> Task:
+    match plan:
+        case Run(program, input, scope, calls, next):
+            code = Share(codeOf(program, namesOf(scope)))
+            return Work(code, input, Share(envOf(scope, len(scope))), calls, Share(linkOf(next)))
+        case Give(given, next): return Ready(given, Share(linkOf(next)))
+
+fn tasksOf(plans: List[Plan]) -> List[Task]:
+    return [taskOf(plan) for plan in plans]
