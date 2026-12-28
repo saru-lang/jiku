@@ -51,6 +51,14 @@ fn clocksOfZonesAreThoseOfJq():
             if filter != "":
                 compare(jq, ["-nc", filter.clone()], f"{zone}: {filter}", [f"TZ={zone}"])
 
+fn colorsAreThoseOfJq():
+    jq = pathOfJq()
+    given = "[null,false,true,1.50,\"é\",[],{},{\"b\":[1,2],\"a\":{\"c\":null}}],\"a\""
+    for options in ["-Cn", "-Cnc", "-CnS", "-Cna", "-Cnr", "-Cnj", "-CnM", "-MCn", "-nc"]:
+        for colors in embed("colors.txt").split("\n"):
+            name = f"{options} with JQ_COLORS={colors}"
+            compare(jq, [options.clone(), given.clone()], name, [f"JQ_COLORS={colors}"])
+
 fn optionsDoWhatJqDoes():
     jq = pathOfJq()
     for line in embed("commands.txt").split("\n"):

@@ -80,3 +80,10 @@ reduce
 -b .
 --unbuffered -c .
 --binary -c .
+-C .
+-Cc .
+-C --tab .
+-C --indent 1 .
+--color-output -c .
+-C --raw-output0 -n "a",[1]
+-C -M .
