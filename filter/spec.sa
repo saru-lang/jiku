@@ -85,16 +85,16 @@ pub type Filter = Identity
     | SetPath(path: Filter, new: Filter)
     | Update(target: Filter, change: Filter)
     | Define(name: string, parameters: List[string], body: Part, rest: Part)
-    | Call(name: string, arguments: List[Part])
+    | Call(name: string, arguments: List[Part]) implements Clone
 
-type Part = Filter:
+type Part = Filter implements Clone:
     fn of(whole: Filter) -> Part:
         ensure result == whole
 
     fn whole(self) -> Filter:
         ensure result == self
 
-pub type Pair(key: Filter, value: Filter)
+pub type Pair(key: Filter, value: Filter) implements Clone
 
 pub type Unary = Negate
     | Not
@@ -215,21 +215,21 @@ type Parsed(filter: Filter, end: int)
 
 type Source(text: bytes, variables: List[string], functions: List[string])
 
-type Parameter(name: string, isValue: bool)
+type Parameter(name: string, isValue: bool) implements Clone
 
 type Parameters(items: List[Parameter], end: int)
 
 type Function(name: string, parameters: List[string], body: Filter, end: int)
 
-type Step(name: string, from: Filter)
+type Step(name: string, from: Filter) implements Clone
 
-type Pattern(steps: List[Step], names: List[Step])
+type Pattern(steps: List[Step], names: List[Step]) implements Clone
 
 type Matched(pattern: Pattern, end: int)
 
 type Patterns(choices: List[Pattern], end: int)
 
-type Operator(sign: string, level: int, function: Option[Binary])
+type Operator(sign: string, level: int, function: Option[Binary]) implements Clone
 
 fn parse(text: bytes, variables: List[string]) -> Result[Filter, Problem]:
     found = try pipeAt(Source(text, variables, []), 0, deepest)

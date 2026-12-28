@@ -6,13 +6,25 @@ jq, written again in [Saru](https://github.com/saru-lang/saru). Saru looks like 
 
 The `spec.sa` files say what jiku does, and the compiler proves that the code does it. A mistake in behaviour is repaired in the spec first, and then in the code. There are no tests of what a promise can say.
 
-What no promise can say is that jq does the same. `tests/compare.py` runs both on `tests/inputs.json` and names each difference. A filter or option that is new gets a line in `tests/filters.txt` or `tests/commands.txt`. `tests/differences.txt` has the filters of jq's own suite where jiku differs on purpose.
+What no promise can say is that jq does the same. `tests/jq.sa` runs both on `tests/inputs.json`, and `saru test .` names each difference. A run of either that takes too long is a failure and never the same as another. A filter or option that is new gets a line in `tests/filters.txt` or `tests/commands.txt`. `tests/jq.test` is jq's own suite, as jq 1.8.2 has it, and `tests/differences.txt` has the filters there where jiku differs on purpose.
 
 ## What is easily broken
 
-- Arrays and objects are in a `Share` (`value/items.sa`). One with a single owner is changed in place, and any other is copied by the first change. So a clone that is still alive while a value changes makes a `reduce` take quadratic time, and no proof shows it. `tests/cost.py` finds it, for the filters of `tests/costs.txt`: it counts the instructions at a size and at four times that size. A filter that builds something gets a line there.
+- Arrays and objects are in a `Shared` (`value/items.sa`). One with a single owner is changed in place, and any other is copied by the first change. So a clone that is still alive while a value changes makes a `reduce` take quadratic time, and no proof shows it. `tests/cost.py` finds it, for the filters of `tests/costs.txt`: it counts the instructions at a size and at four times that size. A filter that builds something gets a line there.
 - `saru check` finds the proof of a function too long when much is known at once. A part with a name and a promise of its own helps, as `withPartChanged` in `functions/paths.sa`.
 - The spec is written for the proof, and following it literally takes quadratic time in many places. The `impl` is where a function is fast, so run `tests/cost.py` after a change, with the jiku before it as `--jq`.
+
+## Release
+
+A tag such as `v0.4.4` makes a draft of the release, and compares the programs for Linux with jq. GitHub often has no macOS machine for hours, so the program for macOS is compared here, with the archive of the draft:
+
+```sh
+gh release download v0.4.4 --pattern '*-macos-arm64.tar.gz' --output - | tar -xz jiku
+saru test --strict --program ./jiku .
+gh release edit v0.4.4 --draft=false --latest
+```
+
+The formula in saru-lang/homebrew-tap comes last.
 
 ## Handbook
 

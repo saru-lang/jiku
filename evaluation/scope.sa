@@ -1,10 +1,10 @@
 pub impl Values:
-    shared: Share[Map[string, value.Value]]
+    shared: Shared[Map[string, value.Value]]
 
     represents self.shared.value
 
     pub impl of(move values: Map[string, value.Value]) -> Values:
-        return Values(Share(values))
+        return Values(Shared.new(values))
 
     pub impl map(self) -> view Map[string, value.Value]:
         return self.shared.value
@@ -14,12 +14,12 @@ pub impl Values:
         self.shared.value.put(name, given)
 
 pub impl Functions:
-    shared: Share[List[Function]]
+    shared: Shared[List[Function]]
 
     represents self.shared.value
 
     pub impl of(move functions: List[Function]) -> Functions:
-        return Functions(Share(functions))
+        return Functions(Shared.new(functions))
 
     pub impl list(self) -> view List[Function]:
         return self.shared.value

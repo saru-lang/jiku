@@ -14,7 +14,7 @@ const blanks: bytes = " \t\n\r\x0b\x0c"
 const closing: bytes = "\"]}"
 const smallestNormal = 2.2250738585072014e-308
 
-type Entry(key: value.Value, item: value.Value)
+type Entry(key: value.Value, item: value.Value) implements Clone
 
 type Search(text: string, pattern: regex.Pattern, flags: string):
     invariant len(self.text.bytes) <= longestText

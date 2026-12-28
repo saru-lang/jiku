@@ -1,10 +1,10 @@
 pub impl Part:
-    shared: Share[Filter]
+    shared: Shared[Filter]
 
     represents self.shared.value
 
     pub impl of(move whole: Filter) -> Part:
-        return Part(Share(whole))
+        return Part(Shared.new(whole))
 
     pub impl whole(self) -> view Filter:
         return self.shared.value
