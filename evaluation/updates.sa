@@ -114,21 +114,21 @@ fn setPathOutcome(input: value.Value, path: value.Value, new: value.Value) -> Ou
     return outcome(functions.setPath(input.clone(), path, new.clone()))
 
 impl updatedFirst(
-    program: filter.Filter, found: List[Place], n: int, input: value.Value, scope: Scope
+    program: filter.Filter, found: List[Place], n: int, move input: value.Value, scope: Scope
 ) -> Result[Changed, value.Value]:
     decreases scope.calls, size(program), 1, n
     if n <= 0 or n > len(found):
-        return Ok(Changed(input.clone(), []))
+        return Ok(Changed(input, []))
     if program is not filter.Update:
         proof:
             updatedFirstOfOther(program, found, n, input, scope)
-        return Ok(Changed(input.clone(), []))
+        return Ok(Changed(input, []))
     proof:
         original = input
     updater = match program:
         case filter.Update(_, change): change.clone()
         case _: filter.Nothing
-    mut whole = input.clone()
+    mut whole = input
     mut dropped: List[value.Value] = []
     mut why = value.Null
     mut failed = false

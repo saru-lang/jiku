@@ -173,6 +173,11 @@ impl nested(program: filter.Filter, move input: value.Value, inner: Scope) -> Ou
                 run(from, input, inner), fn(given) = outcome(functions.unary(function, given))
             )
         case filter.Binary(function, left, right):
+            if ignoresInput(right):
+                proof:
+                    runIgnoresInput(right, input, inner)
+                rights = run(right, value.Null, inner)
+                return pairs(function, run(left, input, inner), rights)
             proof:
                 runCloneInput(left, input, inner)
             return pairs(function, run(left, input.clone(), inner), run(right, input, inner))
@@ -242,9 +247,9 @@ impl nested(program: filter.Filter, move input: value.Value, inner: Scope) -> Ou
                 [value.Array(value.Items.of(p.path.clone())) for p in found.found], found.failure
             )
         case filter.SetPath(path, new):
-            return replacements(
-                input.clone(), run(path, input.clone(), inner), run(new, input.clone(), inner)
-            )
+            paths = run(path, input.clone(), inner)
+            news = run(new, input.clone(), inner)
+            return replacements(input, paths, news)
         case filter.Update(target, _):
             found = pathsOnly(places(target, Place([], input.clone(), true), inner))
             if found.failure is Some:
@@ -256,6 +261,19 @@ impl nested(program: filter.Filter, move input: value.Value, inner: Scope) -> Ou
             found = run(first, input.clone(), inner)
             return restOfAll(program, found, input, inner)
         case _: return Outcome([], None)
+
+fn ignoresInput(program: filter.Filter) -> bool:
+    ensure result == (program is filter.Constant or program is filter.Variable)
+    return program is filter.Constant or program is filter.Variable
+
+lemma runIgnoresInput(program: filter.Filter, input: value.Value, scope: Scope):
+    require program is filter.Constant or program is filter.Variable
+    ensure run(program, value.Null, scope) == run(program, input, scope)
+    inner = deeper(scope)
+    assert nested(program, value.Null, inner) == nested(program, input, inner)
+    assert turn(program, value.Null, scope) == Done(nested(program, value.Null, inner))
+    assert turn(program, input, scope) == Done(nested(program, input, inner))
+    pass
 
 impl deeper(scope: Scope) -> Scope:
     return scope.clone().with(depth = scope.depth - 1 if scope.depth > 0 else 0)
@@ -576,6 +594,10 @@ pub impl pairs(function: filter.Binary, move lefts: Outcome, move rights: Outcom
         single = rights.values[0].clone()
         proof:
             pairsOfPlus(function, lefts, rights, single)
+        if isOne(lefts):
+            proof:
+                eachOfOne(lefts, fn(a) = outcome(functions.plus(a, single)))
+            return outcome(functions.plus(onlyOf(lefts), single))
         return each(lefts, fn(a) = outcome(functions.plus(a, single)))
     if function is filter.DeletePaths and isOne(rights):
         single = rights.values[0].clone()
@@ -656,6 +678,15 @@ lemma plusIsBinary(function: filter.Binary, a: value.Value, b: value.Value):
     require function is filter.Plus
     ensure outcome(functions.plus(a, b)) == outcome(functions.binary(function, a, b))
     pass
+
+fn onlyOf(move found: Outcome) -> value.Value:
+    require len(found.values) == 1
+    ensure result == found.values[0]
+    match move found:
+        case Outcome(values, _):
+            mut held = values
+            first = held[0].replace(value.Null)
+            return first
 
 pub impl ranges(froms: Outcome, tos: Outcome, steps: Outcome) -> Outcome:
     proof:
