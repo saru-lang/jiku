@@ -45,6 +45,8 @@ impl textOf(s: bytes) -> string:
         return string.fromValid(s.clone())
     return ""
 
+pub impl whole(x: f64) -> n: int
+
 impl sumOfFirst(items: List[value.Value], n: int) -> Result[value.Value, value.Value]:
     if n <= 0 or n > len(items):
         return Ok(value.Null)
@@ -347,6 +349,8 @@ pub impl failure(message: string) -> Result[value.Value, value.Value]:
 pub impl described(given: value.Value) -> string:
     return typeName(given) + " (" + shortened(json(given)) + ")"
 
+pub impl shown(given: value.Value) -> string
+
 impl shortened(text: string) -> string:
     content: view bytes = text.bytes
     if len(content) <= mostShown:
@@ -383,3 +387,8 @@ impl within(i: int, count: int) -> int:
     if i <= -count:
         return 0
     return i + count
+
+pub impl setPath(
+    given: value.Value, path: value.Value, new: value.Value
+) -> Result[value.Value, value.Value]:
+    return Ok(value.Null)

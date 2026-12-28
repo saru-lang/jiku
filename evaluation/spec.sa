@@ -8,6 +8,14 @@ pub type Outcome(values: List[value.Value], failure: Option[value.Value])
 
 pub type Variables = Map[string, value.Value]
 
+type Steps(outcome: Outcome, state: value.Value)
+
+type Place(path: List[value.Value], given: value.Value)
+
+type Places(found: List[Place], failure: Option[value.Value])
+
+type Changed(whole: value.Value, dropped: List[value.Value])
+
 fn run(program: filter.Filter, input: value.Value, variables: Variables) -> Outcome:
     decreases size(program), 2, 0
     match program:
@@ -53,6 +61,36 @@ fn run(program: filter.Filter, input: value.Value, variables: Variables) -> Outc
             return ranges(
                 run(from, input, variables), run(to, input, variables), run(step, input, variables)
             )
+        case filter.Limit(count, body):
+            return each(
+                run(count, input, variables), fn(n) = limited(n, run(body, input, variables))
+            )
+        case filter.Reduce(source, _, start, _):
+            found = run(source, input, variables)
+            return each(
+                run(start, input, variables), fn(state) = reduced(program, found, state, variables)
+            )
+        case filter.Foreach(source, _, start, _, _):
+            found = run(source, input, variables)
+            return each(
+                run(start, input, variables), fn(state) = traced(program, found, state, variables)
+            )
+        case filter.PathsOf(body):
+            found = places(body, Place([], input), variables)
+            return Outcome([value.Array(p.path) for p in found.found], found.failure)
+        case filter.SetPath(path, new):
+            return replacements(input, run(path, input, variables), run(new, input, variables))
+        case filter.Update(target, _):
+            found = places(target, Place([], input), variables)
+            if found.failure is Some:
+                return Outcome([], found.failure)
+            changed = updatedFirst(program, found.found, len(found.found), input, variables)
+            match changed:
+                case Err(why): return Outcome([], Some(why))
+                case Ok(Changed(whole, dropped)):
+                    return outcome(
+                        functions.binary(filter.DeletePaths, whole, value.Array(dropped))
+                    )
         case filter.Pipe(first, _)
                 | filter.And(first, _)
                 | filter.Or(first, _)
@@ -61,6 +99,223 @@ fn run(program: filter.Filter, input: value.Value, variables: Variables) -> Outc
             found = run(first, input, variables)
             rest = restFirst(program, found.values, len(found.values), input, variables)
             return followed(rest, Outcome([], found.failure))
+
+fn limited(count: value.Value, found: Outcome) -> Outcome:
+    size = functions.toFloat(count)
+    if size is None:
+        return outcome(functions.failure("Invalid arguments to limit"))
+    if size.value < 0.0:
+        return outcome(functions.failure("limit doesn't support negative count"))
+    wanted = f64.ceil(size.value)
+    if wanted > f64(len(found.values)):
+        return found
+    return Outcome(found.values[:functions.whole(wanted)], None)
+
+fn reduced(
+    program: filter.Filter, found: Outcome, start: value.Value, variables: Variables
+) -> Outcome:
+    decreases size(program), 1, 0
+    ended = steps(program, found.values, len(found.values), start, variables)
+    if ended.outcome.failure is Some:
+        return ended.outcome
+    return one(ended.state) if found.failure is None else Outcome([], found.failure)
+
+fn steps(
+    program: filter.Filter,
+    items: List[value.Value],
+    n: int,
+    start: value.Value,
+    variables: Variables
+) -> Steps:
+    decreases size(program), 0, n
+    if n <= 0 or n > len(items):
+        return Steps(Outcome([], None), start)
+    before = steps(program, items, n - 1, start, variables)
+    if before.outcome.failure is Some:
+        return before
+    match program:
+        case filter.Reduce(_, name, _, update):
+            found = run(update, before.state, variables.put(name, items[n - 1]))
+            return Steps(Outcome([], found.failure), lastOf(found.values))
+        case filter.Foreach(_, name, _, update, extract):
+            inner = variables.put(name, items[n - 1])
+            found = run(update, before.state, inner)
+            shown = each(found, fn(state) = run(extract, state, inner))
+            return Steps(followed(before.outcome, shown), lastOf(found.values))
+        case _: return before
+
+fn lastOf(values: List[value.Value]) -> value.Value:
+    return value.Null if len(values) == 0 else values[len(values) - 1]
+
+fn traced(
+    program: filter.Filter, found: Outcome, start: value.Value, variables: Variables
+) -> Outcome:
+    decreases size(program), 1, 0
+    ended = steps(program, found.values, len(found.values), start, variables)
+    return followed(ended.outcome, Outcome([], found.failure))
+
+fn places(program: filter.Filter, at: Place, variables: Variables) -> Places:
+    decreases size(program), 3, 0
+    match program:
+        case filter.Identity: return Places([at], None)
+        case filter.Descendants: return Places(placesWithin(at.path, at.given), None)
+        case filter.Nothing: return Places([], None)
+        case filter.Pipe(first, second):
+            return eachPlace(places(first, at, variables), fn(p) = places(second, p, variables))
+        case filter.Comma(first, second):
+            return placesFollowed(places(first, at, variables), places(second, at, variables))
+        case filter.If(condition, then, otherwise):
+            return placesFor(
+                run(condition, at.given, variables),
+                fn(v) = places(then if functions.isTrue(v) else otherwise, at, variables)
+            )
+        case filter.Bind(source, name, body):
+            return placesFor(
+                run(source, at.given, variables), fn(v) = places(body, at, variables.put(name, v))
+            )
+        case filter.Iterate(from): return eachPlace(places(from, at, variables), fn(p) = partsOf(p))
+        case filter.Binary(filter.Index, from, key):
+            found = places(from, at, variables)
+            return placesFor(
+                run(key, at.given, variables), fn(k) = eachPlace(found, fn(p) = partAt(p, [k]))
+            )
+        case filter.Binary(filter.GetPath, from, path):
+            found = places(from, at, variables)
+            return placesFor(
+                run(path, at.given, variables), fn(k) = eachPlace(found, fn(p) = placeAlong(p, k))
+            )
+        case filter.Slice(from, start, end):
+            found = places(from, at, variables)
+            bounds = boundsOf(run(start, at.given, variables), run(end, at.given, variables))
+            return placesFor(bounds, fn(k) = eachPlace(found, fn(p) = partAt(p, [k])))
+        case filter.Alternative(left, right):
+            found = [p for p in places(left, at, variables).found if functions.isTrue(p.given)]
+            return Places(found, None) if len(found) > 0 else places(right, at, variables)
+        case filter.First(body):
+            found = places(body, at, variables)
+            return found if len(found.found) == 0 else Places([found.found[0]], None)
+        case filter.Limit(count, body):
+            found = places(body, at, variables)
+            return placesFor(run(count, at.given, variables), fn(n) = placesLimited(n, found))
+        case filter.Try(body, handler):
+            found = places(body, at, variables)
+            if found.failure is None:
+                return found
+            failure = Place(at.path, found.failure.value)
+            return placesFollowed(Places(found.found, None), places(handler, failure, variables))
+        case _:
+            found = run(program, at.given, variables)
+            if len(found.values) == 0:
+                return Places([], found.failure)
+            text = "Invalid path expression with result " + functions.shown(found.values[0])
+            return Places([], Some(value.String(text)))
+
+fn placesWithin(path: List[value.Value], given: value.Value) -> List[Place]:
+    decreases size(given), 1, 0
+    match given:
+        case value.Array(items):
+            return [Place(path, given)] + placesOfItems(path, items, len(items))
+        case value.Object(members):
+            return [Place(path, given)] + placesOfMembers(path, members, len(members))
+        case _: return [Place(path, given)]
+
+fn placesOfItems(path: List[value.Value], items: List[value.Value], n: int) -> List[Place]:
+    decreases size(items), 0, n
+    if n <= 0 or n > len(items):
+        return []
+    return placesOfItems(path, items, n - 1)
+        + placesWithin(path + [value.Number(f64(n - 1))], items[n - 1])
+
+fn placesOfMembers(path: List[value.Value], members: List[value.Member], n: int) -> List[Place]:
+    decreases size(members), 0, n
+    if n <= 0 or n > len(members):
+        return []
+    last = members[n - 1]
+    return placesOfMembers(path, members, n - 1)
+        + placesWithin(path + [value.String(last.name)], last.value)
+
+fn eachPlace(from: Places, step: fn(Place) -> Places) -> Places:
+    return placesFollowed(
+        eachPlaceFirst(from.found, len(from.found), step), Places([], from.failure)
+    )
+
+fn eachPlaceFirst(found: List[Place], n: int, step: fn(Place) -> Places) -> Places:
+    decreases n
+    if n <= 0 or n > len(found):
+        return Places([], None)
+    return placesFollowed(eachPlaceFirst(found, n - 1, step), step(found[n - 1]))
+
+fn placesFollowed(first: Places, second: Places) -> Places:
+    return first if first.failure is Some else Places(first.found + second.found, second.failure)
+
+fn placesFor(from: Outcome, step: fn(value.Value) -> Places) -> Places:
+    return placesFollowed(
+        placesForFirst(from.values, len(from.values), step), Places([], from.failure)
+    )
+
+fn placesForFirst(values: List[value.Value], n: int, step: fn(value.Value) -> Places) -> Places:
+    decreases n
+    if n <= 0 or n > len(values):
+        return Places([], None)
+    return placesFollowed(placesForFirst(values, n - 1, step), step(values[n - 1]))
+
+fn partsOf(at: Place) -> Places:
+    match at.given:
+        case value.Array(items):
+            found = [Place(at.path + [value.Number(f64(i))], items[i]) for i in range(len(items))]
+            return Places(found, None)
+        case value.Object(members):
+            return Places([Place(at.path + [value.String(m.name)], m.value) for m in members], None)
+        case _:
+            return Places(
+                [], Some(value.String("Cannot iterate over " + functions.described(at.given)))
+            )
+
+fn partAt(at: Place, keys: List[value.Value]) -> Places:
+    match functions.binary(filter.GetPath, at.given, value.Array(keys)):
+        case Ok(part): return Places([Place(at.path + keys, part)], None)
+        case Err(why): return Places([], Some(why))
+
+fn placeAlong(at: Place, path: value.Value) -> Places:
+    match path:
+        case value.Array(keys): return partAt(at, keys)
+        case _: return Places([], Some(value.String("Path must be specified as an array")))
+
+fn boundsOf(starts: Outcome, ends: Outcome) -> Outcome:
+    return each(
+        starts,
+        fn(start) = each(
+            ends,
+            fn(end) = one(value.Object([value.Member("start", start), value.Member("end", end)]))
+        )
+    )
+
+fn placesLimited(count: value.Value, found: Places) -> Places:
+    size = limited(count, Outcome([p.given for p in found.found], found.failure))
+    return Places(found.found[:len(size.values)], size.failure)
+
+fn replacements(input: value.Value, paths: Outcome, news: Outcome) -> Outcome:
+    return each(paths, fn(p) = each(news, fn(new) = outcome(functions.setPath(input, p, new))))
+
+fn updatedFirst(
+    program: filter.Filter, found: List[Place], n: int, input: value.Value, variables: Variables
+) -> Result[Changed, value.Value]:
+    decreases size(program), 1, n
+    if n <= 0 or n > len(found):
+        return Ok(Changed(input, []))
+    before = try updatedFirst(program, found, n - 1, input, variables)
+    path = value.Array(found[n - 1].path)
+    match program:
+        case filter.Update(_, change):
+            part = try functions.binary(filter.GetPath, before.whole, path)
+            new = run(change, part, variables)
+            if len(new.values) > 0:
+                whole = try functions.setPath(before.whole, path, new.values[0])
+                return Ok(Changed(whole, before.dropped))
+            if new.failure is Some:
+                return Err(new.failure.value)
+            return Ok(Changed(before.whole, before.dropped + [path]))
+        case _: return Ok(before)
 
 fn built(members: List[filter.Pair], n: int, input: value.Value, variables: Variables) -> Outcome:
     decreases size(members), 1, n
