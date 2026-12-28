@@ -135,15 +135,15 @@ impl joinedFirst(
             case value.String(text):
                 match by:
                     case value.String(gap):
-                        grown = f"{out}{gap}{text}"
                         proof:
+                            grown = f"{out}{gap}{text}"
                             joinedFirstGrows(items, by, i, out, gap, text)
                         out.append(gap.clone())
                         out.append(text.clone())
                         assert out == grown
                     case value.Null:
-                        grown = f"{out}{text}"
                         proof:
+                            grown = f"{out}{text}"
                             joinedFirstGrowsWhenNull(items, by, i, out, text)
                         out.append(text.clone())
                         assert out == grown

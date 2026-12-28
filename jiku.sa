@@ -649,7 +649,7 @@ impl unreadable(at: int) -> Reply:
     return Reply("", Ending(f"jiku: parse error at byte {at}\n", None, Failed))
 
 impl answer(program: filter.Filter, options: Options, move input: value.Value) -> Reply:
-    found = evaluation.run(program, input, options.variables)
+    found = evaluation.run(program, input, evaluation.scopeOf(options.variables.clone()))
     count = len(found.values)
     mut last: Option[value.Value] = None
     if count > 0:

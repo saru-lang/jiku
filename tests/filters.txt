@@ -432,6 +432,62 @@ flatten(nan)
 [13911860366432393,13911860366432392]|unique,.[0]==.[1]
 1.00000000000000001==1,1e1000==1e1001,1e1000>1e999
 {"a":[1,2]}|transpose
+def f: 1; def f: 2; f
+def f: .; def g: f; def f: 2; g
+def f(x): x|x; f([.])
+def f($a;$b): [$a,$b]; [f(1,2;3,4)]
+def f($a): a; f(1,2)
+def f(g): def g: 3; g; f(4)
+def f(x;x): x; f(1;2)
+def f(f): f; f(3)
+1 as $x|def f: $x; 2 as $x|f
+def f(x): def g: x; 5 as $q|g; 7 as $q|f($q)
+def f(x): x as $y|x; 1 as $y|f($y+1)
+def f($x): def g($y): $x+$y; g(10); f(1)
+def f: def g: 3; g; g
+def f(a): a; f
+def f: 1;
+def if: 1; 2
+def f: f; 1
+(def f: 5; f)+1
+def map(f): 7; map(.)
+def f(x): 1; def f: 2; [f,f(0)]
+def fac: if .<2 then 1 else .*(.-1|fac) end; 10|fac
+def f: if .>=5000 then . else .+1|f end; 0|f
+[limit(5;def r: .,(.+1|r); 0|r)],first(def r: .,r; 1|r)
+[def r: .,(if .<3 then .+1|r else empty end); 0|r]
+def f(p): path(p); [f(.a?)]
+def f: .a?; f|=5
+def f(g): .a?|g; [path(f(.b?))]
+path(def r: .,(.[]?|r); r)
+def f: error("x"); try f catch .
+def f(x): try x catch "c"; f(error(1))
+reduce range(3) as $i (0; def f: .+$i; f)
+[1|recurse(.+1;.<4)],[2|recurse(if .<20 then .*. else empty end)]
+[1|while(.<10;.*2)],[1|until(.>5000;.+1)],[limit(5;1|repeat(.*2))]
+walk(if type=="number" then .+1 else . end)
+walk(if type=="object" then keys else . end)
+[1,[2]]|walk(1,2),[walk(empty)]
+[tostream]
+fromstream(tostream)
+[1|truncate_stream([[0],1],[[1,0],2],[[1,0]],[[1]])]
+[[1,2],[3,4]]|[combinations]
+[[0,1]|combinations(2)]
+[1,nan,infinite,0]|map(finites),map(normals)
+def x(a): a; def check(a): [x(a)]; check(.[]?)
+def f(a): def g(a): a|a; g(a); f([.])
+def f(a;b): if .<3 then .+1|f(a;b) else a+b end; 0|f(.;10)
+[limit(5;1|recurse(.*2)|select(.>100))]
+[limit(3;repeat(1)|if . then .,2 else 3 end)]
+first(1|recurse(.+1)|select(.>50))
+[first(repeat(1)|.,error("x"))]
+any(repeat(1);.==1),isempty(repeat(1)),(2|IN(repeat(1,2)))
+[limit(4;repeat(1) as $x|$x,2)],[limit(3;(1,2,error("x"))?|.)]
+[limit(3;(1,2,error("x")))]
+[limit(2;(1,2,error("x")))]
+[limit(3;def f: 1,2,f; f//9)]
+[limit(0;repeat(1))],[limit(2;empty)],[limit(1,2;repeat(3))]
+[nth(5;1|recurse(.+1))],[limit(3;skip(2;1|recurse(.+1)))]
 {"b":1,"a":2,"b":3}
 {"b":1,"a":2}+{"c":0,"b":5}
 {"b":{"x":1},"a":2}*{"b":{"y":2,"x":3},"c":0}
@@ -441,3 +497,13 @@ flatten(nan)
 [{"key":"b","value":1},{"key":"a","value":2},{"key":"b","value":3}]|from_entries
 reduce range(200) as $i ({};.["k\($i*7%50)"]+=$i)
 [range(100)|{"k\(.)":.}]|add|keys_unsorted,(to_entries|length)
+reduce range(20) as $i ({a:{b:1}};.a["k\($i)"]=$i)|.a|keys_unsorted
+reduce range(5) as $i ({a:[1,{b:[2]}]};.a[1].b[$i]=$i)
+{"b":1,"a":{"x":1,"y":2}}|.a.x=5|.a.z.w=6|.b.c?=1
+{"a":{"b":1}}|try (.a.b.c=1) catch .
+[{"a":1},{"a":2}]|.[1].a|=.+1|.[0].a+=5
+{"a":null}|.a.b.c=1|.a["b"]["d"]=2
+("a","b")|.+"c",(.+null),(null+.)
+[1,"a",null,true]|join("-"),join(null)?
+["a","b",1]|join(",","")
+reduce range(5) as $i ("";.+"ab")

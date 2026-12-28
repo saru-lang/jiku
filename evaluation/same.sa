@@ -1,4 +1,41 @@
+use filter
 use value
+
+lemma followedIsAssociative(a: Outcome, b: Outcome, c: Outcome):
+    ensure followed(followed(a, b), c) == followed(a, followed(b, c))
+    pass
+
+lemma restFirstIgnoresInputForPipe(
+    program: filter.Filter,
+    values: List[value.Value],
+    n: int,
+    input: value.Value,
+    other: value.Value,
+    scope: Scope
+):
+    require program is filter.Pipe
+    require 0 <= n and n <= len(values)
+    ensure restFirst(program, values, n, input, scope)
+        == restFirst(program, values, n, other, scope)
+    decreases n
+    pass
+
+lemma turnOfConstant(given: value.Value, input: value.Value, scope: Scope):
+    ensure turn(filter.Constant(given), input, scope) == Done(one(given))
+    pass
+
+lemma runOfConstant(given: value.Value, input: value.Value, scope: Scope):
+    ensure run(filter.Constant(given), input, scope) == one(given)
+    pass
+
+lemma turnIsSmaller(program: filter.Filter, input: value.Value, scope: Scope):
+    ensure turn(program, input, scope) is Next
+        implies (
+            0 <= turn(program, input, scope).here.calls < scope.calls
+                or turn(program, input, scope).here.calls == scope.calls
+                    and size(turn(program, input, scope).now) < size(program)
+        )
+    pass
 
 lemma eachFirstSame(
     values: List[value.Value], n: int, f: fn(value.Value) -> Outcome, g: fn(value.Value) -> Outcome
@@ -44,4 +81,39 @@ lemma placesForFirstSame(
 lemma placesForSame(from: Outcome, f: fn(value.Value) -> Places, g: fn(value.Value) -> Places):
     require all(f(from.values[i]) == g(from.values[i]) for i in range(len(from.values)))
     ensure placesFor(from, f) == placesFor(from, g)
+    pass
+
+lemma runClone(program: filter.Filter, input: value.Value, scope: Scope):
+    ensure run(program, input.clone(), scope.clone()) == run(program, input, scope)
+    decreases scope.calls, size(program), 2, 0
+    pass
+
+lemma runCloneInput(program: filter.Filter, input: value.Value, scope: Scope):
+    ensure run(program, input.clone(), scope) == run(program, input, scope)
+    decreases scope.calls, size(program), 2, 0
+    pass
+
+lemma runCloneScope(program: filter.Filter, input: value.Value, scope: Scope):
+    ensure run(program, input, scope.clone()) == run(program, input, scope)
+    decreases scope.calls, size(program), 2, 0
+    pass
+
+lemma placesClone(program: filter.Filter, at: Place, scope: Scope):
+    ensure places(program, at.clone(), scope.clone()) == places(program, at, scope)
+    decreases scope.calls, size(program), 5, 0
+    pass
+
+lemma reducedClone(program: filter.Filter, found: Outcome, start: value.Value, scope: Scope):
+    ensure reduced(program.clone(), found.clone(), start, scope.clone())
+        == reduced(program, found, start, scope)
+    pass
+
+lemma tracedClone(program: filter.Filter, found: Outcome, start: value.Value, scope: Scope):
+    ensure traced(program.clone(), found.clone(), start, scope.clone())
+        == traced(program, found, start, scope)
+    pass
+
+lemma placesProgramClone(program: filter.Filter, at: Place, scope: Scope):
+    ensure places(program.clone(), at, scope) == places(program, at, scope)
+    decreases scope.calls, size(program), 5, 0
     pass

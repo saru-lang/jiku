@@ -1,132 +1,303 @@
 use filter
 use value
 
-pub impl run(program: filter.Filter, move input: value.Value, variables: Variables) -> Outcome:
-    decreases size(program), 2, 0
+pub impl run(program: filter.Filter, move input: value.Value, scope: Scope) -> Outcome:
+    decreases scope.calls, size(program), 4, 0
+    match program:
+        case filter.Comma(_, _)
+                | filter.Alternative(_, _)
+                | filter.Pipe(_, _)
+                | filter.If(_, _, _)
+                | filter.Bind(_, _, _)
+                | filter.Define(_, _, _, _)
+                | filter.Call(_, _):
+            proof:
+                first = input
+            mut given: List[value.Value] = []
+            mut now = filter.Part.of(filter.Nothing)
+            mut state = value.Null
+            mut here = scope.clone()
+            mut step = turn(program, input, scope)
+            match move step:
+                case Done(found): return found
+                case Next(more, body, reached, inner):
+                    given.append(more)
+                    now = body
+                    state = reached
+                    here = inner
+            proof:
+                turnIsSmaller(program, input, scope)
+                assert run(program, first, scope)
+                    == followed(Outcome(given, None), run(now.whole(), state, here))
+                assert 0 <= here.calls < scope.calls
+                    or here.calls == scope.calls and size(now) < size(program)
+            while true:
+                invariant run(program, first, scope)
+                    == followed(Outcome(given, None), run(now.whole(), state, here))
+                invariant 0 <= here.calls < scope.calls
+                    or here.calls == scope.calls and size(now) < size(program)
+                decreases here.calls, size(now)
+                proof:
+                    turnIsSmaller(now.whole(), state, here)
+                step = turn(now.whole(), state, here)
+                match move step:
+                    case Done(found):
+                        if len(given) == 0:
+                            proof:
+                                outcomeFollowedIsNeutral(found)
+                            return found
+                        return followed(Outcome(given, None), found)
+                    case Next(more, body, reached, inner):
+                        proof:
+                            before = given
+                            assert run(now.whole(), state, here)
+                                == followed(Outcome(more, None), run(body.whole(), reached, inner))
+                            followedIsAssociative(
+                                Outcome(before, None),
+                                Outcome(more, None),
+                                run(body.whole(), reached, inner)
+                            )
+                        given.append(more)
+                        proof:
+                            assert run(program, first, scope)
+                                == followed(Outcome(given, None), run(body.whole(), reached, inner))
+                        now = body
+                        state = reached
+                        here = inner
+        case _: return nested(program, input, deeper(scope))
+
+lemma outcomeFollowedIsNeutral(a: Outcome):
+    ensure followed(Outcome([], None), a) == a
+    pass
+
+impl turn(program: filter.Filter, move input: value.Value, scope: Scope) -> Turn:
+    decreases scope.calls, size(program), 3, 0
+    inner = deeper(scope)
+    match program:
+        case filter.Comma(first, second):
+            proof:
+                runCloneInput(first, input, inner)
+            before = run(first, input.clone(), inner)
+            if before.failure is Some:
+                return Done(before)
+            return Next(before.values, second.clone(), input, scope.clone())
+        case filter.Alternative(left, right):
+            proof:
+                runCloneInput(left, input, inner)
+            before = run(left, input.clone(), inner)
+            found = [given.clone() for given in before.values if functions.isTrue(given)]
+            if len(found) == 0 and before.failure is None:
+                return Next([], right.clone(), input, scope.clone())
+            return Done(Outcome(found, before.failure))
+        case filter.Pipe(first, second):
+            found = run(first, input, inner)
+            if len(found.values) == 1 and found.failure is None:
+                return Next([], second.clone(), found.values[0].clone(), scope.clone())
+            return Done(restOfAll(program, found, value.Null, inner))
+        case filter.If(condition, _, _):
+            proof:
+                runCloneInput(condition, input, inner)
+            found = run(condition, input.clone(), inner)
+            if len(found.values) == 1 and found.failure is None:
+                return passedOn(program, found.values[0], input, scope)
+            return Done(restOfAll(program, found, input, inner))
+        case filter.Bind(source, _, _):
+            proof:
+                runCloneInput(source, input, inner)
+            found = run(source, input.clone(), inner)
+            if len(found.values) == 1 and found.failure is None:
+                return passedOn(program, found.values[0], input, scope)
+            return Done(restOfAll(program, found, input, inner))
+        case filter.Define(name, parameters, body, rest):
+            added = Function(name.clone(), parameters.clone(), body.clone(), scope.clone(), false)
+            mut functions = scope.functions.clone()
+            functions.add(added)
+            return Next([], rest.clone(), input, scope.clone().with(functions = functions))
+        case filter.Call(name, arguments):
+            found = functionNamed(scope.functions.list(), name, len(scope.functions.list()))
+            if found is None or scope.calls <= 0 or scope.depth <= 0:
+                return Done(outcome(functions.failure("Too many nested calls")))
+            match found:
+                case Some(function):
+                    return Next(
+                        [], function.body.clone(), input, called(function, arguments, scope)
+                    )
+                case None: return Done(outcome(functions.failure("Too many nested calls")))
+        case _: return Done(nested(program, input, inner))
+
+fn restOfAll(
+    program: filter.Filter, move found: Outcome, input: value.Value, scope: Scope
+) -> Outcome:
+    decreases scope.calls, size(program), 1, len(found.values) + 1
+    ensure result
+        == followed(
+            restFirst(program, found.values, len(found.values), input, scope),
+            Outcome([], found.failure)
+        )
+    count = len(found.values)
+    failure = found.failure
+    return followed(restFirst(program, found.values, count, input, scope), Outcome([], failure))
+
+impl passedOn(program: filter.Filter, given: value.Value, input: value.Value, scope: Scope) -> Turn:
+    match program:
+        case filter.Pipe(_, second): return Next([], second.clone(), given.clone(), scope.clone())
+        case filter.If(_, then, otherwise):
+            if functions.isTrue(given):
+                return Next([], then.clone(), input.clone(), scope.clone())
+            return Next([], otherwise.clone(), input.clone(), scope.clone())
+        case filter.Bind(_, name, body):
+            return Next([], body.clone(), input.clone(), withValue(scope, name, given.clone()))
+        case _: return Done(one(given.clone()))
+
+impl nested(program: filter.Filter, move input: value.Value, inner: Scope) -> Outcome:
+    decreases inner.calls, size(program), 2, 0
     match program:
         case filter.Identity: return one(input)
         case filter.Descendants: return Outcome(descendants(input), None)
         case filter.Nothing: return Outcome([], None)
         case filter.Constant(constant): return one(constant.clone())
-        case filter.Variable(name): return one(variables.getOr(name, value.Null).clone())
-        case filter.Comma(first, second):
-            return followed(run(first, input.clone(), variables), run(second, input, variables))
-        case filter.Collect(body): return collected(run(body, input, variables))
-        case filter.Build(members): return built(members, len(members), input, variables)
+        case filter.Variable(name): return one(inner.values.map().getOr(name, value.Null).clone())
+        case filter.Collect(body): return collected(run(body, input, inner))
+        case filter.Build(members): return built(members, len(members), input, inner)
         case filter.Iterate(from):
-            return each(run(from, input, variables), fn(given) = itemsOf(given))
+            return each(run(from, input, inner), fn(given) = itemsOf(given))
         case filter.Slice(from, start, end):
+            once = input.clone()
             return slices(
-                run(from, input.clone(), variables),
-                run(start, input.clone(), variables),
-                run(end, input, variables)
+                run(from, once.clone(), inner),
+                run(start, once.clone(), inner),
+                run(end, once, inner)
             )
         case filter.Unary(function, from):
             return each(
-                run(from, input, variables), fn(given) = outcome(functions.unary(function, given))
+                run(from, input, inner), fn(given) = outcome(functions.unary(function, given))
             )
         case filter.Binary(function, left, right):
-            match right:
-                case filter.Constant(_) | filter.Variable(_) | filter.Nothing:
-                    return pairs(
-                        function, run(left, input, variables), run(right, value.Null, variables)
-                    )
-                case _:
-                    return pairs(
-                        function, run(left, input.clone(), variables), run(right, input, variables)
-                    )
-        case filter.Alternative(left, right):
-            before = run(left, input.clone(), variables)
-            found = [given.clone() for given in before.values if functions.isTrue(given)]
-            if len(found) == 0 and before.failure is None:
-                return run(right, input, variables)
-            return Outcome(found, before.failure.clone())
+            if ignoresInput(right):
+                proof:
+                    runIgnoresInput(right, input, inner)
+                rights = run(right, value.Null, inner)
+                return pairs(function, run(left, input, inner), rights)
+            proof:
+                runCloneInput(left, input, inner)
+            return pairs(function, run(left, input.clone(), inner), run(right, input, inner))
         case filter.Try(body, handler):
-            match run(body, input, variables):
+            found = run(body, input, inner)
+            match move found:
                 case Outcome(values, None): return Outcome(values, None)
                 case Outcome(values, Some(why)):
-                    return followed(Outcome(values, None), run(handler, why, variables))
+                    return followed(Outcome(values, None), run(handler, why, inner))
         case filter.First(body):
-            return firstOf(run(body, input, variables))
+            return firstResults(body, input, inner, 1)
         case filter.Range(from, to, step):
+            once = input.clone()
             return ranges(
-                run(from, input.clone(), variables),
-                run(to, input.clone(), variables),
-                run(step, input, variables)
+                run(from, once.clone(), inner), run(to, once.clone(), inner), run(step, once, inner)
             )
         case filter.Limit(count, body):
-            counts = run(count, input.clone(), variables)
             proof:
-                eachSame(
-                    counts,
-                    fn(n) = limited(n, run(body, input.clone(), variables)),
-                    fn(n) = limited(n, run(body, input, variables))
-                )
-            return each(counts, fn(n) = limited(n, run(body, input.clone(), variables)))
+                runCloneInput(count, input, inner)
+            counts = run(count, input.clone(), inner)
+            return followed(
+                limitedForEach(counts.values, body, input, inner), Outcome([], counts.failure)
+            )
         case filter.Reduce(source, _, start, _):
-            found = run(source, input.clone(), variables)
+            proof:
+                runCloneInput(source, input, inner)
+            found = run(source, input.clone(), inner)
+            states = run(start, input, inner)
+            proof:
+                assert all(
+                    reduced(program.clone(), found.clone(), state, inner.clone())
+                        == reduced(program, found, state, inner)
+                    for state in states.values
+                ):
+                    reducedClone(program, found, state, inner)
+                eachSame(
+                    states,
+                    fn(state) = reduced(program.clone(), found.clone(), state, inner.clone()),
+                    fn(state) = reduced(program, found, state, inner)
+                )
             return each(
-                run(start, input, variables), fn(state) = reduced(program, found, state, variables)
+                states, fn(state) = reduced(program.clone(), found.clone(), state, inner.clone())
             )
         case filter.Foreach(source, _, start, _, _):
-            found = run(source, input.clone(), variables)
+            proof:
+                runCloneInput(source, input, inner)
+            found = run(source, input.clone(), inner)
+            states = run(start, input, inner)
+            proof:
+                assert all(
+                    traced(program.clone(), found.clone(), state, inner.clone())
+                        == traced(program, found, state, inner)
+                    for state in states.values
+                ):
+                    tracedClone(program, found, state, inner)
+                eachSame(
+                    states,
+                    fn(state) = traced(program.clone(), found.clone(), state, inner.clone()),
+                    fn(state) = traced(program, found, state, inner)
+                )
             return each(
-                run(start, input, variables), fn(state) = traced(program, found, state, variables)
+                states, fn(state) = traced(program.clone(), found.clone(), state, inner.clone())
             )
         case filter.PathsOf(body):
-            found = pathsOnly(places(body, Place([], input, true), variables))
+            found = pathsOnly(places(body, Place([], input, true), inner))
             return Outcome(
                 [value.Array(value.Items.of(p.path.clone())) for p in found.found], found.failure
             )
         case filter.SetPath(path, new):
-            paths = run(path, input.clone(), variables)
-            news = run(new, input.clone(), variables)
+            paths = run(path, input.clone(), inner)
+            news = run(new, input.clone(), inner)
             return replacements(input, paths, news)
         case filter.Update(target, _):
-            found = pathsOnly(places(target, Place([], input.clone(), true), variables))
+            found = pathsOnly(places(target, Place([], input.clone(), true), inner))
             if found.failure is Some:
                 return Outcome([], found.failure)
-            return trimmedOf(updatedFirst(program, found.found, len(found.found), input, variables))
-        case filter.Pipe(first, _):
-            match run(first, input, variables):
-                case Outcome(values, failure):
-                    count = len(values)
-                    proof:
-                        restFirstIgnoresInput(program, values, count, input, variables)
-                    rest = restFirst(program, values, count, value.Null, variables)
-                    return followed(rest, Outcome([], failure))
-        case filter.And(first, _)
-                | filter.Or(first, _)
-                | filter.If(first, _, _)
-                | filter.Bind(first, _, _):
-            match run(first, input.clone(), variables):
-                case Outcome(values, failure):
-                    count = len(values)
-                    rest = restFirst(program, values, count, input, variables)
-                    return followed(rest, Outcome([], failure))
+            return trimmedOf(updatedFirst(program, found.found, len(found.found), input, inner))
+        case filter.And(first, _) | filter.Or(first, _):
+            proof:
+                runCloneInput(first, input, inner)
+            found = run(first, input.clone(), inner)
+            return restOfAll(program, found, input, inner)
+        case _: return Outcome([], None)
 
-fn firstOf(move found: Outcome) -> Outcome:
-    ensure result == (found if len(found.values) == 0 else one(found.values[0]))
-    match move found:
-        case Outcome(values, failure):
-            if len(values) == 0:
-                return Outcome(values, failure)
-            mut rest = values
-            moved = rest[0].replace(value.Null)
-            return one(moved)
+fn ignoresInput(program: filter.Filter) -> bool:
+    ensure result == (program is filter.Constant or program is filter.Variable)
+    return program is filter.Constant or program is filter.Variable
 
-lemma restFirstIgnoresInput(
-    program: filter.Filter,
-    values: List[value.Value],
-    n: int,
-    input: value.Value,
-    variables: Variables
-):
-    require program is filter.Pipe
-    ensure restFirst(program, values, n, value.Null, variables)
-        == restFirst(program, values, n, input, variables)
-    decreases n
+lemma runIgnoresInput(program: filter.Filter, input: value.Value, scope: Scope):
+    require program is filter.Constant or program is filter.Variable
+    ensure run(program, value.Null, scope) == run(program, input, scope)
+    inner = deeper(scope)
+    assert nested(program, value.Null, inner) == nested(program, input, inner)
+    assert turn(program, value.Null, scope) == Done(nested(program, value.Null, inner))
+    assert turn(program, input, scope) == Done(nested(program, input, inner))
     pass
+
+impl deeper(scope: Scope) -> Scope:
+    return scope.clone().with(depth = scope.depth - 1 if scope.depth > 0 else 0)
+
+impl functionNamed(
+    functions: List[Function], name: string, n: int
+) -> Option[view Function] from functions:
+    decreases n
+    if n <= 0 or n > len(functions):
+        return None
+    if functions[n - 1].name == name:
+        return Some(functions[n - 1])
+    return functionNamed(functions, name, n - 1)
+
+impl called(function: Function, arguments: List[filter.Part], scope: Scope) -> Scope:
+    given = [
+        Function(function.parameters[i].clone(), [], arguments[i].clone(), scope.clone(), true)
+        for i in range(min(len(function.parameters), len(arguments)))
+    ]
+    mut known = function.scope.functions.clone()
+    if not function.isArgument:
+        known.add(function.clone())
+    known.append(given)
+    return Scope(function.scope.values.clone(), known, scope.calls - 1, scope.depth)
 
 impl trimmedOf(move updated: Result[Changed, value.Value]) -> Outcome:
     match move updated:
@@ -134,32 +305,20 @@ impl trimmedOf(move updated: Result[Changed, value.Value]) -> Outcome:
         case Ok(Changed(whole, dropped)):
             return outcome(functions.deletePaths(whole, value.Array(value.Items.of(dropped))))
 
-pub impl built(
-    members: List[filter.Pair], n: int, move input: value.Value, variables: Variables
-) -> Outcome:
-    decreases size(members), 1, n
+impl withValue(scope: Scope, name: string, given: value.Value) -> Scope:
+    mut values = scope.values.clone()
+    values.put(name, given.clone())
+    return Scope(values, scope.functions.clone(), scope.calls, scope.depth)
+
+pub impl built(members: List[filter.Pair], n: int, input: value.Value, scope: Scope) -> Outcome:
+    decreases scope.calls, size(members), 1, n
     if n <= 0 or n > len(members):
         return one(value.Object(value.Members.of(Map.new())))
-    pair: view filter.Pair = members[n - 1]
-    proof:
-        assert size(pair.key) < size(members)
-        assert size(pair.value) < size(members)
-    before = match n - 1 > 0:
-        case true: built(members, n - 1, input.clone(), variables)
-        case false: built(members, n - 1, value.Null, variables)
-    keys = match pair.key:
-        case filter.Constant(_) | filter.Variable(_) | filter.Nothing:
-            run(pair.key, value.Null, variables)
-        case _: run(pair.key, input.clone(), variables)
-    values = match pair.value:
-        case filter.Constant(_) | filter.Variable(_) | filter.Nothing:
-            run(pair.value, value.Null, variables)
-        case _: run(pair.value, input, variables)
-    proof:
-        assert before == built(members, n - 1, input, variables)
-        assert keys == run(members[n - 1].key, input, variables)
-        assert values == run(members[n - 1].value, input, variables)
-    return extended(before, keys, values)
+    return extended(
+        built(members, n - 1, input, scope),
+        run(members[n - 1].key.clone(), input.clone(), scope),
+        run(members[n - 1].value.clone(), input.clone(), scope)
+    )
 
 pub impl one(move given: value.Value) -> Outcome:
     return Outcome([given], None)
@@ -225,11 +384,31 @@ pub impl collected(move found: Outcome) -> Outcome:
         case Outcome(values, None): return Outcome([value.Array(value.Items.of(values))], None)
 
 pub impl extended(move objects: Outcome, keys: Outcome, values: Outcome) -> Outcome:
+    if isOne(keys) and isOne(values):
+        key: view value.Value = keys.values[0]
+        held: view value.Value = values.values[0]
+        proof:
+            assert all(
+                outcome(withMember(o, key, held))
+                    == each(
+                        keys, fn(k) = each(values, fn(given) = outcome(withMember(o, k, given)))
+                    )
+                for o in objects.values
+            ):
+                extendedByOne(o, keys, values)
+            eachSame(
+                objects,
+                fn(o) = outcome(withMember(o, key, held)),
+                fn(o) = each(
+                    keys, fn(k) = each(values, fn(given) = outcome(withMember(o, k, given)))
+                )
+            )
+        return each(objects, fn(o) = outcome(withMember(o, key, held)))
     proof:
         assert all(
             each(
                 keys.clone(),
-                fn(k) = each(values.clone(), fn(given) = outcome(withMember(o, k, given)))
+                fn(k) = each(values.clone(), fn(given) = outcome(withMember(o.clone(), k, given)))
             )
                 == each(keys, fn(k) = each(values, fn(given) = outcome(withMember(o, k, given))))
             for o in objects.values
@@ -239,43 +418,87 @@ pub impl extended(move objects: Outcome, keys: Outcome, values: Outcome) -> Outc
             objects,
             fn(o) = each(
                 keys.clone(),
-                fn(k) = each(values.clone(), fn(given) = outcome(withMember(o, k, given)))
+                fn(k) = each(values.clone(), fn(given) = outcome(withMember(o.clone(), k, given)))
             ),
             fn(o) = each(keys, fn(k) = each(values, fn(given) = outcome(withMember(o, k, given))))
         )
     return each(
         objects,
         fn(o) = each(
-            keys.clone(), fn(k) = each(values.clone(), fn(given) = outcome(withMember(o, k, given)))
+            keys.clone(),
+            fn(k) = each(values.clone(), fn(given) = outcome(withMember(o.clone(), k, given)))
         )
     )
 
+fn isOne(found: Outcome) -> bool:
+    ensure result == (len(found.values) == 1 and found.failure is None)
+    return len(found.values) == 1 and found.failure is None
+
+lemma extendedByOne(o: value.Value, keys: Outcome, values: Outcome):
+    require len(keys.values) == 1 and keys.failure is None
+    require len(values.values) == 1 and values.failure is None
+    ensure outcome(withMember(o, keys.values[0], values.values[0]))
+        == each(keys, fn(k) = each(values, fn(given) = outcome(withMember(o, k, given))))
+    eachOfOne(keys, fn(k) = each(values, fn(given) = outcome(withMember(o, k, given))))
+    eachOfOne(values, fn(given) = outcome(withMember(o, keys.values[0], given)))
+
+lemma eachOfOne(from: Outcome, step: fn(value.Value) -> Outcome):
+    require len(from.values) == 1 and from.failure is None
+    ensure each(from, step) == step(from.values[0])
+    eachOfOneStep(from, step)
+    pass
+
+lemma eachOfOneStep(from: Outcome, step: fn(move value.Value) -> Outcome):
+    require len(from.values) == 1 and from.failure is None
+    ensure each(from, step) == followed(step(from.values[0]), Outcome([], None))
+    unfoldEachFirst(from.values, step)
+    zeroEachFirst(from.values, step)
+    pass
+
+lemma unfoldEachFirst(values: List[value.Value], step: fn(move value.Value) -> Outcome):
+    require len(values) == 1
+    ensure eachFirst(values, 1, step) == followed(eachFirst(values, 0, step), step(values[0]))
+    pass
+
+lemma zeroEachFirst(values: List[value.Value], step: fn(move value.Value) -> Outcome):
+    require len(values) == 1
+    ensure eachFirst(values, 0, step) == Outcome([], None)
+    pass
+
 lemma extendedOne(o: value.Value, keys: Outcome, values: Outcome):
     ensure each(
-        keys.clone(), fn(k) = each(values.clone(), fn(given) = outcome(withMember(o, k, given)))
+        keys.clone(),
+        fn(k) = each(values.clone(), fn(given) = outcome(withMember(o.clone(), k, given)))
     )
         == each(keys, fn(k) = each(values, fn(given) = outcome(withMember(o, k, given))))
     assert all(
-        each(values.clone(), fn(given) = outcome(withMember(o, k, given)))
+        each(values.clone(), fn(given) = outcome(withMember(o.clone(), k, given)))
             == each(values, fn(given) = outcome(withMember(o, k, given)))
         for k in keys.values
     ):
-        eachClone(values, fn(given) = outcome(withMember(o, k, given)))
+        eachClone(values, fn(given) = outcome(withMember(o.clone(), k, given)))
+        eachSame(
+            values,
+            fn(given) = outcome(withMember(o.clone(), k, given)),
+            fn(given) = outcome(withMember(o, k, given))
+        )
     eachSame(
         keys,
-        fn(k) = each(values.clone(), fn(given) = outcome(withMember(o, k, given))),
+        fn(k) = each(values.clone(), fn(given) = outcome(withMember(o.clone(), k, given))),
         fn(k) = each(values, fn(given) = outcome(withMember(o, k, given)))
     )
-    eachClone(keys, fn(k) = each(values.clone(), fn(given) = outcome(withMember(o, k, given))))
+    eachClone(
+        keys, fn(k) = each(values.clone(), fn(given) = outcome(withMember(o.clone(), k, given)))
+    )
 
 pub impl withMember(
-    object: value.Value, key: value.Value, given: value.Value
+    move object: value.Value, key: value.Value, given: value.Value
 ) -> Result[value.Value, value.Value]:
-    match object:
+    match move object:
         case value.Object(members):
             match key:
                 case value.String(name):
-                    mut more = members.clone()
+                    mut more = members
                     more.put(name.clone(), given.clone())
                     return Ok(value.Object(more))
                 case _:
@@ -371,7 +594,23 @@ pub impl pairs(function: filter.Binary, move lefts: Outcome, move rights: Outcom
         single = rights.values[0].clone()
         proof:
             pairsOfPlus(function, lefts, rights, single)
+        if isOne(lefts):
+            proof:
+                eachOfOne(lefts, fn(a) = outcome(functions.plus(a, single)))
+            return outcome(functions.plus(onlyOf(lefts), single))
         return each(lefts, fn(a) = outcome(functions.plus(a, single)))
+    if function is filter.DeletePaths and isOne(rights):
+        single = rights.values[0].clone()
+        proof:
+            eachOfOne(
+                rights, fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
+            )
+            eachSame(
+                lefts,
+                fn(a) = outcome(functions.deletePaths(a, single)),
+                fn(a) = outcome(functions.binary(function, a, single))
+            )
+        return each(lefts, fn(a) = outcome(functions.deletePaths(a, single)))
     proof:
         assert all(
             each(lefts.clone(), fn(a) = outcome(functions.binary(function, a, b)))
@@ -423,23 +662,6 @@ lemma pairsSpecAt(function: filter.Binary, lefts: Outcome, rights: Outcome):
         fn(b) = pairsStep(function, lefts, b)
     )
 
-lemma eachOfOneStep(from: Outcome, step: fn(move value.Value) -> Outcome):
-    require len(from.values) == 1 and from.failure is None
-    ensure each(from, step) == followed(step(from.values[0]), Outcome([], None))
-    unfoldEachFirst(from.values, step)
-    zeroEachFirst(from.values, step)
-    pass
-
-lemma unfoldEachFirst(values: List[value.Value], step: fn(move value.Value) -> Outcome):
-    require len(values) == 1
-    ensure eachFirst(values, 1, step) == followed(eachFirst(values, 0, step), step(values[0]))
-    pass
-
-lemma zeroEachFirst(values: List[value.Value], step: fn(move value.Value) -> Outcome):
-    require len(values) == 1
-    ensure eachFirst(values, 0, step) == Outcome([], None)
-    pass
-
 fn pairsStep(function: filter.Binary, lefts: Outcome, other: value.Value) -> Outcome:
     return each(lefts, fn(a) = outcome(functions.binary(function, a, other)))
 
@@ -456,6 +678,15 @@ lemma plusIsBinary(function: filter.Binary, a: value.Value, b: value.Value):
     require function is filter.Plus
     ensure outcome(functions.plus(a, b)) == outcome(functions.binary(function, a, b))
     pass
+
+fn onlyOf(move found: Outcome) -> value.Value:
+    require len(found.values) == 1
+    ensure result == found.values[0]
+    match move found:
+        case Outcome(values, _):
+            mut held = values
+            first = held[0].replace(value.Null)
+            return first
 
 pub impl ranges(froms: Outcome, tos: Outcome, steps: Outcome) -> Outcome:
     proof:
@@ -515,90 +746,64 @@ pub impl rangeFrom(at: f64, end: f64, by: f64, left: int) -> Outcome:
     return followed(Outcome(out, None), outcome(functions.failure("Range is too long")))
 
 pub impl restFirst(
-    program: filter.Filter,
-    move values: List[value.Value],
-    n: int,
-    move input: value.Value,
-    variables: Variables
+    program: filter.Filter, move values: List[value.Value], n: int, input: value.Value, scope: Scope
 ) -> Outcome:
-    decreases size(program), 1, n
+    decreases scope.calls, size(program), 1, n
     if n <= 0 or n > len(values):
         return Outcome([], None)
     if n == 1:
         proof:
-            restFirstOfOne(program, values, input, variables)
-        mut one = values
-        moved = one[0].replace(value.Null)
-        return rest(program, moved, input, variables)
-    proof:
-        original = values
-    mut items = values
+            restFirstOfOne(program, values, input, scope)
+        return rest(program, values[0].clone(), input, scope)
     mut acc = Outcome([], None)
-    mut i = 0
-    while i < n:
-        invariant 0 <= i and i <= n
-        invariant n <= len(original) and len(items) == len(original)
-        invariant all(items[j] == original[j] for j in range(i, len(items)))
-        invariant acc == restFirst(program, original, i, input, variables)
-        decreases n - i
-        moved = items[i].replace(value.Null)
-        proof:
-            assert restFirst(program, original, i + 1, input, variables)
-                == followed(
-                    restFirst(program, original, i, input, variables),
-                    rest(program, original[i], input, variables)
-                )
-            assert moved == original[i]
-        acc = followed(acc, rest(program, moved, input.clone(), variables))
-        i += 1
+    for i, given in move values:
+        invariant acc == restFirst(program, values, min(i, n), input, scope)
+        if i < n:
+            proof:
+                assert restFirst(program, values, i + 1, input, scope)
+                    == followed(
+                        restFirst(program, values, i, input, scope),
+                        rest(program, values[i], input, scope)
+                    )
+            acc = followed(acc, rest(program, given, input, scope))
     return acc
 
 lemma restFirstOfOne(
-    program: filter.Filter, values: List[value.Value], input: value.Value, variables: Variables
+    program: filter.Filter, values: List[value.Value], input: value.Value, scope: Scope
 ):
     require 1 <= len(values)
-    ensure restFirst(program, values, 1, input, variables)
-        == rest(program, values[0], input, variables)
-    assert restFirst(program, values, 1, input, variables)
+    ensure restFirst(program, values, 1, input, scope) == rest(program, values[0], input, scope)
+    assert restFirst(program, values, 1, input, scope)
         == followed(
-            restFirst(program, values, 0, input, variables),
-            rest(program, values[0], input, variables)
+            restFirst(program, values, 0, input, scope), rest(program, values[0], input, scope)
         )
-    assert restFirst(program, values, 0, input, variables) == Outcome([], None)
-    outcomeFollowedIsNeutral(rest(program, values[0], input, variables))
-    pass
-
-lemma outcomeFollowedIsNeutral(a: Outcome):
-    ensure followed(Outcome([], None), a) == a
+    assert restFirst(program, values, 0, input, scope) == Outcome([], None)
+    outcomeFollowedIsNeutral(rest(program, values[0], input, scope))
     pass
 
 pub impl rest(
-    program: filter.Filter, move given: value.Value, move input: value.Value, variables: Variables
+    program: filter.Filter, move given: value.Value, input: value.Value, scope: Scope
 ) -> Outcome:
-    decreases size(program), 0, 0
+    decreases scope.calls, size(program), 0, 0
     match program:
-        case filter.Pipe(_, second): return run(second, given, variables)
+        case filter.Pipe(_, second): return run(second.whole(), given, scope)
         case filter.And(_, right):
             if not functions.isTrue(given):
                 return one(value.Bool(false))
-            return truths(run(right, input.clone(), variables))
+            return truths(run(right, input.clone(), scope))
         case filter.Or(_, right):
             if functions.isTrue(given):
                 return one(value.Bool(true))
-            return truths(run(right, input.clone(), variables))
+            return truths(run(right, input.clone(), scope))
         case filter.If(_, then, otherwise):
             if functions.isTrue(given):
-                return run(then, input.clone(), variables)
-            return run(otherwise, input.clone(), variables)
+                return run(then.whole(), input.clone(), scope)
+            return run(otherwise.whole(), input.clone(), scope)
         case filter.Bind(_, name, body):
-            return run(body, input, variables.clone().put(name, given))
+            return run(body.whole(), input.clone(), withValue(scope, name, given))
         case _: return one(given)
 
 pub impl truths(move found: Outcome) -> Outcome:
     match move found:
         case Outcome(values, failure):
             return Outcome([value.Bool(functions.isTrue(given)) for given in values], failure)
-
-lemma outcomeFollowedIsAssociative(a: Outcome, b: Outcome, c: Outcome):
-    ensure followed(followed(a, b), c) == followed(a, followed(b, c))
-    pass

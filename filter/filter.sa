@@ -1,7 +1,7 @@
 use std::encoding::hex
 
 pub impl parse(text: bytes, variables: List[string]) -> Result[Filter, Problem]:
-    found = try pipeAt(Source(text.clone(), variables.clone()), 0, deepest)
+    found = try pipeAt(Source(text.clone(), variables.clone(), []), 0, deepest)
     rest = tokenAt(text, found.end)
     if rest.kind is End:
         match move found:
@@ -19,6 +19,8 @@ proof assignmentsBindBetweenAlternativesAndOr():
 
 impl boundAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 9
+    if isNext(source, at, "def"):
+        return definedAt(source, tokenAt(source.text, at).end, depth)
     first = try operationAt(source, at, 0, depth)
     if not isNext(source, first.end, "as"):
         return Ok(first)
@@ -148,11 +150,15 @@ fn escaped(c: u8) -> bytes:
     return [c]
 
 impl joined(move before: Filter, plain: string) -> Filter:
-    if before == textConstant(""):
+    if before is Constant and isEmptyText(before.value):
         return textConstant(plain)
     if plain == "":
         return before
     return Binary(Plus, before, textConstant(plain))
+
+fn isEmptyText(given: value.Value) -> bool:
+    ensure result == (given == value.String(""))
+    return given is value.String and given.text == ""
 
 impl textConstant(text: string) -> Filter:
     return Constant(value.String(text.clone()))
@@ -163,7 +169,7 @@ proof onlyTheStepIsTried():
 lemma parenthesizedIsTried():
     ensure parse("(.a)?", []) == Ok(Try(Binary(Index, Identity, textConstant("a")), Nothing))
     a = Binary(Index, Identity, textConstant("a"))
-    source = Source("(.a)?".bytes, [])
+    source = Source("(.a)?".bytes, [], [])
     assert pipeAt(source, 1, deepest - 2) == Ok(Parsed(a, 3))
     assert afterTerm(source, Parsed(a, 4), deepest - 1) == Ok(Parsed(Try(a, Nothing), 5))
     assert termAt(source, 0, deepest) == Ok(Parsed(Try(a, Nothing), 5))
@@ -186,7 +192,7 @@ lemma joinedTexts():
     whole = Binary(
         Plus, Binary(Plus, textConstant("a"), Unary(ToString, Identity)), textConstant("b")
     )
-    source = Source("\"a\\(.)b\"".bytes, [])
+    source = Source("\"a\\(.)b\"".bytes, [], [])
     assert pipeAt(source, 4, deepest - 3) == Ok(Parsed(Identity, 5))
     assert textFrom(source, 1, textConstant(""), "text", deepest - 2) == Ok(Parsed(whole, 8))
     assert primaryAt(source, tokenAt(source.text, 0), deepest - 1) == Ok(Parsed(whole, 8))
@@ -237,7 +243,7 @@ impl wordAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]
                 return argumentsFrom(
                     source, token, tokenAt(source.text, token.end).end, [], depth - 1
                 )
-            return called(token, name, [], token.end)
+            return called(source, token, [], token.end, depth - 1)
 
 impl foldAt(source: Source, word: string, at: int, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 11
@@ -288,7 +294,8 @@ fn conditional(
             match move then:
                 case Parsed(second, _):
                     match move condition:
-                        case Parsed(first, _): return Parsed(If(first, second, third), end)
+                        case Parsed(first, _):
+                            return Parsed(If(first, Part.of(second), Part.of(third)), end)
 
 impl argumentsFrom(
     source: Source, name: Token, at: int, move before: List[Filter], depth: int
@@ -304,16 +311,7 @@ impl argumentsFrom(
     if isNext(source, stop, ";"):
         return argumentsFrom(source, name, tokenAt(source.text, stop).end, arguments, depth - 1)
     end = try expect(source, stop, ")")
-    return called(name, textOf(source.text, name.start, name.end), arguments, end)
-
-impl called(
-    token: Token, move name: string, move arguments: List[Filter], end: int
-) -> Result[Parsed, Problem]:
-    count = len(arguments)
-    found = definition(name, arguments)
-    match move found:
-        case None: return Err(Undefined(token.start, name, count))
-        case Some(whole): return Ok(Parsed(whole, end))
+    return called(source, name, arguments, end, depth - 1)
 
 impl signAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 4
@@ -413,7 +411,7 @@ impl pairValueAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]
     match move second:
         case Parsed(rest, end):
             match move first:
-                case Parsed(whole, _): return Ok(Parsed(Pipe(whole, rest), end))
+                case Parsed(whole, _): return Ok(Parsed(Pipe(whole, Part.of(rest)), end))
 
 impl afterTerm(source: Source, move left: Parsed, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 10
@@ -448,7 +446,9 @@ impl access(source: Source, move from: Filter, move key: Filter, end: int) -> Pa
     if not isNext(source, end, "?"):
         return Parsed(Binary(Index, from, key), end)
     step = Try(Binary(Index, Identity, Variable("*key")), Nothing)
-    return Parsed(Bind(key, "*key", Pipe(from, step)), tokenAt(source.text, end).end)
+    return Parsed(
+        Bind(key, "*key", Part.of(Pipe(from, Part.of(step)))), tokenAt(source.text, end).end
+    )
 
 impl bracketAt(source: Source, move from: Filter, at: int, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 10
@@ -459,7 +459,7 @@ impl bracketAt(source: Source, move from: Filter, at: int, depth: int) -> Result
         end = tokenAt(source.text, at).end
         if isNext(source, end, "?"):
             each = Try(Iterate(Identity), Nothing)
-            return Ok(Parsed(Pipe(from, each), tokenAt(source.text, end).end))
+            return Ok(Parsed(Pipe(from, Part.of(each)), tokenAt(source.text, end).end))
         return Ok(Parsed(Iterate(from), end))
     if isNext(source, at, ":"):
         last = try pipeAt(source, tokenAt(source.text, at).end, depth - 1)
@@ -490,7 +490,7 @@ impl slice(
     if not isNext(source, end, "?"):
         return Parsed(Slice(from, first, last), end)
     step = Try(Slice(Identity, Variable("*first"), Variable("*last")), Nothing)
-    whole = Bind(first, "*first", Bind(last, "*last", Pipe(from, step)))
+    whole = Bind(first, "*first", Part.of(Bind(last, "*last", Part.of(Pipe(from, Part.of(step))))))
     return Parsed(whole, tokenAt(source.text, end).end)
 
 impl afterOperand(
@@ -528,10 +528,13 @@ impl operatorOf(sign: string, level: int, n: int) -> Option[Operator]:
 impl operation(operator: Operator, move left: Filter, move right: Filter) -> Filter:
     change = Variable("*change")
     match operator.sign:
-        case "//": return Alternative(left, right)
-        case "=": return Bind(right, "*change", Update(left, change))
+        case "//": return Alternative(left, Part.of(right))
+        case "=": return Bind(right, "*change", Part.of(Update(left, change)))
         case "|=": return Update(left, right)
-        case "//=": return Bind(right, "*change", Update(left, Alternative(Identity, change)))
+        case "//=":
+            return Bind(
+                right, "*change", Part.of(Update(left, Alternative(Identity, Part.of(change))))
+            )
         case "or": return Or(left, right)
         case "and": return And(left, right)
         case _:
@@ -540,7 +543,7 @@ impl operation(operator: Operator, move left: Filter, move right: Filter) -> Fil
             function = operator.function.value
             if operator.level != 1:
                 return Binary(function, left, right)
-            return Bind(right, "*change", Update(left, Binary(function, Identity, change)))
+            return Bind(right, "*change", Part.of(Update(left, Binary(function, Identity, change))))
 
 impl textOf(s: bytes, start: int, end: int) -> string:
     part = piece(s, start, end)
@@ -550,25 +553,25 @@ impl textOf(s: bytes, start: int, end: int) -> string:
 
 impl afterComma(source: Source, move left: Parsed, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 10
-    stop = left.end
-    if depth <= 0:
-        return Err(TooDeep(stop))
-    if isNext(source, stop, ","):
-        right = try boundAt(source, tokenAt(source.text, stop).end, depth - 1)
-        after = right.end
-        match move right:
-            case Parsed(rest, _):
-                match move left:
-                    case Parsed(inner, _):
-                        return afterComma(source, Parsed(Comma(inner, rest), after), depth - 1)
-    if isNext(source, stop, "|"):
-        right = try pipeAt(source, tokenAt(source.text, stop).end, depth - 1)
-        after = right.end
-        match move right:
-            case Parsed(rest, _):
-                match move left:
-                    case Parsed(inner, _): return Ok(Parsed(Pipe(inner, rest), after))
-    return Ok(left)
+    match move left:
+        case Parsed(inner, stop):
+            if depth <= 0:
+                return Err(TooDeep(stop))
+            if isNext(source, stop, ","):
+                right = try boundAt(source, tokenAt(source.text, stop).end, depth - 1)
+                after = right.end
+                match move right:
+                    case Parsed(rest, _):
+                        return afterComma(
+                            source, Parsed(Comma(inner, Part.of(rest)), after), depth - 1
+                        )
+            if isNext(source, stop, "|"):
+                right = try pipeAt(source, tokenAt(source.text, stop).end, depth - 1)
+                after = right.end
+                match move right:
+                    case Parsed(rest, _):
+                        return Ok(Parsed(Pipe(inner, Part.of(rest)), after))
+            return Ok(Parsed(inner, stop))
 
 impl tokenAt(s: bytes, at: int) -> Token:
     start = afterGaps(s, at)

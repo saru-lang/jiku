@@ -1,0 +1,87 @@
+"""Counts the instructions of jiku for each filter of costs.txt, at a size N and at 4 N, beside those of jq and jaq.
+
+A line has N, a filter of jq that makes the input or "-" for none, and the filter. A filter that takes more than
+GROWTH times as much for 4 N does not grow in step with N, and fails. One that is known to do so has the number of its
+issue at the end of the line, and fails when it is repaired, so that the number goes.
+"""
+
+import argparse
+import re
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).parent
+GROWTH = 5.5
+
+
+def instructions(program, arguments):
+    """Counted, so other work on the machine changes nothing. Linux on a virtual machine has no counter but valgrind."""
+    if sys.platform == "darwin":
+        command, pattern = ["/usr/bin/time", "-l"], r"(\d+)\s+instructions retired"
+    else:
+        command, pattern = ["valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null"], r"I\s+refs:\s+([\d,]+)"
+    done = subprocess.run([*command, program, *arguments], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    found = re.search(pattern, done.stderr)
+    if done.returncode or not found:
+        return None
+    return int(found[1].replace(",", ""))
+
+
+def cost(options, directory, case, program, size):
+    number, (_, source, text, _) = case
+    arguments = ["-nc", text.replace("N", str(size))]
+    if source != "-":
+        path = directory / f"{number}-{size}.json"
+        arguments = ["-c", arguments[1], str(path)]
+    return instructions(program, arguments)
+
+
+def prepare(options, directory, case):
+    number, (size, source, _, _) = case
+    if source != "-":
+        for each in (size, 4 * size):
+            with open(directory / f"{number}-{each}.json", "wb") as file:
+                subprocess.run([options.jq, "-nc", source.replace("N", str(each))], stdout=file, check=True)
+
+
+def measure(options, directory, idle, case):
+    prepare(options, directory, case)
+    size, _, text, known = case[1]
+    few = {name: cost(options, directory, case, name, size) for name in idle}
+    many = {name: cost(options, directory, case, name, 4 * size) for name in idle}
+    jiku = options.jiku
+    if few[jiku] is None or many[jiku] is None:
+        return f"{text}: no result", True
+    growth = (many[jiku] - idle[jiku]) / max(few[jiku] - idle[jiku], idle[jiku] / 10)
+    counts = " | ".join("-" if many[name] is None else f"{many[name] / 1e6:.1f}" for name in idle)
+    shown = text.replace("|", "\\|")
+    return f"| `{shown}` | {4 * size} | {counts} | {growth:.1f} {known} |", (growth > GROWTH) != bool(known)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--jiku", required=True)
+    parser.add_argument("--jq", default="jq")
+    parser.add_argument("--jaq")
+    options = parser.parse_args()
+    lines = [line.split("\t") for line in (HERE / "costs.txt").read_text().splitlines() if line]
+    cases = list(enumerate((int(size), source, text, "".join(known)) for size, source, text, *known in lines))
+    programs = [name for name in (options.jiku, options.jq, options.jaq) if name]
+    idle = {name: instructions(name, ["-n", "1"]) for name in programs}
+    with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(lambda case: measure(options, Path(directory), idle, case), cases))
+    print("Millions of instructions, and how many times those of a quarter of the size\n")
+    print("| Filter | N | " + " | ".join(["jiku", "jq", "jaq"][: len(programs)]) + " | grows |")
+    print("| --- " * (len(programs) + 3) + "|")
+    print(f"| start | | {' | '.join(f'{count / 1e6:.1f}' for count in idle.values())} | |")
+    print("\n".join(line for line, _ in results))
+    failed = [line for line, isBad in results if isBad]
+    print(f"\n{len(cases) - len(failed)} of {len(cases)} are as costs.txt says")
+    print("\n".join(failed))
+    sys.exit(1 if failed else 0)
+
+
+main()

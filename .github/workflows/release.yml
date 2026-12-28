@@ -48,7 +48,7 @@ jobs:
           ./jiku --version | grep -q "^jiku ${GITHUB_REF_NAME#v} ("
           curl -fsSL -o jq https://github.com/jqlang/jq/releases/download/jq-1.8.2/${{ matrix.jq }}
           chmod +x jq
-          PATH="$PWD:$PATH" saru test --strict .
+          PATH="$PWD:$PATH" saru test --strict --program ./jiku .
 
   publish:
     needs: try

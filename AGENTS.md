@@ -10,9 +10,9 @@ What no promise can say is that jq does the same. `tests/jq.sa` runs both on `te
 
 ## What is easily broken
 
-- Arrays and objects are in a `Shared` (`value/items.sa`). One with a single owner is changed in place, and any other is copied by the first change. So a clone that is still alive while a value changes makes a `reduce` take quadratic time, and no proof shows it. `reduce range(100000) as $i ([]; . + [$i])` takes a few hundredths of a second when all is well.
+- Arrays and objects are in a `Shared` (`value/items.sa`). One with a single owner is changed in place, and any other is copied by the first change. So a clone that is still alive while a value changes makes a `reduce` take quadratic time, and no proof shows it. `tests/cost.py` finds it, for the filters of `tests/costs.txt`: it counts the instructions at a size and at four times that size. A filter that builds something gets a line there.
 - `saru check` finds the proof of a function too long when much is known at once. A part with a name and a promise of its own helps, as `withPartChanged` in `functions/paths.sa`.
-- The spec is written for the proof, and following it literally takes quadratic time in many places. The `impl` is where a function is fast, so measure with `tests/measure.sh` after a change.
+- The spec is written for the proof, and following it literally takes quadratic time in many places. The `impl` is where a function is fast, so run `tests/cost.py` after a change, with the jiku before it as `--jq`.
 
 ## Handbook
 
