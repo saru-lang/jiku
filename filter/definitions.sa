@@ -58,6 +58,10 @@ impl definitionOfOne(name: string, move argument: Filter) -> Option[Filter]:
         case "map": return Some(map(argument))
         case "select": return Some(select(argument))
         case "error": return Some(Unary(Fail, argument))
+        case "strflocaltime":
+            layout = Collect(Comma(Variable("*layout"), Part.of(Variable("*zone"))))
+            shown = Binary(FormatLocalTime, Identity, layout)
+            return Some(Bind(argument, "*layout", Part.of(shown)))
         case "path": return Some(PathsOf(argument))
         case "paths": return Some(pathsWhere(Pipe(Descendants, Part.of(select(argument)))))
         case "del": return Some(Binary(DeletePaths, Identity, Collect(PathsOf(argument))))

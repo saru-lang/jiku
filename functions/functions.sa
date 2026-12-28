@@ -345,6 +345,8 @@ pub impl binary(
         case filter.Edits: return edits(a, b)
         case filter.FormatTime: return formatTime(a, b)
         case filter.ParseTime: return parseTime(a, b)
+        case filter.LocalTime: return localTime(a, b)
+        case filter.FormatLocalTime: return formatLocalTime(a, b)
         case filter.Power: return ofNumbers(a, b, fn(x, y) = math.pow(x, y))
         case filter.AngleOf: return ofNumbers(a, b, fn(x, y) = math.atan2(x, y))
         case filter.Smaller: return ofNumbers(a, b, fn(x, y) = y if f64.isNan(x) or y < x else x)

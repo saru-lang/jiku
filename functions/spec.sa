@@ -31,6 +31,9 @@ type Clock(
 
 type Reading(clock: Clock, at: int) implements Clone
 
+type Shift(offset: time.Duration, name: string) implements Clone:
+    invariant self.offset.isOffset()
+
 type Number(size: int, end: int)
 
 type Trimmed(whole: value.Value, dropped: List[value.Value])
@@ -177,6 +180,26 @@ fn tsvField(given: value.Value) -> string:
 fn html(text: string) -> string:
     tags = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     return tags.replace("'", "&apos;").replace("\"", "&quot;")
+
+fn gmTime(given: value.Value) -> Result[value.Value, value.Value]:
+    size = toFloat(given)
+    if size is None:
+        return failure("gmtime() requires numeric inputs")
+    return brokenDown(momentOf(size.value), size.value)
+
+fn momentOf(seconds: f64) -> found: Option[time.Moment]:
+    ensure found is None or found.value.isValid()
+    return momentAt(f64.trunc(seconds), time.zero) if isInReach(seconds) else None
+
+fn momentAt(seconds: int, offset: time.Duration) -> found: Option[time.Moment]:
+    require offset.isOffset()
+    ensure found is None or found.value.isValid()
+    if not time.first.seconds <= seconds <= time.last.seconds:
+        return None
+    return Some(time.Time(seconds, 0).toMoment(offset))
+
+fn isInReach(seconds: f64) -> bool:
+    return f64(time.first.seconds) <= seconds <= f64(time.last.seconds)
 
 fn fromEntries(given: value.Value) -> Result[value.Value, value.Value]:
     items = try valuesOf(given)
@@ -702,6 +725,8 @@ fn binary(
         case filter.Edits: return edits(a, b)
         case filter.FormatTime: return formatTime(a, b)
         case filter.ParseTime: return parseTime(a, b)
+        case filter.LocalTime: return localTime(a, b)
+        case filter.FormatLocalTime: return formatLocalTime(a, b)
         case filter.Power: return ofNumbers(a, b, fn(x, y) = math.pow(x, y))
         case filter.AngleOf: return ofNumbers(a, b, fn(x, y) = math.atan2(x, y))
         case filter.Smaller: return ofNumbers(a, b, fn(x, y) = y if f64.isNan(x) or y < x else x)
@@ -711,6 +736,15 @@ fn binary(
 fn isMatch(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
     search = try searchOf(given, sought)
     return Ok(value.Bool(len(matchesOf(search)) > 0))
+
+fn localTime(given: value.Value, zone: value.Value) -> Result[value.Value, value.Value]:
+    size = toFloat(given)
+    if size is None:
+        return failure("localtime() requires numeric inputs")
+    if not isInReach(size.value):
+        return brokenDown(None, size.value)
+    seconds = f64.trunc(size.value)
+    return brokenDown(momentAt(seconds, shiftAt(zone, seconds).offset), size.value)
 
 fn ofNumbers(
     a: value.Value, b: value.Value, of: fn(f64, f64) -> f64
@@ -1463,15 +1497,12 @@ fn keysAt(given: value.Value) -> List[value.Value]:
         case value.Array(keys): return keys
         case _: return []
 
-fn gmTime(given: value.Value) -> Result[value.Value, value.Value]:
-    size = toFloat(given)
-    if size is None:
-        return failure("gmtime() requires numeric inputs")
-    moment = momentOf(size.value)
+fn brokenDown(moment: Option[time.Moment], size: f64) -> Result[value.Value, value.Value]:
+    require moment is None or moment.value.isValid()
     if moment is None:
         return failure("error converting number of seconds since epoch to datetime")
     date = moment.value.date
-    second = f64(moment.value.second) + (size.value - f64.floor(size.value))
+    second = f64(moment.value.second) + (size - f64.floor(size))
     return Ok(
         value.Array(
             [
@@ -1487,17 +1518,45 @@ fn gmTime(given: value.Value) -> Result[value.Value, value.Value]:
         )
     )
 
-fn momentOf(seconds: f64) -> found: Option[time.Moment]:
-    ensure found is None or found.value.isValid()
-    if not f64(time.first.seconds) <= seconds <= f64(time.last.seconds):
-        return None
-    return momentAt(f64.trunc(seconds))
+fn shiftAt(zone: value.Value, seconds: int) -> Shift:
+    if zone is not value.Array or len(zone.items) == 0:
+        return Shift(time.zero, "UTC")
+    return shiftOf(zone.items[rowAt(zone.items, seconds, 0, len(zone.items))])
 
-fn momentAt(seconds: int) -> found: Option[time.Moment]:
-    ensure found is None or found.value.isValid()
-    if not time.first.seconds <= seconds <= time.last.seconds:
-        return None
-    return Some(time.Time(seconds, 0).toMoment(time.zero))
+fn rowAt(rows: List[value.Value], seconds: int, low: int, high: int) -> at: int:
+    decreases high - low
+    require 0 <= low < high <= len(rows)
+    ensure low <= at < high
+    if high - low <= 1:
+        return low
+    middle = low + (high - low) // 2
+    if partAt(partsAt(rows[middle]), 0) * 60 <= seconds:
+        return rowAt(rows, seconds, middle, high)
+    return rowAt(rows, seconds, low, middle)
+
+fn partAt(items: List[value.Value], i: int) -> n: int:
+    ensure -mostPart <= n <= mostPart
+    if i < 0 or i >= len(items):
+        return 0
+    size = toFloat(items[i])
+    if size is None or f64.isNan(size.value):
+        return 0
+    if size.value <= -f64(mostPart):
+        return -mostPart
+    if size.value >= f64(mostPart):
+        return mostPart
+    return max(-mostPart, min(f64.trunc(size.value), mostPart))
+
+fn partsAt(row: value.Value) -> List[value.Value]:
+    return row.items if row is value.Array else []
+
+fn shiftOf(row: value.Value) -> Shift:
+    parts = partsAt(row)
+    minutes = partAt(parts, 1)
+    name = parts[2].text if len(parts) > 2 and parts[2] is value.String else ""
+    if not -1440 < minutes < 1440:
+        return Shift(time.zero, name)
+    return Shift(minutes * time.minute, name)
 
 fn makeTime(given: value.Value) -> Result[value.Value, value.Value]:
     if given is not value.Array:
@@ -1525,19 +1584,6 @@ fn secondsOf(items: List[value.Value]) -> Option[int]:
     whole = days * secondsOfDay + seconds
     return Some(whole) if time.first.seconds <= whole <= time.last.seconds else None
 
-fn partAt(items: List[value.Value], i: int) -> n: int:
-    ensure -mostPart <= n <= mostPart
-    if i < 0 or i >= len(items):
-        return 0
-    size = toFloat(items[i])
-    if size is None or f64.isNan(size.value):
-        return 0
-    if size.value <= -f64(mostPart):
-        return -mostPart
-    if size.value >= f64(mostPart):
-        return mostPart
-    return max(-mostPart, min(f64.trunc(size.value), mostPart))
-
 fn formatTime(given: value.Value, layout: value.Value) -> Result[value.Value, value.Value]:
     if given is not value.Array and toFloat(given) is None:
         return failure("strftime/1 requires parsed datetime inputs")
@@ -1549,32 +1595,80 @@ fn formatTime(given: value.Value, layout: value.Value) -> Result[value.Value, va
         seconds = secondsOf(given.items)
         if seconds is None:
             return failure("error converting number of seconds since epoch to datetime")
-        return shownMoment(momentAt(seconds.value), layout.text)
-    return shownMoment(momentOf(toFloat(given).value), layout.text)
+        return shownMoment(momentAt(seconds.value, time.zero), "UTC", layout.text)
+    return shownMoment(momentOf(toFloat(given).value), "UTC", layout.text)
 
-fn shownMoment(moment: Option[time.Moment], layout: string) -> Result[value.Value, value.Value]:
+fn shownMoment(
+    moment: Option[time.Moment], zone: string, layout: string
+) -> Result[value.Value, value.Value]:
     require moment is None or moment.value.isValid()
     if moment is None:
         return failure("error converting number of seconds since epoch to datetime")
-    return Ok(value.String(textOf(shownFrom(moment.value, layout.bytes, 0))))
+    return Ok(value.String(textOf(shownFrom(moment.value, zone, layout.bytes, 0))))
 
-fn shownFrom(moment: time.Moment, layout: bytes, at: int) -> bytes:
+fn formatLocalTime(given: value.Value, how: value.Value) -> Result[value.Value, value.Value]:
+    parts = partsAt(how)
+    if given is not value.Array and toFloat(given) is None:
+        return failure("strflocaltime/1 requires parsed datetime inputs")
+    if len(parts) != 2 or parts[0] is not value.String:
+        return failure("strflocaltime/1 requires a string format")
+    if given is value.Array:
+        if not areParts(given.items):
+            return failure("strflocaltime/1 requires parsed datetime inputs")
+        clock = secondsOf(given.items)
+        if clock is None:
+            return failure("error converting number of seconds since epoch to datetime")
+        return shownLocal(localSeconds(parts[1], clock.value), parts[1], parts[0].text)
+    size = toFloat(given).value
+    if not isInReach(size):
+        return failure("error converting number of seconds since epoch to datetime")
+    return shownLocal(f64.trunc(size), parts[1], parts[0].text)
+
+fn shownLocal(seconds: int, zone: value.Value, layout: string) -> Result[value.Value, value.Value]:
+    shift = shiftAt(zone, seconds)
+    return shownMoment(momentAt(seconds, shift.offset), shift.name, layout)
+
+fn localSeconds(zone: value.Value, clock: int) -> int:
+    require time.first.seconds <= clock <= time.last.seconds
+    early = clock - secondsIn(shiftAt(zone, clock - secondsOfDay))
+    late = clock - secondsIn(shiftAt(zone, clock + secondsOfDay))
+    if early + secondsIn(shiftAt(zone, early)) == clock:
+        return early
+    return late if late + secondsIn(shiftAt(zone, late)) == clock else early
+
+law clocksAreChanged():
+    zone = value.Array(
+        [
+            value.Array([value.Number(-35791394.0), value.Number(-300.0), value.String("EST")]),
+            value.Array([value.Number(28500900.0), value.Number(-240.0), value.String("EDT")]),
+            value.Array([value.Number(28843560.0), value.Number(-300.0), value.String("EST")])
+        ]
+    )
+    ensure localSeconds(zone, 1710037800) == 1710055800
+    ensure localSeconds(zone, 1730597400) == 1730611800
+
+fn secondsIn(shift: Shift) -> n: int:
+    ensure -secondsOfDay < n < secondsOfDay
+    return shift.offset // time.second
+
+fn shownFrom(moment: time.Moment, zone: string, layout: bytes, at: int) -> bytes:
     decreases len(layout) - at
     require moment.isValid()
     if at < 0 or at >= len(layout):
         return ""
     if layout[at] != '%' or at + 1 >= len(layout):
-        return [layout[at]] + shownFrom(moment, layout, at + 1)
+        return [layout[at]] + shownFrom(moment, zone, layout, at + 1)
     if layout[at + 1] == '-' and at + 2 < len(layout):
-        return unpadded(piece(moment, layout[at + 2])).bytes + shownFrom(moment, layout, at + 3)
-    return piece(moment, layout[at + 1]).bytes + shownFrom(moment, layout, at + 2)
+        return unpadded(piece(moment, zone, layout[at + 2])).bytes
+            + shownFrom(moment, zone, layout, at + 3)
+    return piece(moment, zone, layout[at + 1]).bytes + shownFrom(moment, zone, layout, at + 2)
 
 law momentsAreShown():
     moment = time.Moment(time.Date(2015, 3, 5), 23, 51, 47, 0, time.zero)
-    ensure shownFrom(moment, "%A, %-d %B %Y", 0) == "Thursday, 5 March 2015"
-    ensure shownFrom(moment, "%j %U %V %l%%", 0) == "064 09 10 11%"
+    ensure shownFrom(moment, "UTC", "%A, %-d %B %Y", 0) == "Thursday, 5 March 2015"
+    ensure shownFrom(moment, "UTC", "%j %U %V %l%%", 0) == "064 09 10 11%"
 
-fn piece(moment: time.Moment, letter: int) -> string:
+fn piece(moment: time.Moment, zone: string, letter: int) -> string:
     require moment.isValid() and 0 <= letter < 256
     match letter:
         case 'a': return moment.format("%a")
@@ -1612,8 +1706,8 @@ fn piece(moment: time.Moment, letter: int) -> string:
             return padded((moment.date.yearDay() + 6 - (moment.date.weekday() + 6) % 7) // 7, "0")
         case 'y': return moment.format("%y")
         case 'Y': return moment.format("%Y")
-        case 'z': return "+0000"
-        case 'Z': return "UTC"
+        case 'z': return moment.format("%z")
+        case 'Z': return zone
         case '%': return "%"
         case _: return "%" + textOf([letter])
 
