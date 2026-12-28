@@ -63,10 +63,25 @@ fn quotient(left: int, right: int) -> Outcome:
 fn firstOf(found: Outcome) -> Outcome:
     return found if len(found.values) == 0 else Outcome([found.values[0]], None)
 
+const most = 1_000_000_000_000_000_000
+
+fn cut(n: int) -> int:
+    return max(-most, min(n, most))
+
+fn addCut(before: int, given: int) -> int:
+    return cut(cut(before) + cut(given))
+
 fn sumOf(found: Outcome, before: int) -> Outcome:
     if found.failure is Some:
         return Outcome([], found.failure)
-    return Outcome([before + sum(value for value in found.values)], None)
+    return Outcome([sumFold(found.values, len(found.values), before)], None)
+
+fn sumFold(values: List[int], n: int, before: int) -> int:
+    require 0 <= n <= len(values)
+    decreases n
+    if n <= 0:
+        return before
+    return addCut(sumFold(values, n - 1, before), values[n - 1])
 
 fn after(steps: int, done: Told) -> Told:
     return Told(done.outcome, steps + done.steps)
@@ -87,6 +102,9 @@ fn eachToldFirst(values: List[int], n: int, step: fn(int) -> Told) -> Told:
         return Told(Outcome([], None), 0)
     return joined(eachToldFirst(values, n - 1, step), after(1, step(values[n - 1])))
 
+fn failing(why: Option[int]) -> Told:
+    return Told(Outcome([], why), 0)
+
 fn counted(program: Filter, input: int) -> Told:
     decreases size(program), 0
     match program:
@@ -98,9 +116,14 @@ fn counted(program: Filter, input: int) -> Told:
         case Divide(left, right):
             lefts = counted(left, input)
             return after(1, eachTold(counted(right, input), fn(b) = quotients(lefts, b)))
-        case First(body): return after(2, firstTold(counted(body, input)))
-        case Sum(body): return after(2, sumTold(counted(body, input), 0))
-        case Try(body, handler): return after(2, triedTold(counted(body, input), handler))
+        case First(body):
+            return after(2, firstTold(eachTold(counted(body, input), fn(v) = onward(End, v))))
+        case Sum(body):
+            return after(2, sumTold(eachTold(counted(body, input), fn(v) = onward(End, v)), 0))
+        case Try(body, handler):
+            return after(
+                2, triedTold(eachTold(counted(body, input), fn(v) = onward(End, v)), handler)
+            )
 
 fn quotients(lefts: Told, right: int) -> Told:
     return eachTold(lefts, fn(a) = Told(quotient(a, right), 2))
@@ -130,18 +153,16 @@ fn onward(next: Next, given: int) -> Told:
         case RightIs(right, more):
             return eachTold(Told(quotient(given, right), 1), fn(v) = onward(more.value, v))
 
-fn forward(next: Next, done: Told) -> Told:
-    return eachTold(done, fn(v) = onward(next, v))
-
 fn meaning(task: Task) -> Told:
     decreases size(task), 0
     match task:
-        case Run(program, input, next): return forward(next.value, counted(program, input))
+        case Run(program, input, next):
+            return eachTold(counted(program, input), fn(v) = onward(next.value, v))
         case Give(given, next): return after(1, onward(next.value, given))
-        case Break(why): return Told(Outcome([], Some(why)), 1)
+        case Break(why): return Told(Outcome([], Some(why)), 0)
         case Within(kind, work, next):
             inner = meaningOf(work, len(work))
-            return after(1, forward(next.value, kindTold(kind, inner)))
+            return after(1, eachTold(kindTold(kind, inner), fn(v) = onward(next.value, v)))
 
 fn kindTold(kind: Kind, inner: Told) -> Told:
     match kind:

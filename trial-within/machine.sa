@@ -105,3 +105,279 @@ lemma joinedInTheMiddle(a: Told, b: Told, ended: Told, first: int, second: int):
     )
     joinedIsAssociative(a, b, ended)
     pass
+
+type Answer = Found(value: int) | Finished | Failed(why: int)
+
+fn push(mut work: List[Task], move task: Task):
+    work.push(task)
+
+fn nextOf(mut work: List[Task]) -> Answer:
+    decreases meaningOf(work, len(work)).steps
+    while len(work) > 0:
+        decreases meaningOf(work, len(work)).steps
+        task = work.pop()
+        match move task:
+            case Break(why): return Failed(why)
+            case Give(given, next):
+                if next.value is End:
+                    return Found(given)
+                deliver(mut work, given, next.value)
+            case Run(program, input, next): start(mut work, program, input, next)
+            case Within(kind, inner, next):
+                mut held = inner
+                answer = nextOf(mut held)
+                inside(mut work, kind, held, next, answer)
+    return Finished
+
+fn start(mut work: List[Task], move program: Filter, input: int, move next: Share[Next]):
+    match move program:
+        case Identity: push(mut work, Give(input, next))
+        case Constant(given): push(mut work, Give(given, next))
+        case Fail: push(mut work, Break(input))
+        case Comma(first, second):
+            push(mut work, Run(second, input, next.clone()))
+            push(mut work, Run(first, input, next))
+        case Pipe(first, second): push(mut work, Run(first, input, Share(PipeTo(second, next))))
+        case Divide(left, right):
+            push(mut work, Run(right, input, Share(LeftOf(left, input, next))))
+        case First(body): push(mut work, Within(Only, [Run(body, input, Share(End))], next))
+        case Sum(body): push(mut work, Within(Adding(0), [Run(body, input, Share(End))], next))
+        case Try(body, handler):
+            push(mut work, Within(Guarded(handler), [Run(body, input, Share(End))], next))
+
+fn deliver(mut work: List[Task], given: int, next: Next):
+    match next:
+        case End: pass
+        case PipeTo(second, more): push(mut work, Run(second.clone(), given, more.clone()))
+        case LeftOf(left, input, more):
+            push(mut work, Run(left.clone(), input, Share(RightIs(given, more.clone()))))
+        case RightIs(right, more):
+            if right <= 0:
+                push(mut work, Break(given))
+            else:
+                push(mut work, Give(given // right, more.clone()))
+
+fn inside(
+    mut work: List[Task], move kind: Kind, move inner: List[Task], move next: Share[Next],
+    move answer: Answer
+):
+    match move (kind, answer):
+        case (Only, Found(v)): push(mut work, Give(v, next))
+        case (Only, Finished): pass
+        case (Only, Failed(why)): push(mut work, Break(why))
+        case (Adding(before), Found(v)):
+            push(mut work, Within(Adding(addCut(before, v)), inner, next))
+        case (Adding(before), Finished): push(mut work, Give(before, next))
+        case (Adding(_), Failed(why)): push(mut work, Break(why))
+        case (Guarded(handler), Found(v)):
+            push(mut work, Within(Guarded(handler), inner, next.clone()))
+            push(mut work, Give(v, next))
+        case (Guarded(_), Finished): pass
+        case (Guarded(handler), Failed(why)): push(mut work, Run(handler, why, next))
+
+fn answers(program: Filter, input: int) -> Outcome:
+    ensure result == run(program, input)
+    mut work = [Run(program.clone(), input, Share(End))]
+    mut out: List[int] = []
+    while len(work) > 0:
+        decreases meaningOf(work, len(work)).steps
+        answer = nextOf(mut work)
+        match answer:
+            case Found(v): out.push(v)
+            case Finished: return Outcome(out, None)
+            case Failed(why): return Outcome(out, Some(why))
+    return Outcome(out, None)
+
+lemma followedEmptyLeft(first: Outcome):
+    ensure followed(Outcome([], None), first) == first
+
+lemma followedEmptyRight(first: Outcome):
+    ensure followed(first, Outcome([], None)) == first
+
+lemma followedFailureRight(values: List[int], why: Option[int]):
+    ensure followed(Outcome(values, None), Outcome([], why)) == Outcome(values, why)
+
+lemma followedIsAssociative(first: Outcome, second: Outcome, third: Outcome):
+    ensure followed(followed(first, second), third) == followed(first, followed(second, third))
+    if first.failure is Some:
+        pass
+    elif second.failure is Some:
+        pass
+    else:
+        assert (first.values + second.values) + third.values
+            == first.values + (second.values + third.values)
+
+lemma joinedOutcome(first: Told, second: Told):
+    ensure joined(first, second).outcome == followed(first.outcome, second.outcome)
+    if first.outcome.failure is Some:
+        pass
+    else:
+        pass
+
+lemma afterOutcome(n: int, first: Told):
+    ensure after(n, first).outcome == first.outcome
+
+lemma failingIsNeutral(first: Told):
+    ensure joined(failing(None), first) == first
+    ensure joined(first, failing(None)) == first
+    followedEmptyLeft(first.outcome)
+    followedEmptyRight(first.outcome)
+
+lemma joinedKeepsFailingLeft(first: Told, second: Told):
+    require first.outcome.failure is Some
+    ensure joined(first, second) == first
+
+lemma joinedOfNoFailure(first: Told, second: Told):
+    require first.outcome.failure is None
+    ensure joined(first, second)
+        == Told(followed(first.outcome, second.outcome), first.steps + second.steps)
+
+lemma afterMovesOut(n: int, first: Told, second: Told):
+    ensure joined(after(n, first), second) == after(n, joined(first, second))
+    if first.outcome.failure is Some:
+        assert joined(first, second) == first
+        assert after(n, first).outcome.failure is Some
+        assert joined(after(n, first), second) == after(n, first)
+    else:
+        assert joined(first, second)
+            == Told(followed(first.outcome, second.outcome), first.steps + second.steps)
+        assert after(n, first).outcome.failure is None
+        assert joined(after(n, first), second)
+            == Told(
+                followed(first.outcome, second.outcome), (n + first.steps) + second.steps
+            )
+        assert (n + first.steps) + second.steps == n + (first.steps + second.steps)
+
+lemma afterStepsCovers(n: int, m: int, first: Told):
+    require n >= m
+    ensure covers(after(n, first), after(m, first))
+
+lemma coversIsReflexive(first: Told):
+    ensure covers(first, first)
+
+lemma coversAfter(n: int, first: Told, first2: Told):
+    require covers(first, first2)
+    ensure covers(after(n, first), after(n, first2))
+
+lemma coversJoinedOnLeft(first: Told, first2: Told, second: Told):
+    require covers(first, first2)
+    ensure covers(joined(first, second), joined(first2, second))
+    if first.outcome.failure is Some:
+        assert joined(first, second) == first
+        assert joined(first2, second) == first2
+    else:
+        assert joined(first, second)
+            == Told(followed(first.outcome, second.outcome), first.steps + second.steps)
+        assert joined(first2, second)
+            == Told(followed(first2.outcome, second.outcome), first2.steps + second.steps)
+
+lemma coversJoinedOnRight(second: Told, first: Told, first2: Told):
+    require covers(first, first2)
+    ensure covers(joined(second, first), joined(second, first2))
+    if second.outcome.failure is Some:
+        assert joined(second, first) == second
+        assert joined(second, first2) == second
+    else:
+        assert joined(second, first)
+            == Told(followed(second.outcome, first.outcome), second.steps + first.steps)
+        assert joined(second, first2)
+            == Told(followed(second.outcome, first2.outcome), second.steps + first2.steps)
+
+lemma coversJoinedAfterOne(first: Told, first2: Told, work: Told):
+    require covers(first, after(1, first2))
+    ensure covers(joined(first, work), after(1, joined(first2, work)))
+    coversJoinedOnLeft(first, after(1, first2), work)
+    afterMovesOut(1, first2, work)
+    assert after(1, joined(first2, work)) == joined(after(1, first2), work)
+    coversIsTransitive(joined(first, work), joined(after(1, first2), work), after(1, joined(first2, work)))
+
+lemma coversJoinedTwoAfterOne(first: Told, second: Told, third: Told, work: Told):
+    require covers(first, after(1, joined(second, third)))
+    ensure covers(joined(first, work), after(1, joined(second, joined(third, work))))
+    coversJoinedOnLeft(first, after(1, joined(second, third)), work)
+    afterMovesOut(1, joined(second, third), work)
+    joinedIsAssociative(second, third, work)
+    assert after(1, joined(second, joined(third, work))) == joined(after(1, joined(second, third)), work)
+    coversIsTransitive(
+        joined(first, work),
+        joined(after(1, joined(second, third)), work),
+        after(1, joined(second, joined(third, work)))
+    )
+
+lemma coversDecreases(more: Told, less: Told):
+    require covers(more, after(1, less))
+    ensure less.steps < more.steps
+
+lemma coversAfterOneLess(more: Told, less: Told):
+    require covers(more, after(1, less))
+    ensure covers(more, less)
+
+lemma joinedStepsAreNotNegative(first: Told, second: Told):
+    require first.steps >= 0 and second.steps >= 0
+    ensure joined(first, second).steps >= 0
+    if first.outcome.failure is Some:
+        assert joined(first, second) == first
+
+lemma afterStepsAreNotNegative(n: int, first: Told):
+    require n >= 0 and first.steps >= 0
+    ensure after(n, first).steps >= 0
+
+lemma eachToldAfter(n: int, from: Told, step: fn(int) -> Told):
+    ensure eachTold(after(n, from), step) == after(n, eachTold(from, step))
+    assert after(n, from).outcome == from.outcome
+
+lemma eachToldEnds(values: List[int], n: int):
+    require 0 <= n <= len(values)
+    ensure eachToldFirst(values, n, fn(v) = Told(Outcome([v], None), 0))
+        == Told(Outcome(values[:n], None), n)
+    decreases n
+    if n == 0:
+        pass
+    else:
+        eachToldEnds(values, n - 1)
+        assert values[:n] == values[:n - 1] + [values[n - 1]]
+        failingIsNeutral(Told(Outcome([values[n - 1]], None), 0))
+
+
+
+
+lemma eachToldOne(steps: int, given: int, step: fn(int) -> Told):
+    require steps >= 0
+    ensure eachTold(Told(Outcome([given], None), steps), step) == after(steps + 1, step(given))
+    failingIsNeutral(after(1, step(given)))
+    assert eachToldFirst([given], 1, step) == after(1, step(given))
+    assert eachTold(Told(Outcome([given], None), steps), step)
+        == after(steps, joined(after(1, step(given)), Told(Outcome([], None), 0)))
+    assert joined(after(1, step(given)), Told(Outcome([], None), 0)) == after(1, step(given))
+    assert after(steps, after(1, step(given))) == after(steps + 1, step(given))
+
+lemma eachToldFirstOutcome(values: List[int], n: int, step: fn(int) -> Told, step2: fn(int) -> Outcome):
+    require 0 <= n <= len(values)
+    require all(step(v).outcome == step2(v) for v in values[:n])
+    ensure eachToldFirst(values, n, step).outcome == eachFirst(values, n, step2)
+    decreases n
+    if n == 0:
+        pass
+    else:
+        eachToldFirstOutcome(values, n - 1, step, step2)
+        assert values[n - 1] in values[:n]
+        joinedOutcome(eachToldFirst(values, n - 1, step), after(1, step(values[n - 1])))
+        afterOutcome(1, step(values[n - 1]))
+
+lemma eachToldOutcome(from: Told, other: Outcome, step: fn(int) -> Told, step2: fn(int) -> Outcome):
+    require from.outcome == other
+    require all(step(v).outcome == step2(v) for v in other.values)
+    ensure eachTold(from, step).outcome == each(other, step2)
+    values = from.outcome.values
+    eachToldFirstOutcome(values, len(values), step, step2)
+    joinedOutcome(eachToldFirst(values, len(values), step), failing(from.outcome.failure))
+    followedFailureRight(values, from.outcome.failure)
+
+lemma eachToldStepsAreNotNegative(from: Told, step: fn(int) -> Told):
+    require from.steps >= 0
+    require all(step(v).steps >= 0 for v in from.outcome.values)
+    ensure eachTold(from, step).steps >= 0
+    values = from.outcome.values
+    stepsOfEachFirst(values, len(values), step)
+    joinedStepsAreNotNegative(eachToldFirst(values, len(values), step), failing(from.outcome.failure))
+    afterStepsAreNotNegative(from.steps, joined(eachToldFirst(values, len(values), step), failing(from.outcome.failure)))
