@@ -8,7 +8,7 @@ It is written in [Saru](https://github.com/saru-lang/saru), whose compiler prove
 - each filter ends,
 - nothing outside of the data is read, and no number overflows unnoticed.
 
-That jq gives the same is no proof but [a comparison](tests/compare.py), of 245 commands on 57 inputs each and of jq's own tests.
+That jq gives the same is no proof but [a comparison](tests/compare.py), of 378 commands on 73 inputs each and of jq's own tests.
 
 ## Install
 
@@ -37,16 +37,18 @@ salt, tea
 
 - `.a`, `.[0]`, `.[1:3]`, `.[]`, `..`, `?`, `,`, `|`, `( )`, `[ ]`, `{ }`, texts with `\( )`
 - `+ - * / %`, comparisons, `and`, `or`, `not`, `//`
-- `if`, `try`, `catch`, `error`, `. as $x`, `$x` from `--arg` and `--argjson`
-- `add all any arrays abs ascii_downcase ascii_upcase booleans ceil contains empty endswith explode first flatten floor from_entries fromjson group_by has implode in inside isempty iterables join keys keys_unsorted last length ltrim ltrimstr map max max_by min min_by nth nulls numbers objects range recurse reverse round rtrim rtrimstr scalars select sort sort_by split sqrt startswith strings to_entries tojson tonumber tostring trim type unique unique_by utf8bytelength values with_entries`
+- `=`, `|=`, `+=`, `-=`, `*=`, `/=`, `%=`, `//=`
+- `if`, `try`, `catch`, `error`, `. as $x`, `reduce`, `foreach`, `$x` from `--arg` and `--argjson`
+- `add all any arrays abs ascii_downcase ascii_upcase booleans ceil contains del delpaths empty endswith explode first flatten floor from_entries fromjson getpath group_by has implode in inside isempty iterables join keys keys_unsorted last length limit ltrim ltrimstr map map_values max max_by min min_by nth nulls numbers objects path paths pick range recurse reverse round rtrim rtrimstr scalars select setpath sort sort_by split sqrt startswith strings to_entries tojson tonumber tostring trim type unique unique_by utf8bytelength values with_entries`
 
-Assignments such as `=` and `|=`, `reduce`, `def`, regular expressions, and formats such as `@csv` are not there yet. A filter that uses them is refused.
+`def`, patterns such as `. as [$a]`, regular expressions, and formats such as `@csv` are not there yet. A filter that uses them is refused.
 
 ## Where it differs on purpose
 
 - `NaN` in an input is refused, since it is no JSON.
 - The message for a text that is no JSON is another one.
 - The whole input is read before the first result is written, so jiku cannot follow a stream that goes on.
+- jq stops with an error at values that nest 10,000 levels deep, and jiku goes on.
 - A range has at most 100,000,000 numbers. Inputs nest at most 1000 levels deep, and brackets in a filter about 500.
 
 ## Speed
@@ -62,7 +64,7 @@ Milliseconds and megabytes for 200,000 records in 32 MB, on an Apple silicon Mac
 | `group_by(.owner.login) \| map({login: .[0].owner.login, count: length})` | 1034 ms, 850 MB | 853 ms, 362 MB | 418 ms, 452 MB |
 | `sort_by(.name) \| .[0]` | 807 ms, 748 MB | 829 ms, 374 MB | 427 ms, 443 MB |
 
-Objects that serve as tables with thousands of members are [much slower than in jq](https://github.com/saru-lang/jiku/issues/4).
+Objects that serve as tables with thousands of members are [much slower than in jq](https://github.com/saru-lang/jiku/issues/4). So is a `reduce` that adds to an array or an object one step at a time, since [each step copies it](https://github.com/saru-lang/jiku/issues/1): 10,000 steps take about a second, and 100,000 more than a minute.
 
 ## Development
 

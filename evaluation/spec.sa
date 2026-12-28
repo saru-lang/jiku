@@ -304,10 +304,14 @@ fn partsOf(at: Place) -> Places:
         return Places([], Some(withoutPath(at)))
     match at.given:
         case value.Array(items):
-            found = [Place(at.path + [value.Number(f64(i))], items[i], true) for i in range(len(items))]
+            found = [
+                Place(at.path + [value.Number(f64(i))], items[i], true) for i in range(len(items))
+            ]
             return Places(found, None)
         case value.Object(members):
-            return Places([Place(at.path + [value.String(m.name)], m.value, true) for m in members], None)
+            return Places(
+                [Place(at.path + [value.String(m.name)], m.value, true) for m in members], None
+            )
         case _:
             return Places(
                 [], Some(value.String("Cannot iterate over " + functions.described(at.given)))

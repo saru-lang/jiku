@@ -45,7 +45,7 @@ impl textOf(s: bytes) -> string:
         return string.fromValid(s.clone())
     return ""
 
-pub impl whole(x: f64) -> n: int
+pub impl whole(size: f64) -> n: int
 
 impl sumOfFirst(items: List[value.Value], n: int) -> Result[value.Value, value.Value]:
     if n <= 0 or n > len(items):

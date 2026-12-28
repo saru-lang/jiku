@@ -1,4 +1,4 @@
-pub impl number(digits: string) -> Value:
+pub impl number(digits: bytes) -> Value:
     if isShort(digits) or hasFarExponent(digits):
         return Number(toFloat(digits))
     canonical = canonicalText(decimal(digits))
@@ -221,7 +221,7 @@ impl withoutZeros(digits: bytes) -> bytes:
         n -= 1
     return digits[:n].clone()
 
-pub impl toFloat(digits: string) -> f64:
+pub impl toFloat(digits: bytes) -> f64:
     size = f64.parse(digits)
     if size is Ok:
         return size.value

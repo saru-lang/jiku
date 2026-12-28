@@ -272,6 +272,11 @@ fn index(given: value.Value, key: value.Value) -> Result[value.Value, value.Valu
         case _:
             return failure("Cannot index " + typeName(given) + " with " + described(key))
 
+fn wholeOf(given: value.Value) -> n: int:
+    ensure -largestInt - 1 <= n <= largestInt
+    size = toFloat(given)
+    return 0 if size is None else whole(size.value)
+
 fn startsOf(items: List[value.Value], part: List[value.Value]) -> List[value.Value]:
     return [value.Number(f64(i)) for i in range(len(items)) if isPartAt(items, part, i)]
 
@@ -280,21 +285,16 @@ fn isPartAt(items: List[value.Value], part: List[value.Value], at: int) -> bool:
         and 0 < len(part) <= len(items) - at
         and all(value.order(items[at + j], part[j]) is value.Same for j in range(len(part)))
 
-fn wholeOf(given: value.Value) -> n: int:
-    ensure -largestInt - 1 <= n <= largestInt
-    size = toFloat(given)
-    return 0 if size is None else whole(size.value)
-
 fn hasBounds(bounds: List[value.Member]) -> bool:
     return value.member(bounds, "start") is Some and value.member(bounds, "end") is Some
 
-fn whole(x: f64) -> n: int:
+fn whole(size: f64) -> n: int:
     ensure -largestInt - 1 <= n <= largestInt
-    if f64.isNan(x):
+    if f64.isNan(size):
         return 0
-    if x >= 9223372036854775807.0:
+    if size >= 9223372036854775807.0:
         return largestInt
-    return -largestInt - 1 if x <= -9223372036854775808.0 else clamped(f64.trunc(x))
+    return -largestInt - 1 if size <= -9223372036854775808.0 else clamped(f64.trunc(size))
 
 fn clamped(n: int) -> int:
     return max(-largestInt - 1, min(n, largestInt))

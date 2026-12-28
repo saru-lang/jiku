@@ -770,11 +770,11 @@ fn tokenAt(s: bytes, at: int) -> t: Token:
         return Token(Digits, start, numberEnd(s, start))
     return Token(Sign, start, start + signSize(s, start, len(longSigns)))
 
-fn isLetter(c: int) -> bool:
-    return 'a' <= c <= 'z' or 'A' <= c <= 'Z' or c == '_'
+fn isLetter(byte: int) -> bool:
+    return 'a' <= byte <= 'z' or 'A' <= byte <= 'Z' or byte == '_'
 
-fn isDigit(c: int) -> bool:
-    return '0' <= c <= '9'
+fn isDigit(byte: int) -> bool:
+    return '0' <= byte <= '9'
 
 fn numberEnd(s: bytes, at: int) -> end: int:
     whole = digitsEnd(s, at)

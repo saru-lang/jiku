@@ -15,3 +15,4 @@ try ((reduce range(10001) as $_ ([]; [.])) as $x | [$x, $x] | sort) catch .
 try ((reduce range(10001) as $_ ([]; [.])) as $x | [$x, $x] | unique) catch .
 try ((reduce range(10001) as $_ ({}; {a: .})) as $x | [$x, $x] | sort) catch .
 try ((reduce range(10001) as $_ ({}; {a: .})) as $x | [$x, $x] | unique) catch .
+reduce range(10000) as $_ ({}; {a: .}) as $x | $x * $x | length
