@@ -2,39 +2,8 @@ lemma followedKeepsLeft(first: Outcome, second: Outcome):
     require first.failure is Some
     ensure followed(first, second) == first
 
-lemma tickMovesOut(first: Told, second: Told):
-    ensure joined(tick(first), second) == tick(joined(first, second))
-    tickIsAfterOne(first)
-    afterMovesOut(1, first, second)
-    tickIsAfterOne(joined(first, second))
-
-lemma tickIsAfterOne(first: Told):
-    ensure tick(first) == after(1, first)
-    assert first.steps + 1 == 1 + first.steps
-
-lemma afterMovesOut(n: int, first: Told, second: Told):
-    ensure joined(after(n, first), second) == after(n, joined(first, second))
-    if first.outcome.failure is Some:
-        assert joined(first, second) == first
-    else:
-        assert joined(first, second)
-            == Told(followed(first.outcome, second.outcome), first.steps + second.steps)
-        assert (n + first.steps) + second.steps == n + (first.steps + second.steps)
-
 lemma coversIsReflexive(first: Told):
     ensure covers(first, first)
-
-lemma coversIsTransitive(first: Told, second: Told, third: Told):
-    require covers(first, second) and covers(second, third)
-    ensure covers(first, third)
-
-lemma coversJoinedOnLeft(first: Told, first2: Told, second: Told):
-    require covers(first, first2)
-    ensure covers(joined(first, second), joined(first2, second))
-    if first.outcome.failure is Some:
-        pass
-    else:
-        pass
 
 lemma coversJoinedOnRight(second: Told, first: Told, first2: Told):
     require covers(first, first2)
@@ -195,6 +164,118 @@ lemma joinedStepsAreNotNegative(first: Told, second: Told):
     if first.outcome.failure is Some:
         assert joined(first, second) == first
 
+lemma coversJoinedAfterOne(first: Told, first2: Told, work: Told):
+    require covers(first, tick(first2))
+    ensure covers(joined(first, work), after(1, joined(first2, work)))
+    coversJoinedOnLeft(first, tick(first2), work)
+    tickMovesOut(first2, work)
+    tickIsAfterOne(joined(first2, work))
+    coversIsTransitive(
+        joined(first, work), joined(tick(first2), work), after(1, joined(first2, work))
+    )
+
+lemma coversJoinedOnLeft(first: Told, first2: Told, second: Told):
+    require covers(first, first2)
+    ensure covers(joined(first, second), joined(first2, second))
+    if first.outcome.failure is Some:
+        pass
+    else:
+        pass
+
+lemma tickMovesOut(first: Told, second: Told):
+    ensure joined(tick(first), second) == tick(joined(first, second))
+    tickIsAfterOne(first)
+    afterMovesOut(1, first, second)
+    tickIsAfterOne(joined(first, second))
+
+lemma afterMovesOut(n: int, first: Told, second: Told):
+    ensure joined(after(n, first), second) == after(n, joined(first, second))
+    if first.outcome.failure is Some:
+        assert joined(first, second) == first
+    else:
+        assert joined(first, second)
+            == Told(followed(first.outcome, second.outcome), first.steps + second.steps)
+        assert (n + first.steps) + second.steps == n + (first.steps + second.steps)
+
+lemma tickIsAfterOne(first: Told):
+    ensure tick(first) == after(1, first)
+    assert first.steps + 1 == 1 + first.steps
+
+lemma coversIsTransitive(first: Told, second: Told, third: Told):
+    require covers(first, second) and covers(second, third)
+    ensure covers(first, third)
+
+lemma coversJoinedTwoAfterOne(first: Told, second: Told, third: Told, work: Told):
+    require covers(first, tick(joined(second, third)))
+    ensure covers(joined(first, work), after(1, joined(second, joined(third, work))))
+    coversJoinedOnLeft(first, tick(joined(second, third)), work)
+    tickMovesOut(joined(second, third), work)
+    joinedIsAssociative(second, third, work)
+    tickIsAfterOne(joined(second, joined(third, work)))
+    coversIsTransitive(
+        joined(first, work),
+        joined(tick(joined(second, third)), work),
+        after(1, joined(second, joined(third, work)))
+    )
+
+lemma joinedIsAssociative(first: Told, second: Told, third: Told):
+    ensure joined(joined(first, second), third) == joined(first, joined(second, third))
+    if first.outcome.failure is Some:
+        pass
+    elif second.outcome.failure is Some:
+        assert joined(first, second)
+            == Told(followed(first.outcome, second.outcome), first.steps + second.steps)
+        assert followed(first.outcome, second.outcome).failure is Some
+    else:
+        followedIsAssociative(first.outcome, second.outcome, third.outcome)
+        assert joined(first, second)
+            == Told(followed(first.outcome, second.outcome), first.steps + second.steps)
+        assert followed(first.outcome, second.outcome).failure is None
+
+lemma followedIsAssociative(first: Outcome, second: Outcome, third: Outcome):
+    ensure followed(followed(first, second), third) == followed(first, followed(second, third))
+    if first.failure is Some:
+        pass
+    elif second.failure is Some:
+        pass
+    else:
+        assert (first.values + second.values) + third.values
+            == first.values + (second.values + third.values)
+
+lemma countedEachByCovers(right: int, next: Next, lefts: List[int], n: int):
+    require 0 <= n <= len(lefts)
+    ensure covers(
+        forward(next, countedEachBy(lefts, right, n)),
+        onwardAll(RightIs(right, Share(next)), lefts, n)
+    )
+    decreases n
+    if n == 0:
+        pass
+    else:
+        given = lefts[n - 1]
+        before = countedEachBy(lefts, right, n - 1)
+        step = Told(quotient(given, right), 2)
+        assert countedEachBy(lefts, right, n) == joined(before, step)
+        countedEachByStepsAreNotNegative(lefts, right, n - 1)
+        forwardCoversJoined(next, before, step)
+        countedEachByCovers(right, next, lefts, n - 1)
+        beforeOnward = onwardAll(RightIs(right, Share(next)), lefts, n - 1)
+        coversJoinedOnLeft(forward(next, before), beforeOnward, forward(next, step))
+        assert step == tick(Told(quotient(given, right), 1))
+        forwardTick(next, Told(quotient(given, right), 1))
+        assert forward(next, step) == tick(forward(next, Told(quotient(given, right), 1)))
+        assert tick(forward(next, Told(quotient(given, right), 1)))
+            == tick(onward(RightIs(right, Share(next)), given))
+        middle = joined(forward(next, before), forward(next, step))
+        afterJoin = joined(beforeOnward, forward(next, step))
+        assert afterJoin == onwardAll(RightIs(right, Share(next)), lefts, n)
+        coversIsTransitive(middle, afterJoin, onwardAll(RightIs(right, Share(next)), lefts, n))
+        coversIsTransitive(
+            forward(next, countedEachBy(lefts, right, n)),
+            middle,
+            onwardAll(RightIs(right, Share(next)), lefts, n)
+        )
+
 lemma forwardCoversJoined(next: Next, first: Told, second: Told):
     require second.steps >= 0
     ensure covers(
@@ -288,30 +369,6 @@ lemma onwardAllPrefix(next: Next, first: List[int], second: List[int], n: int):
         assert first[:n - 1] == first[:n][:n - 1] and second[:n - 1] == second[:n][:n - 1]
         onwardAllPrefix(next, first, second, n - 1)
 
-lemma joinedIsAssociative(first: Told, second: Told, third: Told):
-    ensure joined(joined(first, second), third) == joined(first, joined(second, third))
-    if first.outcome.failure is Some:
-        pass
-    elif second.outcome.failure is Some:
-        assert joined(first, second)
-            == Told(followed(first.outcome, second.outcome), first.steps + second.steps)
-        assert followed(first.outcome, second.outcome).failure is Some
-    else:
-        followedIsAssociative(first.outcome, second.outcome, third.outcome)
-        assert joined(first, second)
-            == Told(followed(first.outcome, second.outcome), first.steps + second.steps)
-        assert followed(first.outcome, second.outcome).failure is None
-
-lemma followedIsAssociative(first: Outcome, second: Outcome, third: Outcome):
-    ensure followed(followed(first, second), third) == followed(first, followed(second, third))
-    if first.failure is Some:
-        pass
-    elif second.failure is Some:
-        pass
-    else:
-        assert (first.values + second.values) + third.values
-            == first.values + (second.values + third.values)
-
 lemma joinedOfNoFailure(first: Told, second: Told):
     require first.outcome.failure is None
     ensure joined(first, second)
@@ -338,6 +395,234 @@ lemma followedEmptyRight(first: Outcome):
 lemma afterStepsCovers(n: int, m: int, first: Told):
     require n >= m
     ensure covers(after(n, first), after(m, first))
+
+lemma forwardTick(next: Next, told: Told):
+    ensure forward(next, tick(told)) == tick(forward(next, told))
+
+lemma identityMeaningCovers(input: int, next: Share[Next]):
+    ensure covers(meaning(Run(Identity, input, next)), tick(meaning(Give(input, next))))
+    forwardOne(next.value, input)
+    assert counted(Identity, input) == Told(Outcome([input], None), 1)
+    assert meaning(Give(input, next)) == tick(onward(next.value, input))
+
+lemma forwardOne(next: Next, given: int):
+    ensure forward(next, Told(Outcome([given], None), 1)) == tick(tick(onward(next, given)))
+    onwardAllOne(next, given)
+    failingIsNeutral(onwardAll(next, [given], 1))
+    tickIsAfterOne(tick(onward(next, given)))
+    assert forward(next, Told(Outcome([given], None), 1)) == after(1, onwardAll(next, [given], 1))
+
+lemma onwardAllOne(next: Next, given: int):
+    ensure onwardAll(next, [given], 1) == tick(onward(next, given))
+    failingIsNeutral(tick(onward(next, given)))
+    assert onwardAll(next, [given], 0) == failing(None)
+    assert onwardAll(next, [given], 1)
+        == joined(onwardAll(next, [given], 0), tick(onward(next, given)))
+
+lemma constantMeaningCovers(given: int, input: int, next: Share[Next]):
+    ensure covers(meaning(Run(Constant(given), input, next)), tick(meaning(Give(given, next))))
+    forwardOne(next.value, given)
+    assert counted(Constant(given), input) == Told(Outcome([given], None), 1)
+    assert meaning(Give(given, next)) == tick(onward(next.value, given))
+
+lemma failMeaningCovers(input: int, next: Share[Next]):
+    ensure covers(meaning(Run(Fail, input, next)), tick(meaning(Break(input))))
+    assert counted(Fail, input) == Told(Outcome([], Some(input)), 2)
+    assert onwardAll(next.value, [], 0) == failing(None)
+    failingIsNeutral(failing(Some(input)))
+    assert forward(next.value, Told(Outcome([], Some(input)), 2)) == tick(meaning(Break(input)))
+
+lemma commaMeaningCovers(first: Filter, second: Filter, input: int, next: Share[Next]):
+    ensure covers(
+        meaning(Run(Comma(first, second), input, next)),
+        tick(joined(meaning(Run(first, input, next)), meaning(Run(second, input, next))))
+    )
+    firstFound = counted(first, input)
+    secondFound = counted(second, input)
+    assert counted(Comma(first, second), input) == tick(joined(firstFound, secondFound))
+    countedStepsAreNotNegative(second, input)
+    forwardTick(next.value, joined(firstFound, secondFound))
+    forwardCoversJoined(next.value, firstFound, secondFound)
+    coversTick(
+        forward(next.value, joined(firstFound, secondFound)),
+        joined(forward(next.value, firstFound), forward(next.value, secondFound))
+    )
+
+lemma coversTick(first: Told, first2: Told):
+    require covers(first, first2)
+    ensure covers(tick(first), tick(first2))
+
+lemma pipeMeaningCovers(first: Filter, second: Filter, input: int, next: Share[Next]):
+    ensure covers(
+        meaning(Run(Pipe(first, second), input, next)),
+        tick(meaning(Run(first, input, Share(PipeTo(second, next)))))
+    )
+    found = counted(first, input)
+    each = countedThrough(second, found.outcome.values, len(found.outcome.values))
+    inside = joined(each, failing(found.outcome.failure))
+    assert counted(Pipe(first, second), input) == tick(after(found.steps, inside))
+    assert meaning(Run(Pipe(first, second), input, next))
+        == forward(next.value, tick(after(found.steps, inside)))
+    forwardTick(next.value, after(found.steps, inside))
+    forwardAfter(found.steps, next.value, inside)
+    assert forward(next.value, after(found.steps, inside))
+        == after(found.steps, forward(next.value, inside))
+    forwardCoversJoined(next.value, each, failing(found.outcome.failure))
+    forwardFailing(next.value, found.outcome.failure)
+    forwardCoversPipeTo(second, next.value, found.outcome.values, len(found.outcome.values))
+    tail = onwardAll(
+        PipeTo(second, Share(next.value)), found.outcome.values, len(found.outcome.values)
+    )
+    coversJoinedOnLeft(forward(next.value, each), tail, failing(found.outcome.failure))
+    assert PipeTo(second, next) == PipeTo(second, Share(next.value))
+    inner = forward(next.value, inside)
+    middle = joined(forward(next.value, each), failing(found.outcome.failure))
+    other = joined(tail, failing(found.outcome.failure))
+    coversAfter(found.steps, inner, middle)
+    coversAfter(found.steps, middle, other)
+    coversIsTransitive(
+        after(found.steps, inner), after(found.steps, middle), after(found.steps, other)
+    )
+    coversTick(after(found.steps, inner), after(found.steps, other))
+    assert tail == onwardAll(PipeTo(second, next), found.outcome.values, len(found.outcome.values))
+    assert tick(after(found.steps, other))
+        == tick(meaning(Run(first, input, Share(PipeTo(second, next)))))
+    coversIsTransitive(
+        meaning(Run(Pipe(first, second), input, next)),
+        tick(after(found.steps, inner)),
+        tick(after(found.steps, other))
+    )
+
+lemma forwardAfter(n: int, next: Next, told: Told):
+    ensure forward(next, after(n, told)) == after(n, forward(next, told))
+
+lemma forwardFailing(next: Next, why: Option[int]):
+    ensure forward(next, failing(why)) == failing(why)
+    if why is Some:
+        assert joined(failing(None), failing(why)) == failing(why)
+    else:
+        assert joined(failing(None), failing(why)) == failing(why)
+
+lemma forwardCoversPipeTo(second: Filter, next: Next, values: List[int], n: int):
+    require 0 <= n <= len(values)
+    ensure covers(
+        forward(next, countedThrough(second, values, n)),
+        onwardAll(PipeTo(second, Share(next)), values, n)
+    )
+    decreases n
+    if n == 0:
+        pass
+    else:
+        given = values[n - 1]
+        before = countedThrough(second, values, n - 1)
+        step = tick(counted(second, given))
+        assert countedThrough(second, values, n) == joined(before, step)
+        countedThroughStepsAreNotNegative(second, values, n - 1)
+        countedStepsAreNotNegative(second, given)
+        tickStepsAreNotNegative(counted(second, given))
+        forwardCoversJoined(next, before, step)
+        forwardCoversPipeTo(second, next, values, n - 1)
+        beforeOnward = onwardAll(PipeTo(second, Share(next)), values, n - 1)
+        coversJoinedOnLeft(forward(next, before), beforeOnward, forward(next, step))
+        forwardTick(next, counted(second, given))
+        assert forward(next, step) == tick(forward(next, counted(second, given)))
+        assert tick(forward(next, counted(second, given)))
+            == tick(onward(PipeTo(second, Share(next)), given))
+        middle = joined(forward(next, before), forward(next, step))
+        afterJoin = joined(beforeOnward, forward(next, step))
+        assert afterJoin == onwardAll(PipeTo(second, Share(next)), values, n)
+        coversIsTransitive(middle, afterJoin, onwardAll(PipeTo(second, Share(next)), values, n))
+        coversIsTransitive(
+            forward(next, countedThrough(second, values, n)),
+            middle,
+            onwardAll(PipeTo(second, Share(next)), values, n)
+        )
+
+lemma coversAfter(n: int, first: Told, first2: Told):
+    require covers(first, first2)
+    ensure covers(after(n, first), after(n, first2))
+
+lemma divideMeaningCovers(left: Filter, right: Filter, input: int, next: Share[Next]):
+    ensure covers(
+        meaning(Run(Divide(left, right), input, next)),
+        tick(meaning(Run(right, input, Share(LeftOf(left, input, next)))))
+    )
+    found = counted(right, input)
+    lefts = counted(left, input)
+    each = countedQuotients(lefts, found.outcome.values, len(found.outcome.values))
+    inside = joined(each, failing(found.outcome.failure))
+    assert counted(Divide(left, right), input) == tick(after(found.steps, inside))
+    assert meaning(Run(Divide(left, right), input, next))
+        == forward(next.value, tick(after(found.steps, inside)))
+    forwardTick(next.value, after(found.steps, inside))
+    forwardAfter(found.steps, next.value, inside)
+    assert forward(next.value, after(found.steps, inside))
+        == after(found.steps, forward(next.value, inside))
+    forwardCoversJoined(next.value, each, failing(found.outcome.failure))
+    forwardFailing(next.value, found.outcome.failure)
+    countedQuotientsCovers(left, input, next.value, found.outcome.values, len(found.outcome.values))
+    tail = onwardAll(
+        LeftOf(left, input, Share(next.value)), found.outcome.values, len(found.outcome.values)
+    )
+    coversJoinedOnLeft(forward(next.value, each), tail, failing(found.outcome.failure))
+    assert LeftOf(left, input, next) == LeftOf(left, input, Share(next.value))
+    inner = forward(next.value, inside)
+    middle = joined(forward(next.value, each), failing(found.outcome.failure))
+    other = joined(tail, failing(found.outcome.failure))
+    coversAfter(found.steps, inner, middle)
+    coversAfter(found.steps, middle, other)
+    coversIsTransitive(
+        after(found.steps, inner), after(found.steps, middle), after(found.steps, other)
+    )
+    coversTick(after(found.steps, inner), after(found.steps, other))
+    assert tail
+        == onwardAll(LeftOf(left, input, next), found.outcome.values, len(found.outcome.values))
+    assert tick(after(found.steps, other))
+        == tick(meaning(Run(right, input, Share(LeftOf(left, input, next)))))
+    coversIsTransitive(
+        meaning(Run(Divide(left, right), input, next)),
+        tick(after(found.steps, inner)),
+        tick(after(found.steps, other))
+    )
+
+lemma countedQuotientsCovers(left: Filter, input: int, next: Next, rights: List[int], n: int):
+    require 0 <= n <= len(rights)
+    ensure covers(
+        forward(next, countedQuotients(counted(left, input), rights, n)),
+        onwardAll(LeftOf(left, input, Share(next)), rights, n)
+    )
+    decreases n
+    if n == 0:
+        pass
+    else:
+        given = rights[n - 1]
+        lefts = counted(left, input)
+        before = countedQuotients(lefts, rights, n - 1)
+        step = tick(countedQuotientsBy(lefts, given))
+        assert countedQuotients(lefts, rights, n) == joined(before, step)
+        countedQuotientsStepsAreNotNegative(lefts, rights, n - 1)
+        countedStepsAreNotNegative(left, input)
+        countedQuotientsByStepsAreNotNegative(lefts, given)
+        tickStepsAreNotNegative(countedQuotientsBy(lefts, given))
+        forwardCoversJoined(next, before, step)
+        countedQuotientsCovers(left, input, next, rights, n - 1)
+        beforeOnward = onwardAll(LeftOf(left, input, Share(next)), rights, n - 1)
+        coversJoinedOnLeft(forward(next, before), beforeOnward, forward(next, step))
+        forwardTick(next, countedQuotientsBy(lefts, given))
+        assert forward(next, step) == tick(forward(next, countedQuotientsBy(lefts, given)))
+        assert tick(forward(next, countedQuotientsBy(lefts, given)))
+            == tick(onward(LeftOf(left, input, Share(next)), given))
+        middle = joined(forward(next, before), forward(next, step))
+        afterJoin = joined(beforeOnward, forward(next, step))
+        assert afterJoin == onwardAll(LeftOf(left, input, Share(next)), rights, n)
+        coversIsTransitive(
+            middle, afterJoin, onwardAll(LeftOf(left, input, Share(next)), rights, n)
+        )
+        coversIsTransitive(
+            forward(next, countedQuotients(counted(left, input), rights, n)),
+            middle,
+            onwardAll(LeftOf(left, input, Share(next)), rights, n)
+        )
 
 lemma joinedOutcome(first: Told, second: Told):
     ensure joined(first, second).outcome == followed(first.outcome, second.outcome)
