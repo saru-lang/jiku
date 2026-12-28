@@ -1,5 +1,9 @@
 pub impl order(a: Value, b: Value) -> Order:
     decreases size(a) + size(b), 1, 0
+    if a is Number and b is Number:
+        return orderOfFloats(a.size, b.size)
+    if a is String and b is String:
+        return orderOfBytes(a.text, b.text)
     if rank(a) != rank(b):
         return orderOfKinds(a, b)
     match (a, b):
@@ -56,12 +60,13 @@ pub impl sortedNames(members: Map[string, Value]) -> List[string]:
 
 impl orderOfBytes(a: bytes, b: bytes) -> Order:
     mut i = 0
-    while i < len(a) and i < len(b) and a[i] == b[i]:
-        invariant 0 <= i and i <= len(a) and i <= len(b)
+    n = min(len(a), len(b))
+    while i < n and a[i] == b[i]:
+        invariant 0 <= i and i <= n
         invariant orderOfBytesFrom(a, b, 0) == orderOfBytesFrom(a, b, i)
-        decreases len(a) - i
+        decreases n - i
         i += 1
-    if i < len(a) and i < len(b):
+    if i < n:
         return orderOfSizes(a[i], b[i])
     return orderOfSizes(len(a), len(b))
 

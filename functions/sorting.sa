@@ -1,132 +1,304 @@
 use value
 
 impl inOrder(items: List[value.Value]) -> List[value.Value]:
-    return [e.item.clone() for e in sortedEntries(items, items)]
+    places = sortedPlaces(
+        items, [Entry(items[i], items[i]) for i in range(len(items))], 0, len(items)
+    )
+    proof:
+        entries = [Entry(items[i], items[i]) for i in range(len(items))]
+        assert [entries[p] for p in places] == sortedByKey(entries)
+        assert sortedEntries(items, items) == sortedByKey(entries)
+        assert [items[p] for p in places] == [entries[p].item for p in places]
+        assert [e.item for e in sortedByKey(entries)] == [entries[p].item for p in places]
+    return [items[p].clone() for p in places]
 
-impl sortedEntries(items: List[value.Value], by: List[value.Value]) -> List[Entry]:
-    return sortedByKey(
-        [Entry(by[i].clone(), items[i].clone()) for i in range(min(len(items), len(by)))]
+fn sortedPlaces(
+    keys: List[value.Value], ghost entries: List[Entry], from: int, to: int
+) -> List[int]:
+    require 0 <= from <= to <= len(entries)
+    require len(entries) <= len(keys)
+    require all(entries[i].key == keys[i] for i in range(len(entries)))
+    ensure all(from <= p < to for p in result)
+    ensure [entries[p] for p in result] == sortedByKey(entries[from:to])
+    decreases to - from
+    if to - from <= 1:
+        return [from] if from < to else []
+    half = from + (to - from) // 2
+    return mergedPlaces(
+        keys,
+        entries,
+        sortedPlaces(keys, entries, from, half),
+        sortedPlaces(keys, entries, half, to)
     )
 
-impl sortedByKey(move entries: List[Entry]) -> List[Entry]:
-    decreases len(entries)
-    half = len(entries) // 2
-    if half <= 0:
-        return entries
-    mut source = entries
-    mut left: List[Entry] = []
-    mut right: List[Entry] = []
-    mut i = 0
-    while i < half:
-        invariant left == entries[:i]
-        invariant i <= half
-        invariant len(source) == len(entries)
-        invariant all(source[k] == entries[k] for k in range(i, len(source)))
-        decreases half - i
-        proof:
-            assert source[i] == entries[i]
-            replaceTail(source, i, Entry(value.Null, value.Null))
-        taken = source[i].replace(Entry(value.Null, value.Null))
-        left.push(taken)
-        i += 1
-    mut j = half
-    while j < len(source):
-        invariant right == entries[half:j]
-        invariant half <= j
-        invariant j <= len(source)
-        invariant len(source) == len(entries)
-        invariant all(source[k] == entries[k] for k in range(j, len(source)))
-        decreases len(source) - j
-        proof:
-            assert source[j] == entries[j]
-            replaceTail(source, j, Entry(value.Null, value.Null))
-        taken = source[j].replace(Entry(value.Null, value.Null))
-        right.push(taken)
-        j += 1
-    return merged(sortedByKey(left), sortedByKey(right))
-
-lemma replaceTail(a: List[Entry], i: int, e: Entry):
-    require 0 <= i < len(a)
-    ensure set(a, i, e)[i + 1:] == a[i + 1:]
-    pass
-
-impl merged(move a: List[Entry], move b: List[Entry]) -> List[Entry]:
-    mut left = a
-    mut right = b
-    mut out: List[Entry] = []
+fn mergedPlaces(
+    keys: List[value.Value], ghost entries: List[Entry], move left: List[int], move right: List[int]
+) -> List[int]:
+    require all(0 <= p < len(entries) for p in left) and all(0 <= p < len(entries) for p in right)
+    require len(entries) <= len(keys)
+    require all(entries[i].key == keys[i] for i in range(len(entries)))
+    ensure [entries[p] for p in result]
+        == merged([entries[p] for p in left], [entries[p] for p in right])
+    ensure all(p in left + right for p in result)
+    mut out: List[int] = []
     mut i = 0
     mut j = 0
     while i < len(left) or j < len(right):
-        invariant out + merged(left[i:], right[j:]) == merged(a, b)
+        invariant [entries[p] for p in out]
+                + merged([entries[p] for p in left[i:]], [entries[p] for p in right[j:]])
+            == merged([entries[p] for p in left], [entries[p] for p in right])
         invariant i <= len(left) and j <= len(right)
+        invariant 0 <= i and 0 <= j
+        invariant all(p in left + right for p in out)
         decreases len(left) - i + len(right) - j
         if i < len(left) and j < len(right):
-            if value.order(right[j].key, left[i].key) is value.Before:
+            if value.order(keys[right[j]], keys[left[i]]) is value.Before:
                 proof:
-                    mergedTakesRight(left, right, i, j)
-                    replaceTail(right, j, Entry(value.Null, value.Null))
-                taken = right[j].replace(Entry(value.Null, value.Null))
-                out.push(taken)
+                    placesTakesRight(keys, entries, left, right, i, j)
+                    placesPushed(entries, out, right[j])
+                    pushedStaysIn(left + right, out, right[j])
+                    assert [entries[p] for p in out + [right[j]]]
+                            + merged(
+                                [entries[p] for p in left[i:]], [entries[p] for p in right[j + 1:]]
+                            )
+                        == merged([entries[p] for p in left], [entries[p] for p in right])
+                out.push(right[j])
                 j += 1
             else:
                 proof:
-                    mergedTakesLeft(left, right, i, j)
-                    replaceTail(left, i, Entry(value.Null, value.Null))
-                taken = left[i].replace(Entry(value.Null, value.Null))
-                out.push(taken)
+                    placesTakesLeft(keys, entries, left, right, i, j)
+                    placesPushed(entries, out, left[i])
+                    pushedStaysIn(left + right, out, left[i])
+                    assert [entries[p] for p in out + [left[i]]]
+                            + merged(
+                                [entries[p] for p in left[i + 1:]], [entries[p] for p in right[j:]]
+                            )
+                        == merged([entries[p] for p in left], [entries[p] for p in right])
+                out.push(left[i])
                 i += 1
         elif i < len(left):
             proof:
-                replaceTail(left, i, Entry(value.Null, value.Null))
-            taken = left[i].replace(Entry(value.Null, value.Null))
-            out.push(taken)
+                placesPushed(entries, out, left[i])
+                placesHead(entries, left, i)
+                placesTail(entries, left, i)
+                placesEmpty(entries, right, j)
+                assert j >= len(right)
+                assert [entries[p] for p in right[j:]] == []
+                assert [entries[p] for p in left[i:]]
+                    == [entries[left[i]]] + [entries[p] for p in left[i + 1:]]
+                assert [entries[p] for p in out + [left[i]]]
+                    == [entries[p] for p in out] + [entries[left[i]]]
+                mergedRightEmpty([entries[p] for p in left[i:]], [entries[p] for p in right[j:]])
+                assert merged([entries[p] for p in left[i:]], [entries[p] for p in right[j:]])
+                    == [entries[p] for p in left[i:]]
+                pushedStaysIn(left + right, out, left[i])
+                assert [entries[p] for p in out + [left[i]]]
+                        + merged(
+                            [entries[p] for p in left[i + 1:]], [entries[p] for p in right[j:]]
+                        )
+                    == merged([entries[p] for p in left], [entries[p] for p in right])
+            out.push(left[i])
             i += 1
         else:
             proof:
-                replaceTail(right, j, Entry(value.Null, value.Null))
-            taken = right[j].replace(Entry(value.Null, value.Null))
-            out.push(taken)
+                placesPushed(entries, out, right[j])
+                placesHead(entries, right, j)
+                placesTail(entries, right, j)
+                placesEmpty(entries, left, i)
+                assert i >= len(left)
+                assert [entries[p] for p in left[i:]] == []
+                assert [entries[p] for p in right[j:]]
+                    == [entries[right[j]]] + [entries[p] for p in right[j + 1:]]
+                assert [entries[p] for p in out + [right[j]]]
+                    == [entries[p] for p in out] + [entries[right[j]]]
+                mergedLeftEmpty([entries[p] for p in left[i:]], [entries[p] for p in right[j:]])
+                assert merged([entries[p] for p in left[i:]], [entries[p] for p in right[j:]])
+                    == [entries[p] for p in right[j:]]
+                pushedStaysIn(left + right, out, right[j])
+                assert [entries[p] for p in out + [right[j]]]
+                        + merged(
+                            [entries[p] for p in left[i:]], [entries[p] for p in right[j + 1:]]
+                        )
+                    == merged([entries[p] for p in left], [entries[p] for p in right])
+            out.push(right[j])
             j += 1
     return out
 
-lemma mergedTakesRight(a: List[Entry], b: List[Entry], i: int, j: int):
-    require 0 <= i and i < len(a) and 0 <= j and j < len(b)
-    require value.order(b[j].key, a[i].key) is value.Before
-    ensure merged(a[i:], b[j:]) == [b[j]] + merged(a[i:], b[j + 1:])
+lemma placesTakesRight(
+    keys: List[value.Value],
+    ghost entries: List[Entry],
+    left: List[int],
+    right: List[int],
+    i: int,
+    j: int
+):
+    require 0 <= i < len(left) and 0 <= j < len(right)
+    require all(0 <= p < len(entries) for p in left) and all(0 <= p < len(entries) for p in right)
+    require value.order(keys[right[j]], keys[left[i]]) is value.Before
+    require len(entries) <= len(keys)
+    require all(entries[k].key == keys[k] for k in range(len(entries)))
+    ensure merged([entries[p] for p in left[i:]], [entries[p] for p in right[j:]])
+        == [entries[right[j]]]
+            + merged([entries[p] for p in left[i:]], [entries[p] for p in right[j + 1:]])
+    placesHead(entries, right, j)
+    placesTail(entries, right, j)
+    placesHead(entries, left, i)
+
+lemma placesPushed(entries: List[Entry], places: List[int], p: int):
+    ensure [entries[q] for q in places + [p]] == [entries[q] for q in places] + [entries[p]]
     pass
 
-lemma mergedTakesLeft(a: List[Entry], b: List[Entry], i: int, j: int):
-    require 0 <= i and i < len(a) and 0 <= j and j < len(b)
-    require not value.order(b[j].key, a[i].key) is value.Before
-    ensure merged(a[i:], b[j:]) == [a[i]] + merged(a[i + 1:], b[j:])
+lemma pushedStaysIn(places: List[int], out: List[int], p: int):
+    require all(q in places for q in out) and p in places
+    ensure all(q in places for q in out + [p])
+    pass
+
+lemma placesTakesLeft(
+    keys: List[value.Value],
+    ghost entries: List[Entry],
+    left: List[int],
+    right: List[int],
+    i: int,
+    j: int
+):
+    require 0 <= i < len(left) and 0 <= j < len(right)
+    require all(0 <= p < len(entries) for p in left) and all(0 <= p < len(entries) for p in right)
+    require not value.order(keys[right[j]], keys[left[i]]) is value.Before
+    require len(entries) <= len(keys)
+    require all(entries[k].key == keys[k] for k in range(len(entries)))
+    ensure merged([entries[p] for p in left[i:]], [entries[p] for p in right[j:]])
+        == [entries[left[i]]]
+            + merged([entries[p] for p in left[i + 1:]], [entries[p] for p in right[j:]])
+    placesHead(entries, right, j)
+    placesHead(entries, left, i)
+    placesTail(entries, left, i)
+
+lemma placesHead(entries: List[Entry], places: List[int], k: int):
+    require 0 <= k < len(places)
+    ensure [entries[p] for p in places[k:]][0] == entries[places[k]]
+    pass
+
+lemma placesTail(entries: List[Entry], places: List[int], k: int):
+    require 0 <= k < len(places)
+    ensure [entries[p] for p in places[k:]][1:] == [entries[p] for p in places[k + 1:]]
+    pass
+
+lemma placesEmpty(entries: List[Entry], places: List[int], k: int):
+    require k >= len(places)
+    ensure [entries[p] for p in places[k:]] == []
+    pass
+
+lemma mergedRightEmpty(a: List[Entry], b: List[Entry]):
+    require len(b) == 0
+    ensure merged(a, b) == a
+    pass
+
+lemma mergedLeftEmpty(a: List[Entry], b: List[Entry]):
+    require len(a) == 0
+    ensure merged(a, b) == b
     pass
 
 impl unique(given: value.Value) -> Result[value.Value, value.Value]:
     match given:
         case value.Array(items):
-            return Ok(
-                value.Array(
-                    value.Items.of(
-                        [
-                            g[0].item.clone()
-                            for g in groups(sortedEntries(items.list(), items.list()))
-                        ]
-                    )
-                )
+            values = items.list()
+            found = sortedPlaces(
+                values, [Entry(values[i], values[i]) for i in range(len(values))], 0, len(values)
             )
+            grouped = groupPlaces(
+                values, [Entry(values[i], values[i]) for i in range(len(values))], found
+            )
+            proof:
+                entries = [Entry(values[i], values[i]) for i in range(len(values))]
+                assert [entries[p] for p in found] == sortedByKey(entries)
+                assert sortedEntries(values, values) == sortedByKey(entries)
+                assert [[entries[p] for p in g] for g in grouped] == groups(sortedByKey(entries))
+                assert [values[g[0]] for g in grouped] == [entries[g[0]].item for g in grouped]
+            return Ok(value.Array(value.Items.of([values[g[0]].clone() for g in grouped])))
         case _: return failure(described(given) + " cannot be sorted, as it is not an array")
 
-impl groups(entries: List[Entry]) -> found: List[List[Entry]]:
-    mut found: List[List[Entry]] = []
-    for i in range(len(entries)):
-        invariant found == groups(entries[:i])
-        if i > 0
-                and len(found) > 0
-                and value.order(entries[i - 1].key, entries[i].key) is value.Same:
-            found[len(found) - 1].push(entries[i].clone())
+fn groupPlaces(
+    keys: List[value.Value], ghost entries: List[Entry], places: List[int]
+) -> List[List[int]]:
+    require all(0 <= p < len(entries) for p in places)
+    require len(entries) <= len(keys)
+    require all(entries[i].key == keys[i] for i in range(len(entries)))
+    ensure [[entries[p] for p in g] for g in result] == groups([entries[p] for p in places])
+    ensure all(0 < len(g) and all(0 <= p < len(entries) for p in g) for g in result)
+    if len(places) == 0:
+        return []
+    mut found: List[List[int]] = []
+    mut current: List[int] = [places[0]]
+    for i in range(1, len(places)):
+        invariant [[entries[p] for p in g] for g in found] + [[entries[p] for p in current]]
+            == groups([entries[p] for p in places[:i]])
+        invariant all(0 < len(g) and all(0 <= p < len(entries) for p in g) for g in found)
+        invariant 0 < len(current) and all(0 <= p < len(entries) for p in current)
+        if value.order(keys[places[i - 1]], keys[places[i]]) is value.Same:
+            proof:
+                assert [entries[p] for p in places[:i + 1]]
+                    == [entries[p] for p in places[:i]] + [entries[places[i]]]
+                assert value.order(entries[places[i - 1]].key, entries[places[i]].key) is value.Same
+                groupsAppendSame([entries[p] for p in places[:i]], entries[places[i]])
+                groupPushed(entries, current, places[i])
+                assert [[entries[p] for p in g] for g in found]
+                        + [[entries[p] for p in current] + [entries[places[i]]]]
+                    == groups([entries[p] for p in places[:i + 1]])
+            current.push(places[i])
         else:
-            found.push([entries[i].clone()])
+            proof:
+                assert [entries[p] for p in places[:i + 1]]
+                    == [entries[p] for p in places[:i]] + [entries[places[i]]]
+                assert i == 1 or not value.order(keys[places[i - 1]], keys[places[i]]) is value.Same
+                assert i == 1
+                    or not value.order(
+                        entries[places[i - 1]].key, entries[places[i]].key
+                    ) is value.Same
+                groupsAppendOther([entries[p] for p in places[:i]], entries[places[i]])
+                groupsAdded(entries, found, current)
+                assert [[entries[p] for p in g] for g in found + [current]] + [[entries[places[i]]]]
+                    == groups([entries[p] for p in places[:i + 1]])
+            found.push(current)
+            proof:
+                assert [[entries[p] for p in g] for g in found] + [[entries[places[i]]]]
+                    == groups([entries[p] for p in places[:i + 1]])
+                assert all(0 < len(g) and all(0 <= p < len(entries) for p in g) for g in found)
+            current = [places[i]]
+    proof:
+        groupsAdded(entries, found, current)
+        assert [[entries[p] for p in g] for g in found + [current]]
+            == [[entries[p] for p in g] for g in found] + [[entries[p] for p in current]]
+    found.push(current)
     return found
+
+lemma groupsAppendSame(entries: List[Entry], e: Entry):
+    require len(entries) > 0
+    require value.order(entries[len(entries) - 1].key, e.key) is value.Same
+    ensure groups(entries + [e])
+        == groups(entries)[:len(groups(entries)) - 1]
+            + [groups(entries)[len(groups(entries)) - 1] + [e]]
+    groupsNotEmpty(entries)
+    pass
+
+lemma groupsNotEmpty(entries: List[Entry]):
+    require len(entries) > 0
+    ensure len(groups(entries)) > 0
+    decreases len(entries)
+    pass
+
+lemma groupPushed(entries: List[Entry], g: List[int], q: int):
+    ensure [entries[p] for p in g + [q]] == [entries[p] for p in g] + [entries[q]]
+    pass
+
+lemma groupsAppendOther(entries: List[Entry], e: Entry):
+    require len(entries) == 0 or not value.order(entries[len(entries) - 1].key, e.key) is value.Same
+    ensure groups(entries + [e]) == groups(entries) + [[e]]
+    pass
+
+lemma groupsAdded(entries: List[Entry], found: List[List[int]], h: List[int]):
+    ensure [[entries[p] for p in g] for g in found + [h]]
+        == [[entries[p] for p in g] for g in found] + [[entries[p] for p in h]]
+    pass
 
 impl leastBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
     match given:
@@ -191,61 +363,99 @@ impl sortBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Va
         case value.Array(items):
             match by:
                 case value.Array(found):
-                    return Ok(
-                        value.Array(
-                            value.Items.of(
-                                itemsOfEntries(sortedEntries(items.list(), found.list()))
-                            )
-                        )
+                    values = items.list()
+                    keys = found.list()
+                    places = sortedPlaces(
+                        keys,
+                        [Entry(keys[i], values[i]) for i in range(min(len(values), len(keys)))],
+                        0,
+                        min(len(values), len(keys))
                     )
+                    proof:
+                        entries = [
+                            Entry(keys[i], values[i]) for i in range(min(len(values), len(keys)))
+                        ]
+                        assert [entries[p] for p in places] == sortedByKey(entries)
+                        assert sortedEntries(values, keys) == sortedByKey(entries)
+                        assert [values[p] for p in places] == [entries[p].item for p in places]
+                        assert [e.item for e in sortedByKey(entries)]
+                            == [entries[p].item for p in places]
+                    return Ok(value.Array(value.Items.of([values[p].clone() for p in places])))
                 case _: return refused(given, by, "sorted, as they are not both arrays")
         case _: return refused(given, by, "sorted, as they are not both arrays")
-
-fn itemsOfEntries(move entries: List[Entry]) -> items: List[value.Value]:
-    ensure items == [e.item for e in entries]
-    mut out: List[value.Value] = []
-    for i, entry in move entries:
-        invariant out == [entries[j].item for j in range(i)]
-        out.push(entry.item)
-    return out
 
 impl groupBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
     match given:
         case value.Array(items):
             match by:
                 case value.Array(found):
+                    values = items.list()
+                    keys = found.list()
+                    places = sortedPlaces(
+                        keys,
+                        [Entry(keys[i], values[i]) for i in range(min(len(values), len(keys)))],
+                        0,
+                        min(len(values), len(keys))
+                    )
+                    grouped = groupPlaces(
+                        keys,
+                        [Entry(keys[i], values[i]) for i in range(min(len(values), len(keys)))],
+                        places
+                    )
+                    proof:
+                        entries = [
+                            Entry(keys[i], values[i]) for i in range(min(len(values), len(keys)))
+                        ]
+                        assert [entries[p] for p in places] == sortedByKey(entries)
+                        assert sortedEntries(values, keys) == sortedByKey(entries)
+                        entryGroups = [[entries[p] for p in g] for g in grouped]
+                        assert entryGroups == groups(sortedByKey(entries))
+                        assert all(
+                            value.Array(value.Items.of([values[p] for p in grouped[j]]))
+                                == value.Array(value.Items.of([e.item for e in entryGroups[j]]))
+                            for j in range(len(grouped))
+                        )
                     return Ok(
                         value.Array(
                             value.Items.of(
-                                groupsOfItems(groups(sortedEntries(items.list(), found.list())))
+                                [
+                                    value.Array(value.Items.of([values[p].clone() for p in g]))
+                                    for g in grouped
+                                ]
                             )
                         )
                     )
                 case _: return refused(given, by, "sorted, as they are not both arrays")
         case _: return refused(given, by, "sorted, as they are not both arrays")
 
-fn groupsOfItems(move groups: List[List[Entry]]) -> List[value.Value]:
-    ensure result == [value.Array(value.Items.of([e.item for e in g])) for g in groups]
-    mut out: List[value.Value] = []
-    for i, group in move groups:
-        invariant out == [value.Array(value.Items.of([e.item for e in g])) for g in groups[:i]]
-        out.push(value.Array(value.Items.of(itemsOfEntries(group))))
-    return out
-
 impl uniqueBy(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
     match given:
         case value.Array(items):
             match by:
                 case value.Array(found):
-                    return Ok(
-                        value.Array(
-                            value.Items.of(
-                                [
-                                    g[0].item.clone()
-                                    for g in groups(sortedEntries(items.list(), found.list()))
-                                ]
-                            )
-                        )
+                    values = items.list()
+                    keys = found.list()
+                    places = sortedPlaces(
+                        keys,
+                        [Entry(keys[i], values[i]) for i in range(min(len(values), len(keys)))],
+                        0,
+                        min(len(values), len(keys))
                     )
+                    grouped = groupPlaces(
+                        keys,
+                        [Entry(keys[i], values[i]) for i in range(min(len(values), len(keys)))],
+                        places
+                    )
+                    proof:
+                        entries = [
+                            Entry(keys[i], values[i]) for i in range(min(len(values), len(keys)))
+                        ]
+                        assert [entries[p] for p in places] == sortedByKey(entries)
+                        assert sortedEntries(values, keys) == sortedByKey(entries)
+                        assert [[entries[p] for p in g] for g in grouped]
+                            == groups(sortedByKey(entries))
+                        assert [values[g[0]] for g in grouped]
+                            == [entries[g[0]].item for g in grouped]
+                    return Ok(value.Array(value.Items.of([values[g[0]].clone() for g in grouped])))
                 case _: return refused(given, by, "sorted, as they are not both arrays")
         case _: return refused(given, by, "sorted, as they are not both arrays")

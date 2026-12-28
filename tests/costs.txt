@@ -37,3 +37,9 @@
 2000	-	reduce range(N) as $i ({}; .["\($i % 10)"] += [$i])
 2000	-	reduce range(N) as $i ({a: ""}; .a += "abc")	saru-lang/saru#522
 2000	-	reduce range(N) as $i ({a: {b: [[]]}}; .a.b[0] |= . + [$i])
+2000	[range(N) | {id: ., name: "gamma \(. * 7919 % 9973) alpha", price: (. * 31 % 100000 / 100), tags: ["a", "b", "c"], active: (. % 2 == 0), owner: {login: "beta\(. % 97)", email: null}}]	.
+2000	[range(N) | {id: ., name: "gamma \(. * 7919 % 9973) alpha", price: (. * 31 % 100000 / 100), tags: ["a", "b", "c"], active: (. % 2 == 0), owner: {login: "beta\(. % 97)", email: null}}]	.[].owner.login
+2000	[range(N) | {id: ., name: "gamma \(. * 7919 % 9973) alpha", price: (. * 31 % 100000 / 100), tags: ["a", "b", "c"], active: (. % 2 == 0), owner: {login: "beta\(. % 97)", email: null}}]	map(select(.active)) | length
+2000	[range(N) | {id: ., name: "gamma \(. * 7919 % 9973) alpha", price: (. * 31 % 100000 / 100), tags: ["a", "b", "c"], active: (. % 2 == 0), owner: {login: "beta\(. % 97)", email: null}}]	map(.price) | add
+2000	[range(N) | {id: ., name: "gamma \(. * 7919 % 9973) alpha", price: (. * 31 % 100000 / 100), tags: ["a", "b", "c"], active: (. % 2 == 0), owner: {login: "beta\(. % 97)", email: null}}]	group_by(.owner.login) | map({login: .[0].owner.login, count: length})
+2000	[range(N) | {id: ., name: "gamma \(. * 7919 % 9973) alpha", price: (. * 31 % 100000 / 100), tags: ["a", "b", "c"], active: (. % 2 == 0), owner: {login: "beta\(. % 97)", email: null}}]	sort_by(.name) | .[0]
