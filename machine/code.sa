@@ -1,0 +1,102 @@
+use filter
+use value
+
+type Code = Same
+    | Fixed(value: value.Value)
+    | Local(at: int)
+    | Nothing
+    | Then(first: Share[Code], second: Share[Code])
+    | Both(first: Share[Code], second: Share[Code])
+    | Other(first: Share[Code], second: Share[Code])
+    | Calc(function: filter.Binary, left: Share[Code], right: Share[Code], isSimple: bool)
+    | Unary(function: filter.Unary, from: Share[Code], isSimple: bool)
+    | Choice(condition: Share[Code], then: Share[Code], otherwise: Share[Code], isSimple: bool)
+    | Let(source: Share[Code], body: Share[Code])
+    | Define(body: Share[Code], count: int, rest: Share[Code])
+    | Invoke(at: int, arguments: List[Share[Code]])
+    | OnlyFirst(body: Share[Code])
+    | Taken(count: Share[Code], body: Share[Code])
+    | Gathered(body: Share[Code])
+    | Each(from: Share[Code])
+    | Numbers(from: Share[Code], to: Share[Code], step: Share[Code])
+    | Folded(source: Share[Code], start: Share[Code], update: Share[Code])
+    | Unknown
+
+fn isSimple(code: Code) -> bool:
+    match code:
+        case Same | Fixed(_) | Local(_): return true
+        case Calc(_, _, _, simple): return simple
+        case Unary(_, _, simple): return simple
+        case _: return false
+
+fn compiled(program: filter.Filter, names: List[string]) -> Share[Code]:
+    decreases size(program), 1
+    return Share(codeOf(program, names))
+
+fn codeOf(program: filter.Filter, names: List[string]) -> Code:
+    decreases size(program), 0
+    match program:
+        case filter.Identity: return Same
+        case filter.Nothing: return Nothing
+        case filter.Constant(given): return Fixed(given.clone())
+        case filter.Variable(name): return Local(placeOf(names, f"${name}"))
+        case filter.Pipe(first, second):
+            return Then(compiled(first, names), compiled(second.whole(), names))
+        case filter.Comma(first, second):
+            return Both(compiled(first, names), compiled(second.whole(), names))
+        case filter.Alternative(first, second):
+            return Other(compiled(first, names), compiled(second.whole(), names))
+        case filter.Binary(function, left, right):
+            a = codeOf(left, names)
+            b = codeOf(right, names)
+            simple = isSimple(a) and isSimple(b)
+            return Calc(function.clone(), Share(a), Share(b), simple)
+        case filter.Unary(function, from):
+            a = codeOf(from, names)
+            simple = isSimple(a)
+            return Unary(function.clone(), Share(a), simple)
+        case filter.If(condition, then, otherwise):
+            a = codeOf(condition, names)
+            simple = isSimple(a)
+            return Choice(
+                Share(a), compiled(then.whole(), names), compiled(otherwise.whole(), names), simple
+            )
+        case filter.Bind(source, name, body):
+            mut more = names.clone()
+            more.push(f"${name}")
+            return Let(compiled(source, names), compiled(body.whole(), more))
+        case filter.Define(title, parameters, body, rest):
+            mut more = names.clone()
+            more.push(title.clone())
+            mut within = more.clone()
+            for parameter in parameters:
+                within.push(parameter.clone())
+            return Define(
+                compiled(body.whole(), within), len(parameters), compiled(rest.whole(), more)
+            )
+        case filter.Call(title, arguments):
+            mut codes: List[Share[Code]] = []
+            for argument in arguments:
+                codes.push(compiled(argument.whole(), names))
+            return Invoke(placeOf(names, title), codes)
+        case filter.First(body): return OnlyFirst(compiled(body, names))
+        case filter.Limit(count, body): return Taken(compiled(count, names), compiled(body, names))
+        case filter.Collect(body): return Gathered(compiled(body, names))
+        case filter.Iterate(from): return Each(compiled(from, names))
+        case filter.Range(from, to, step):
+            return Numbers(compiled(from, names), compiled(to, names), compiled(step, names))
+        case filter.Reduce(source, name, start, update):
+            mut more = names.clone()
+            more.push(f"${name}")
+            return Folded(compiled(source, names), compiled(start, names), compiled(update, more))
+        case _: return Unknown
+
+fn placeOf(names: List[string], name: string) -> int:
+    mut at = 0
+    while at < len(names):
+        invariant 0 <= at
+        decreases len(names) - at
+        if names[len(names) - 1 - at] == name:
+            return at
+        at += 1
+    return at

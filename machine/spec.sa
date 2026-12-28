@@ -1,0 +1,6 @@
+use evaluation
+use filter
+use value
+
+fn outcomeOf(program: filter.Filter, input: value.Value) -> found: evaluation.Outcome:
+    ensure true

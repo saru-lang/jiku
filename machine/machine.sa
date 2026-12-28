@@ -1,0 +1,300 @@
+use evaluation
+use filter
+use functions
+use value
+
+type Env = Bottom
+    | Held(value: value.Value, rest: Share[Env])
+    | Named(code: Share[Code], count: int, rest: Share[Env])
+    | Passed(code: Share[Code], env: Share[Env], rest: Share[Env])
+
+type Next = End
+    | PipeTo(code: Share[Code], env: Share[Env], next: Share[Next])
+    | LeftOf(
+        function: filter.Binary,
+        left: Share[Code],
+        input: value.Value,
+        env: Share[Env],
+        next: Share[Next]
+    )
+    | RightIs(function: filter.Binary, right: value.Value, next: Share[Next])
+    | UnaryOf(function: filter.Unary, next: Share[Next])
+    | Pick(
+        then: Share[Code],
+        otherwise: Share[Code],
+        input: value.Value,
+        env: Share[Env],
+        next: Share[Next]
+    )
+    | BindTo(body: Share[Code], input: value.Value, env: Share[Env], next: Share[Next])
+    | Spread(next: Share[Next])
+
+type Task = Run(code: Share[Code], input: value.Value, env: Share[Env], next: Share[Next])
+    | Give(value: value.Value, next: Share[Next])
+    | Count(at: f64, end: f64, by: f64, next: Share[Next])
+    | Items(items: List[value.Value], at: int, next: Share[Next])
+    | Limited(left: int, inner: List[Task], next: Share[Next])
+    | Broken(why: value.Value)
+
+type Answer = Found(value: value.Value) | Finished | Failed(why: value.Value)
+
+pub impl outcomeOf(program: filter.Filter, move input: value.Value) -> evaluation.Outcome:
+    code = compiled(program, [])
+    mut work = [Run(code, input, Share(Bottom), Share(End))]
+    mut values: List[value.Value] = []
+    for _ in range(1_000_000_000):
+        answer = nextOf(mut work, 1000)
+        match move answer:
+            case Found(given): values.push(given)
+            case Finished: return evaluation.Outcome(values, None)
+            case Failed(why): return evaluation.Outcome(values, Some(why))
+    return evaluation.Outcome(values, None)
+
+fn nextOf(mut work: List[Task], depth: int) -> Answer:
+    decreases depth, 1
+    if depth <= 0:
+        return Failed(value.String("Too many nested calls"))
+    for _ in range(1_000_000_000_000):
+        if len(work) == 0:
+            return Finished
+        task = work.pop()
+        match move task:
+            case Broken(why):
+                work.clear()
+                return Failed(why)
+            case Give(given, next):
+                if next.value is End:
+                    return Found(given)
+                deliver(mut work, given, next)
+            case Count(at, end, by, next):
+                if by > 0.0 and at < end or by < 0.0 and at > end:
+                    work.push(Count(at + by, end, by, next.clone()))
+                    work.push(Give(value.Number(at), next))
+            case Items(items, at, next):
+                if 0 <= at and at < len(items):
+                    mut rest = items
+                    given = rest[at].replace(value.Null)
+                    if at + 1 < len(rest):
+                        work.push(Items(rest, at + 1, next.clone()))
+                    work.push(Give(given, next))
+            case Limited(left, inner, next):
+                if left > 0:
+                    mut within = inner
+                    answer = nextOf(mut within, depth - 1)
+                    match move answer:
+                        case Finished: pass
+                        case Failed(why): work.push(Broken(why))
+                        case Found(given):
+                            if left > 1:
+                                work.push(Limited(left - 1, within, next.clone()))
+                            work.push(Give(given, next))
+            case Run(code, input, env, next): start(mut work, code, input, env, next, depth)
+    return Finished
+
+fn deliver(mut work: List[Task], move given: value.Value, next: Share[Next]):
+    match next.value:
+        case End: work.push(Give(given, next.clone()))
+        case PipeTo(code, env, more): work.push(Run(code.clone(), given, env.clone(), more.clone()))
+        case LeftOf(function, left, input, env, more):
+            after = Share(RightIs(function.clone(), given, more.clone()))
+            work.push(Run(left.clone(), input.clone(), env.clone(), after))
+        case RightIs(function, right, more):
+            push(mut work, calculated(function, given, right), more)
+        case UnaryOf(function, more): push(mut work, functions.unary(function, given), more)
+        case Pick(then, otherwise, input, env, more):
+            if functions.isTrue(given):
+                work.push(Run(then.clone(), input.clone(), env.clone(), more.clone()))
+            else:
+                work.push(Run(otherwise.clone(), input.clone(), env.clone(), more.clone()))
+        case BindTo(body, input, env, more):
+            work.push(
+                Run(body.clone(), input.clone(), Share(Held(given, env.clone())), more.clone())
+            )
+        case Spread(more):
+            match move given:
+                case value.Array(items): work.push(Items(items.taken(), 0, more.clone()))
+                case value.Object(members):
+                    work.push(Items(members.map().values(), 0, more.clone()))
+                case _: work.push(Broken(value.String("Cannot iterate")))
+
+fn push(mut work: List[Task], move made: Result[value.Value, value.Value], next: Share[Next]):
+    match move made:
+        case Ok(given): work.push(Give(given, next.clone()))
+        case Err(why): work.push(Broken(why))
+
+fn calculated(
+    function: filter.Binary, move left: value.Value, right: value.Value
+) -> Result[value.Value, value.Value]:
+    if function is filter.Plus:
+        return functions.plus(left, right)
+    return functions.binary(function, left, right)
+
+fn start(
+    mut work: List[Task],
+    code: Share[Code],
+    move input: value.Value,
+    move env: Share[Env],
+    move next: Share[Next],
+    depth: int
+):
+    require 1 <= depth
+    decreases depth, 0
+    match code.value:
+        case Same: work.push(Give(input, next))
+        case Nothing: pass
+        case Fixed(given): work.push(Give(given.clone(), next))
+        case Local(at): work.push(Give(local(env, at), next))
+        case Then(first, second):
+            after = Share(PipeTo(second.clone(), env.clone(), next))
+            work.push(Run(first.clone(), input, env, after))
+        case Both(first, second):
+            work.push(Run(second.clone(), input.clone(), env.clone(), next.clone()))
+            work.push(Run(first.clone(), input, env, next))
+        case Calc(function, left, right, simple):
+            if simple:
+                push(mut work, simply(code.value, input, env), next)
+            else:
+                after = Share(
+                    LeftOf(function.clone(), left.clone(), input.clone(), env.clone(), next)
+                )
+                work.push(Run(right.clone(), input, env, after))
+        case Unary(function, from, simple):
+            if simple:
+                push(mut work, simply(code.value, input, env), next)
+            else:
+                work.push(Run(from.clone(), input, env, Share(UnaryOf(function.clone(), next))))
+        case Choice(condition, then, otherwise, simple):
+            if simple:
+                match move simply(condition.value, input.clone(), env):
+                    case Err(why): work.push(Broken(why))
+                    case Ok(given):
+                        if functions.isTrue(given):
+                            work.push(Run(then.clone(), input, env, next))
+                        else:
+                            work.push(Run(otherwise.clone(), input, env, next))
+            else:
+                after = Share(
+                    Pick(then.clone(), otherwise.clone(), input.clone(), env.clone(), next)
+                )
+                work.push(Run(condition.clone(), input, env, after))
+        case Let(source, body):
+            after = Share(BindTo(body.clone(), input.clone(), env.clone(), next))
+            work.push(Run(source.clone(), input, env, after))
+        case Define(body, count, rest):
+            work.push(Run(rest.clone(), input, Share(Named(body.clone(), count, env)), next))
+        case Invoke(at, arguments): invoke(mut work, at, arguments, input, env, next)
+        case OnlyFirst(body):
+            work.push(Limited(1, [Run(body.clone(), input, env, Share(End))], next))
+        case Taken(count, body):
+            match move simply(count.value, input.clone(), env):
+                case Err(why): work.push(Broken(why))
+                case Ok(given):
+                    n = functions.whole(given.size) if given is value.Number else 0
+                    work.push(Limited(n, [Run(body.clone(), input, env, Share(End))], next))
+        case Gathered(body):
+            mut inner = [Run(body.clone(), input, env, Share(End))]
+            match move gathered(mut inner, depth - 1):
+                case Err(why): work.push(Broken(why))
+                case Ok(values): work.push(Give(value.Array(value.Items.of(values)), next))
+        case Each(from): work.push(Run(from.clone(), input, env, Share(Spread(next))))
+        case Numbers(from, to, step):
+            a = number(simply(from.value, input.clone(), env))
+            b = number(simply(to.value, input.clone(), env))
+            c = number(simply(step.value, input, env))
+            work.push(Count(a, b, c, next))
+        case Folded(source, first, update):
+            mut inner = [Run(source.clone(), input.clone(), env.clone(), Share(End))]
+            match move simply(first.value, input, env):
+                case Err(why): work.push(Broken(why))
+                case Ok(state):
+                    made = folded(mut inner, state, update, env, depth - 1)
+                    push(mut work, made, next)
+        case Other(_, _) | Unknown: work.push(Broken(value.String("not in the trial")))
+
+fn local(env: Share[Env], at: int) -> value.Value:
+    found = entry(env, at)
+    match found.value:
+        case Held(given, _): return given.clone()
+        case _: return value.Null
+
+fn entry(env: Share[Env], at: int) -> Share[Env]:
+    decreases at
+    if at <= 0:
+        return env.clone()
+    match env.value:
+        case Bottom: return env.clone()
+        case Held(_, rest) | Named(_, _, rest) | Passed(_, _, rest): return entry(rest, at - 1)
+
+fn simply(code: Code, move input: value.Value, env: Share[Env]) -> Result[value.Value, value.Value]:
+    decreases size(code)
+    match code:
+        case Same: return Ok(input)
+        case Fixed(given): return Ok(given.clone())
+        case Local(at): return Ok(local(env, at))
+        case Calc(function, left, right, _):
+            if right.value is Fixed:
+                return calculated(function, try simply(left.value, input, env), right.value.value)
+            b = try simply(right.value, input.clone(), env)
+            a = try simply(left.value, input, env)
+            return calculated(function, a, b)
+        case Unary(function, from, _):
+            return functions.unary(function, try simply(from.value, input, env))
+        case _: return Err(value.String("not simple"))
+
+fn invoke(
+    mut work: List[Task],
+    at: int,
+    arguments: List[Share[Code]],
+    move input: value.Value,
+    env: Share[Env],
+    move next: Share[Next]
+):
+    found = entry(env, at)
+    match found.value:
+        case Named(body, _, _):
+            mut inner = found.clone()
+            for argument in arguments:
+                inner = Share(Passed(argument.clone(), env.clone(), inner))
+            work.push(Run(body.clone(), input, inner, next))
+        case Passed(body, home, _): work.push(Run(body.clone(), input, home.clone(), next))
+        case _: work.push(Broken(value.String("no function")))
+
+fn gathered(mut work: List[Task], depth: int) -> Result[List[value.Value], value.Value]:
+    decreases depth, 2
+    mut values: List[value.Value] = []
+    for _ in range(1_000_000_000):
+        match move nextOf(mut work, depth):
+            case Found(given): values.push(given)
+            case Finished: return Ok(values)
+            case Failed(why): return Err(why)
+    return Ok(values)
+
+fn number(given: Result[value.Value, value.Value]) -> f64:
+    return given.value.size if given is Ok and given.value is value.Number else 0.0
+
+fn folded(
+    mut work: List[Task], move first: value.Value, update: Share[Code], env: Share[Env], depth: int
+) -> Result[value.Value, value.Value]:
+    decreases depth, 3
+    mut state = first
+    for _ in range(1_000_000_000):
+        match move nextOf(mut work, depth):
+            case Finished: return Ok(state)
+            case Failed(why): return Err(why)
+            case Found(given):
+                home = Share(Held(given, env.clone()))
+                before = state.replace(value.Null)
+                if isSimple(update.value):
+                    match move simply(update.value, before, home):
+                        case Err(why): return Err(why)
+                        case Ok(made): state = made
+                else:
+                    mut inner = [Run(update.clone(), before, home, Share(End))]
+                    match move gathered(mut inner, depth):
+                        case Err(why): return Err(why)
+                        case Ok(values):
+                            mut whole = values
+                            state = value.Null
+                            if len(whole) > 0:
+                                state = whole.pop()
+    return Ok(state)
