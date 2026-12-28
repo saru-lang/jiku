@@ -63,14 +63,14 @@ Milliseconds and megabytes for 200,000 records in 32 MB, on an Apple silicon Mac
 
 | Filter | jiku | jq | jaq |
 | --- | --- | --- | --- |
-| `.` | 172 ms, 330 MB | 1111 ms, 353 MB | 349 ms, 411 MB |
-| `.[].owner.login` | 154 ms, 257 MB | 471 ms, 340 MB | 267 ms, 411 MB |
-| `map(select(.active)) \| length` | 147 ms, 251 MB | 503 ms, 342 MB | 256 ms, 414 MB |
-| `map(.price) \| add` | 137 ms, 257 MB | 492 ms, 350 MB | 247 ms, 418 MB |
-| `group_by(.owner.login) \| map({login: .[0].owner.login, count: length})` | 303 ms, 315 MB | 854 ms, 367 MB | 412 ms, 452 MB |
-| `sort_by(.name) \| .[0]` | 285 ms, 316 MB | 813 ms, 365 MB | 403 ms, 443 MB |
+| `.` | 166 ms, 343 MB | 978 ms, 353 MB | 348 ms, 411 MB |
+| `.[].owner.login` | 148 ms, 276 MB | 464 ms, 343 MB | 267 ms, 411 MB |
+| `map(select(.active)) \| length` | 144 ms, 264 MB | 496 ms, 349 MB | 252 ms, 414 MB |
+| `map(.price) \| add` | 134 ms, 270 MB | 494 ms, 355 MB | 245 ms, 418 MB |
+| `group_by(.owner.login) \| map({login: .[0].owner.login, count: length})` | 325 ms, 328 MB | 854 ms, 362 MB | 413 ms, 452 MB |
+| `sort_by(.name) \| .[0]` | 311 ms, 329 MB | 832 ms, 373 MB | 416 ms, 443 MB |
 
-jiku loses where a long text grows by a few letters at each step of a `reduce`, since each step copies it: to add three letters 30,000 times takes 30 ms, and jq less than 5 ms.
+jiku loses where a function calls itself: `[1 | until(. > 1000000; . + 1)]` takes twice the instructions of jq. `first` and `limit` stop a filter that never ends, but later than jq: `first(1 | recurse(. + 1) | select(. > 100000))` takes 1 s, and jq less than 0.1 s. It loses too where a long text grows by a few letters at each step of a `reduce`, since each step copies it: to add three letters 30,000 times takes 30 ms, and jq less than 5 ms.
 
 ## Development
 
