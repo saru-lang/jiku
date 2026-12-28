@@ -159,6 +159,11 @@ fn triedTold(found: Told, handler: Filter) -> Told:
         return Told(found.outcome, steps)
     return joined(Told(Outcome(values, None), steps), counted(handler, found.outcome.failure.value))
 
+fn innerOf(task: Task) -> List[Task]:
+    match task:
+        case Within(_, work, _): return work.clone()
+        case _: return []
+
 fn meaning(task: Task) -> Told:
     decreases size(task), 0
     match task:

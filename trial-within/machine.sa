@@ -111,70 +111,6 @@ type Answer = Found(value: int) | Finished | Failed(why: int)
 fn push(mut work: List[Task], move task: Task):
     work.push(task)
 
-fn nextOf(mut work: List[Task]) -> Answer:
-    decreases meaningOf(work, len(work)).steps
-    while len(work) > 0:
-        decreases meaningOf(work, len(work)).steps
-        task = work.pop()
-        match move task:
-            case Break(why): return Failed(why)
-            case Give(given, next):
-                if next.value is End:
-                    return Found(given)
-                deliver(mut work, given, next.value)
-            case Run(program, input, next): start(mut work, program, input, next)
-            case Within(kind, inner, next):
-                mut held = inner
-                answer = nextOf(mut held)
-                inside(mut work, kind, held, next, answer)
-    return Finished
-
-fn start(mut work: List[Task], move program: Filter, input: int, move next: Share[Next]):
-    match move program:
-        case Identity: push(mut work, Give(input, next))
-        case Constant(given): push(mut work, Give(given, next))
-        case Fail: push(mut work, Break(input))
-        case Comma(first, second):
-            push(mut work, Run(second, input, next.clone()))
-            push(mut work, Run(first, input, next))
-        case Pipe(first, second): push(mut work, Run(first, input, Share(PipeTo(second, next))))
-        case Divide(left, right):
-            push(mut work, Run(right, input, Share(LeftOf(left, input, next))))
-        case First(body): push(mut work, Within(Only, [Run(body, input, Share(End))], next))
-        case Sum(body): push(mut work, Within(Adding(0), [Run(body, input, Share(End))], next))
-        case Try(body, handler):
-            push(mut work, Within(Guarded(handler), [Run(body, input, Share(End))], next))
-
-fn deliver(mut work: List[Task], given: int, next: Next):
-    match next:
-        case End: pass
-        case PipeTo(second, more): push(mut work, Run(second.clone(), given, more.clone()))
-        case LeftOf(left, input, more):
-            push(mut work, Run(left.clone(), input, Share(RightIs(given, more.clone()))))
-        case RightIs(right, more):
-            if right <= 0:
-                push(mut work, Break(given))
-            else:
-                push(mut work, Give(given // right, more.clone()))
-
-fn inside(
-    mut work: List[Task], move kind: Kind, move inner: List[Task], move next: Share[Next],
-    move answer: Answer
-):
-    match move (kind, answer):
-        case (Only, Found(v)): push(mut work, Give(v, next))
-        case (Only, Finished): pass
-        case (Only, Failed(why)): push(mut work, Break(why))
-        case (Adding(before), Found(v)):
-            push(mut work, Within(Adding(addCut(before, v)), inner, next))
-        case (Adding(before), Finished): push(mut work, Give(before, next))
-        case (Adding(_), Failed(why)): push(mut work, Break(why))
-        case (Guarded(handler), Found(v)):
-            push(mut work, Within(Guarded(handler), inner, next.clone()))
-            push(mut work, Give(v, next))
-        case (Guarded(_), Finished): pass
-        case (Guarded(handler), Failed(why)): push(mut work, Run(handler, why, next))
-
 fn answers(program: Filter, input: int) -> Outcome:
     ensure result == run(program, input)
     mut work = [Run(program.clone(), input, Share(End))]
@@ -656,3 +592,149 @@ lemma meaningOfStepsAreNotNegative(work: List[Task], n: int):
         meaningStepsAreNotNegative(work[n - 1])
         meaningOfStepsAreNotNegative(work, n - 1)
         joinedStepsAreNotNegative(meaning(work[n - 1]), meaningOf(work, n - 1))
+
+lemma joinedKeepsLeft(first: Told, second: Told):
+    require second.steps >= 0
+    ensure joined(first, second).steps >= first.steps
+    if first.outcome.failure is Some:
+        assert joined(first, second) == first
+
+lemma eachToldKeeps(from: Told, step: fn(int) -> Told):
+    require all(step(v).steps >= 0 for v in from.outcome.values)
+    ensure eachTold(from, step).steps >= from.steps
+    values = from.outcome.values
+    stepsOfEachFirst(values, len(values), step)
+    joinedStepsAreNotNegative(eachToldFirst(values, len(values), step), failing(from.outcome.failure))
+
+lemma kindToldKeeps(kind: Kind, inner: Told):
+    ensure kindTold(kind, inner).steps >= inner.steps
+    match kind:
+        case Only: pass
+        case Adding(_): pass
+        case Guarded(handler):
+            if inner.outcome.failure is Some:
+                countedStepsAreNotNegative(handler, inner.outcome.failure.value)
+                joinedKeepsLeft(
+                    Told(Outcome(inner.outcome.values, None), inner.steps + 2 * len(inner.outcome.values)),
+                    counted(handler, inner.outcome.failure.value)
+                )
+
+lemma meaningWithinIsMore(kind: Kind, work: List[Task], next: Share[Next]):
+    ensure meaning(Within(kind, work, next)).steps >= 1 + meaningOf(work, len(work)).steps
+    inner = meaningOf(work, len(work))
+    kindToldKeeps(kind, inner)
+    onwardStepsAll(
+        next.value, kindTold(kind, inner).outcome.values, len(kindTold(kind, inner).outcome.values)
+    )
+    eachToldKeeps(kindTold(kind, inner), fn(v) = onward(next.value, v))
+
+lemma withinIsFewer(work: List[Task], kind: Kind, inner: List[Task], next: Share[Next]):
+    require len(work) > 0 and work[len(work) - 1] == Within(kind, inner, next)
+    ensure meaningOf(inner, len(inner)).steps < meaningOf(work, len(work)).steps
+    meaningOfStepsAreNotNegative(work, len(work) - 1)
+    joinedKeepsLeft(meaning(work[len(work) - 1]), meaningOf(work, len(work) - 1))
+    meaningWithinIsMore(kind, inner, next)
+    assert meaningOf(work, len(work))
+        == joined(meaning(work[len(work) - 1]), meaningOf(work, len(work) - 1))
+
+fn start(mut work: List[Task], move program: Filter, input: int, move next: Share[Next]):
+    match move program:
+        case Identity: push(mut work, Give(input, next))
+        case Constant(given): push(mut work, Give(given, next))
+        case Fail: push(mut work, Break(input))
+        case Comma(first, second):
+            push(mut work, Run(second, input, next.clone()))
+            push(mut work, Run(first, input, next))
+        case Pipe(first, second): push(mut work, Run(first, input, Share(PipeTo(second, next))))
+        case Divide(left, right):
+            push(mut work, Run(right, input, Share(LeftOf(left, input, next))))
+        case First(body): push(mut work, Within(Only, [Run(body, input, Share(End))], next))
+        case Sum(body): push(mut work, Within(Adding(0), [Run(body, input, Share(End))], next))
+        case Try(body, handler):
+            push(mut work, Within(Guarded(handler), [Run(body, input, Share(End))], next))
+
+fn deliver(mut work: List[Task], given: int, next: Next):
+    match next:
+        case End: pass
+        case PipeTo(second, more): push(mut work, Run(second.clone(), given, more.clone()))
+        case LeftOf(left, input, more):
+            push(mut work, Run(left.clone(), input, Share(RightIs(given, more.clone()))))
+        case RightIs(right, more):
+            if right <= 0:
+                push(mut work, Break(given))
+            else:
+                push(mut work, Give(given // right, more.clone()))
+
+fn peekInner(work: List[Task]) -> List[Task]:
+    require len(work) > 0 and work[len(work) - 1] is Within
+    ensure meaningOf(result, len(result)).steps < meaningOf(work, len(work)).steps
+    match work[len(work) - 1]:
+        case Within(kind, inner, next):
+            proof:
+                withinIsFewer(work, kind, inner, next)
+            return inner.clone()
+        case _: return []
+
+fn step(mut work: List[Task]) -> Answer:
+    require len(work) > 0 and work[len(work) - 1] is not Within
+    ensure result is Finished implies covers(meaningOf(old(work), len(old(work))), after(1, meaningOf(work, len(work))))
+    ensure result is Finished implies meaningOf(work, len(work)).steps < meaningOf(old(work), len(old(work))).steps
+    ensure result is Found implies covers(meaningOf(old(work), len(old(work))), after(1, joined(Told(Outcome([result.value], None), 0), meaningOf(work, len(work)))))
+    ensure result is Failed implies meaningOf(old(work), len(old(work))).outcome == Outcome([], Some(result.why))
+    task = work.pop()
+    match move task:
+        case Break(why): return Failed(why)
+        case Give(given, next):
+            if next.value is End:
+                return Found(given)
+            deliver(mut work, given, next.value)
+        case Run(program, input, next): start(mut work, program, input, next)
+        case Within(_, _, _): pass
+    return Finished
+
+fn inside(
+    mut work: List[Task], move kind: Kind, move inner: List[Task], move held: List[Task],
+    move next: Share[Next], move answer: Answer
+):
+    require answer is Found implies covers(
+        meaningOf(inner, len(inner)),
+        after(1, joined(Told(Outcome([answer.value], None), 0), meaningOf(held, len(held))))
+    )
+    require answer is Finished implies meaningOf(inner, len(inner)).outcome == Outcome([], None)
+    require answer is Failed implies meaningOf(inner, len(inner)).outcome == Outcome([], Some(answer.why))
+    ensure meaningOf(work, len(work)).steps
+        < joined(meaning(Within(kind, inner, next)), meaningOf(old(work), len(old(work)))).steps
+    match move (kind, answer):
+        case (Only, Found(v)): push(mut work, Give(v, next))
+        case (Only, Finished): pass
+        case (Only, Failed(why)): push(mut work, Break(why))
+        case (Adding(before), Found(v)):
+            push(mut work, Within(Adding(addCut(before, v)), held, next))
+        case (Adding(before), Finished): push(mut work, Give(before, next))
+        case (Adding(_), Failed(why)): push(mut work, Break(why))
+        case (Guarded(handler), Found(v)):
+            push(mut work, Within(Guarded(handler), held, next.clone()))
+            push(mut work, Give(v, next))
+        case (Guarded(_), Finished): pass
+        case (Guarded(handler), Failed(why)): push(mut work, Run(handler, why, next))
+
+fn nextOf(mut work: List[Task]) -> Answer:
+    decreases meaningOf(work, len(work)).steps
+    while len(work) > 0:
+        decreases meaningOf(work, len(work)).steps
+        if work[len(work) - 1] is Within:
+            mut held = peekInner(work)
+            proof:
+                assert meaningOf(held, len(held)).steps < meaningOf(work, len(work)).steps
+            answer = nextOf(mut held)
+            task = work.pop()
+            match move task:
+                case Within(kind, inner, next):
+                    inside(mut work, kind, inner, held, next, answer)
+                case _: pass
+        else:
+            match step(mut work):
+                case Found(v): return Found(v)
+                case Failed(why): return Failed(why)
+                case Finished: pass
+    return Finished
