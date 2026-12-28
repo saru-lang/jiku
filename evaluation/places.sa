@@ -347,13 +347,13 @@ impl placeAlong(at: Place, path: value.Value) -> Places:
             return Places([Place(next, part.value.clone(), at.isPath)], None)
         case _: return Places([], Some(value.String("Path must be specified as an array")))
 
-impl boundsOf(starts: Outcome, ends: Outcome) -> Outcome:
+impl boundsOf(move starts: Outcome, ends: Outcome) -> Outcome:
     proof:
         boundsOfClosure(starts, ends)
     return each(
         starts,
         fn(start) = each(
-            ends,
+            ends.clone(),
             fn(end) = one(
                 value.Object(
                     value.Members.of(
@@ -368,7 +368,7 @@ lemma boundsOfClosure(starts: Outcome, ends: Outcome):
     ensure each(
         starts,
         fn(start) = each(
-            ends,
+            ends.clone(),
             fn(end) = one(
                 value.Object(
                     value.Members.of(
@@ -395,7 +395,7 @@ lemma boundsOfFirstSame(values: List[value.Value], n: int, ends: Outcome):
         values,
         n,
         fn(start) = each(
-            ends,
+            ends.clone(),
             fn(end) = one(
                 value.Object(
                     value.Members.of(
@@ -422,7 +422,7 @@ lemma boundsOfFirstSame(values: List[value.Value], n: int, ends: Outcome):
 
 lemma boundsPairSame(given: value.Value, ends: Outcome):
     ensure each(
-        ends,
+        ends.clone(),
         fn(end) = one(
             value.Object(
                 value.Members.of(
@@ -435,6 +435,16 @@ lemma boundsPairSame(given: value.Value, ends: Outcome):
             ends,
             fn(end) = one(value.Object([value.Member("start", given), value.Member("end", end)]))
         )
+    eachClone(
+        ends,
+        fn(end) = one(
+            value.Object(
+                value.Members.of(
+                    [value.Member("start", given.clone()), value.Member("end", end.clone())]
+                )
+            )
+        )
+    )
     boundsPairFirstSame(given, ends.values, len(ends.values))
 
 lemma boundsPairFirstSame(given: value.Value, values: List[value.Value], n: int):

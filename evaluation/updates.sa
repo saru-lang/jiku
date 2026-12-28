@@ -4,19 +4,19 @@ use value
 
 type Step(whole: value.Value, dropped: List[value.Value], why: Option[value.Value], added: bool)
 
-impl replacements(input: value.Value, paths: Outcome, news: Outcome) -> Outcome:
+impl replacements(input: value.Value, move paths: Outcome, news: Outcome) -> Outcome:
     proof:
         replacementsSame(input, paths, news)
-    return each(paths, fn(p) = each(news, fn(new) = setPathOutcome(input, p, new)))
+    return each(paths, fn(p) = each(news.clone(), fn(new) = setPathOutcome(input, p, new)))
 
 lemma replacementsSame(input: value.Value, paths: Outcome, news: Outcome):
-    ensure each(paths, fn(p) = each(news, fn(new) = setPathOutcome(input, p, new)))
+    ensure each(paths, fn(p) = each(news.clone(), fn(new) = setPathOutcome(input, p, new)))
         == each(paths, fn(p) = each(news, fn(new) = outcome(functions.setPath(input, p, new))))
     replacementsFirstSame(paths.values, len(paths.values), input, news)
 
 lemma replacementsFirstSame(values: List[value.Value], n: int, input: value.Value, news: Outcome):
     require 0 <= n and n <= len(values)
-    ensure eachFirst(values, n, fn(p) = each(news, fn(new) = setPathOutcome(input, p, new)))
+    ensure eachFirst(values, n, fn(p) = each(news.clone(), fn(new) = setPathOutcome(input, p, new)))
         == eachFirst(
             values, n, fn(p) = each(news, fn(new) = outcome(functions.setPath(input, p, new)))
         )
@@ -26,8 +26,9 @@ lemma replacementsFirstSame(values: List[value.Value], n: int, input: value.Valu
     pass
 
 lemma setPathSame(input: value.Value, path: value.Value, news: Outcome):
-    ensure each(news, fn(new) = setPathOutcome(input, path, new))
+    ensure each(news.clone(), fn(new) = setPathOutcome(input, path, new))
         == each(news, fn(new) = outcome(functions.setPath(input, path, new)))
+    eachClone(news, fn(new) = setPathOutcome(input, path, new))
     setPathFirstSame(news.values, len(news.values), input, path)
 
 lemma setPathFirstSame(values: List[value.Value], n: int, input: value.Value, path: value.Value):

@@ -221,11 +221,49 @@ pub impl collected(move found: Outcome) -> Outcome:
         case Outcome(_, Some(why)): return Outcome([], Some(why))
         case Outcome(values, None): return Outcome([value.Array(value.Items.of(values))], None)
 
-pub impl extended(objects: Outcome, keys: Outcome, values: Outcome) -> Outcome:
+pub impl extended(move objects: Outcome, keys: Outcome, values: Outcome) -> Outcome:
+    proof:
+        assert all(
+            each(
+                keys.clone(),
+                fn(k) = each(values.clone(), fn(given) = outcome(withMember(o, k, given)))
+            )
+                == each(keys, fn(k) = each(values, fn(given) = outcome(withMember(o, k, given))))
+            for o in objects.values
+        ):
+            extendedOne(o, keys, values)
+        eachSame(
+            objects,
+            fn(o) = each(
+                keys.clone(),
+                fn(k) = each(values.clone(), fn(given) = outcome(withMember(o, k, given)))
+            ),
+            fn(o) = each(keys, fn(k) = each(values, fn(given) = outcome(withMember(o, k, given))))
+        )
     return each(
         objects,
-        fn(o) = each(keys, fn(k) = each(values, fn(given) = outcome(withMember(o, k, given))))
+        fn(o) = each(
+            keys.clone(), fn(k) = each(values.clone(), fn(given) = outcome(withMember(o, k, given)))
+        )
     )
+
+lemma extendedOne(o: value.Value, keys: Outcome, values: Outcome):
+    ensure each(
+        keys.clone(), fn(k) = each(values.clone(), fn(given) = outcome(withMember(o, k, given)))
+    )
+        == each(keys, fn(k) = each(values, fn(given) = outcome(withMember(o, k, given))))
+    assert all(
+        each(values.clone(), fn(given) = outcome(withMember(o, k, given)))
+            == each(values, fn(given) = outcome(withMember(o, k, given)))
+        for k in keys.values
+    ):
+        eachClone(values, fn(given) = outcome(withMember(o, k, given)))
+    eachSame(
+        keys,
+        fn(k) = each(values.clone(), fn(given) = outcome(withMember(o, k, given))),
+        fn(k) = each(values, fn(given) = outcome(withMember(o, k, given)))
+    )
+    eachClone(keys, fn(k) = each(values.clone(), fn(given) = outcome(withMember(o, k, given))))
 
 pub impl withMember(
     object: value.Value, key: value.Value, given: value.Value
@@ -248,21 +286,18 @@ pub impl withMember(
         case _:
             return functions.failure("Cannot use " + functions.described(key) + " as object key")
 
-pub impl each(from: Outcome, step: fn(value.Value) -> Outcome) -> Outcome:
-    match from:
+pub impl each(move from: Outcome, step: fn(move value.Value) -> Outcome) -> Outcome:
+    match move from:
         case Outcome(values, failure):
             count = len(values)
             mut acc = Outcome([], None)
-            mut i = 0
-            while i < count:
+            for i, given in move values:
                 invariant 0 <= i <= count
                 invariant acc == eachFirst(values, i, step)
-                decreases count - i
-                acc = followed(acc, step(values[i]))
-                i += 1
+                acc = followed(acc, step(given))
             match move acc:
                 case Outcome(got, Some(why)): return Outcome(got, Some(why))
-                case Outcome(got, None): return Outcome(got, failure.clone())
+                case Outcome(got, None): return Outcome(got, failure)
 
 pub impl itemsOf(given: value.Value) -> Outcome:
     match given:
@@ -272,21 +307,118 @@ pub impl itemsOf(given: value.Value) -> Outcome:
             return outcome(functions.failure("Cannot iterate over " + functions.described(given)))
 
 pub impl slices(froms: Outcome, starts: Outcome, ends: Outcome) -> Outcome:
+    proof:
+        eachClone(
+            starts,
+            fn(a) = each(
+                ends.clone(),
+                fn(b) = each(froms.clone(), fn(given) = outcome(functions.slice(given, a, b)))
+            )
+        )
+        assert all(
+            each(
+                ends.clone(),
+                fn(b) = each(froms.clone(), fn(given) = outcome(functions.slice(given, a, b)))
+            )
+                == each(
+                    ends, fn(b) = each(froms, fn(given) = outcome(functions.slice(given, a, b)))
+                )
+            for a in starts.values
+        ):
+            slicesOne(a, froms, ends)
+        eachSame(
+            starts,
+            fn(a) = each(
+                ends.clone(),
+                fn(b) = each(froms.clone(), fn(given) = outcome(functions.slice(given, a, b))),
+            ),
+            fn(a) = each(
+                ends, fn(b) = each(froms, fn(given) = outcome(functions.slice(given, a, b)))
+            )
+        )
     return each(
-        starts,
-        fn(a) = each(ends, fn(b) = each(froms, fn(given) = outcome(functions.slice(given, a, b))))
+        starts.clone(),
+        fn(a) = each(
+            ends.clone(),
+            fn(b) = each(froms.clone(), fn(given) = outcome(functions.slice(given, a, b)))
+        )
     )
+
+lemma slicesOne(a: value.Value, froms: Outcome, ends: Outcome):
+    ensure each(
+        ends.clone(), fn(b) = each(froms.clone(), fn(given) = outcome(functions.slice(given, a, b)))
+    )
+        == each(ends, fn(b) = each(froms, fn(given) = outcome(functions.slice(given, a, b))))
+    assert all(
+        each(froms.clone(), fn(given) = outcome(functions.slice(given, a, b)))
+            == each(froms, fn(given) = outcome(functions.slice(given, a, b)))
+        for b in ends.values
+    ):
+        eachClone(froms, fn(given) = outcome(functions.slice(given, a, b)))
+    eachSame(
+        ends,
+        fn(b) = each(froms.clone(), fn(given) = outcome(functions.slice(given, a, b))),
+        fn(b) = each(froms, fn(given) = outcome(functions.slice(given, a, b)))
+    )
+    eachClone(ends, fn(b) = each(froms.clone(), fn(given) = outcome(functions.slice(given, a, b))))
 
 pub impl outcome(move found: Result[value.Value, value.Value]) -> Outcome:
     match move found:
         case Ok(given): return Outcome([given], None)
         case Err(why): return Outcome([], Some(why))
 
-pub impl pairs(function: filter.Binary, lefts: Outcome, rights: Outcome) -> Outcome:
-    return each(rights, fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b))))
+pub impl pairs(function: filter.Binary, lefts: Outcome, move rights: Outcome) -> Outcome:
+    proof:
+        assert all(
+            each(lefts.clone(), fn(a) = outcome(functions.binary(function, a, b)))
+                == each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
+            for b in rights.values
+        ):
+            eachClone(lefts, fn(a) = outcome(functions.binary(function, a, b)))
+        eachSame(
+            rights,
+            fn(b) = each(lefts.clone(), fn(a) = outcome(functions.binary(function, a, b))),
+            fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
+        )
+    return each(
+        rights, fn(b) = each(lefts.clone(), fn(a) = outcome(functions.binary(function, a, b)))
+    )
 
 pub impl ranges(froms: Outcome, tos: Outcome, steps: Outcome) -> Outcome:
-    return each(froms, fn(a) = each(tos, fn(b) = each(steps, fn(c) = numbers(a, b, c))))
+    proof:
+        eachClone(
+            froms, fn(a) = each(tos.clone(), fn(b) = each(steps.clone(), fn(c) = numbers(a, b, c)))
+        )
+        assert all(
+            each(tos.clone(), fn(b) = each(steps.clone(), fn(c) = numbers(a, b, c)))
+                == each(tos, fn(b) = each(steps, fn(c) = numbers(a, b, c)))
+            for a in froms.values
+        ):
+            rangesOne(a, tos, steps)
+        eachSame(
+            froms,
+            fn(a) = each(tos.clone(), fn(b) = each(steps.clone(), fn(c) = numbers(a, b, c))),
+            fn(a) = each(tos, fn(b) = each(steps, fn(c) = numbers(a, b, c)))
+        )
+    return each(
+        froms.clone(),
+        fn(a) = each(tos.clone(), fn(b) = each(steps.clone(), fn(c) = numbers(a, b, c)))
+    )
+
+lemma rangesOne(a: value.Value, tos: Outcome, steps: Outcome):
+    ensure each(tos.clone(), fn(b) = each(steps.clone(), fn(c) = numbers(a, b, c)))
+        == each(tos, fn(b) = each(steps, fn(c) = numbers(a, b, c)))
+    assert all(
+        each(steps.clone(), fn(c) = numbers(a, b, c)) == each(steps, fn(c) = numbers(a, b, c))
+        for b in tos.values
+    ):
+        eachClone(steps, fn(c) = numbers(a, b, c))
+    eachSame(
+        tos,
+        fn(b) = each(steps.clone(), fn(c) = numbers(a, b, c)),
+        fn(b) = each(steps, fn(c) = numbers(a, b, c))
+    )
+    eachClone(tos, fn(b) = each(steps.clone(), fn(c) = numbers(a, b, c)))
 
 pub impl rangeFrom(at: f64, end: f64, by: f64, left: int) -> Outcome:
     decreases left

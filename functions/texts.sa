@@ -186,7 +186,7 @@ fn joinedStepFrom(
     require (not by is value.String and not by is value.Null) or not word is value.String
     ensure result == joinedFirst(items, by, n)
     inner = plus(value.String(out.clone()), by)
-    match inner:
+    match move inner:
         case Ok(grown):
             proof:
                 joinedFirstStepOk(items, by, i, out)

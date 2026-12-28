@@ -46,7 +46,7 @@ impl steps(
                             fn(s) = run(extract, s.clone(), inner),
                             fn(s) = run(extract, s, inner)
                         )
-                    shown = each(found, fn(s) = run(extract, s.clone(), inner))
+                    shown = each(found.clone(), fn(s) = run(extract, s.clone(), inner))
                     match move found:
                         case Outcome(values, _):
                             state = lastOf(values)
