@@ -18,7 +18,10 @@ impl usualOptions() -> Options:
         false,
         false,
         false,
-        value.Style(Some("  "), false, false),
+        false,
+        false,
+        Unsaid,
+        value.Style(Some("  "), false, false, None),
         Map.new(),
         [],
         []
@@ -56,6 +59,9 @@ proof argumentsAreRead():
         == commandFrom(
             [], usual.with(positional = [one]).with(positional = [one, two]), [".", "f"], Values
         )
+
+proof colorsAreAsked():
+    pass
 
 fn restRead(
     args: List[bytes], start: int, move options: Options, move before: List[bytes], move rest: Rest
@@ -252,9 +258,7 @@ impl textOf(s: bytes) -> string:
     return ""
 
 impl withIndent(options: Options, indent: Option[string]) -> Options:
-    return options.clone().with(
-        style = value.Style(indent.clone(), options.style.isSorted, options.style.isAscii)
-    )
+    return options.clone().with(style = options.style.clone().with(indent = indent.clone()))
 
 impl withOption(options: Options, option: bytes) -> Result[Options, Misuse]:
     match option:
@@ -267,9 +271,12 @@ impl withOption(options: Options, option: bytes) -> Result[Options, Misuse]:
         case "--ascii-output": return withLetter(options, option, 'a')
         case "--sort-keys": return withLetter(options, option, 'S')
         case "--monochrome-output": return withLetter(options, option, 'M')
+        case "--color-output": return withLetter(options, option, 'C')
         case "--exit-status": return withLetter(options, option, 'e')
         case "--from-file": return withLetter(options, option, 'f')
         case "--raw-output0": return Ok(options.clone().with(isRaw = true, endsWithNul = true))
+        case "--seq": return Ok(options.clone().with(hasMark = true))
+        case "--stream": return Ok(options.clone().with(isStream = true))
         case "--binary" | "--unbuffered": return Ok(options.clone())
         case "--tab": return Ok(withIndent(options, Some("\t")))
         case _: return withLetters(options, option, len(option))
@@ -292,7 +299,12 @@ impl withLetter(options: Options, option: bytes, letter: int) -> Result[Options,
             return Ok(options.clone().with(style = options.style.clone().with(isAscii = true)))
         case 'S':
             return Ok(options.clone().with(style = options.style.clone().with(isSorted = true)))
-        case 'M' | 'b': return Ok(options.clone())
+        case 'b': return Ok(options.clone())
+        case 'M': return Ok(options.clone().with(color = Never))
+        case 'C':
+            if options.color is Never:
+                return Ok(options.clone())
+            return Ok(options.clone().with(color = Always))
         case 'e': return Ok(options.clone().with(hasExitStatus = true))
         case 'f': return Ok(options.clone().with(isFilterInFile = true))
         case _: return Err(UnknownOption(option.clone()))
@@ -443,7 +455,7 @@ fn writeSlurp[W: io.Writer](
                 match move found:
                     case Reply(_, ending): return Ok(ending)
             case value.Found(input, end):
-                items.push(input)
+                appendParts(mut items, input, options)
                 i = end
     found = answer(program, options, value.Array(value.Items.of(items)))
     proof:
@@ -455,6 +467,13 @@ fn writeSlurp[W: io.Writer](
         out.tookMore(old(out), before, did, "", effects[len(did):], found.output)
     match move found:
         case Reply(_, ending): return Ok(ending)
+
+fn appendParts(mut items: List[value.Value], move input: value.Value, options: Options):
+    ensure items == old(items) + partsOf(input, options)
+    if options.isStream:
+        items.append(value.eventsOf(input))
+    else:
+        items.push(input)
 
 fn writeReplies[W: io.Writer](
     program: filter.Filter, options: Options, text: bytes, at: int, mut out: W
@@ -488,7 +507,7 @@ fn writeReplies[W: io.Writer](
                     assert sofar.output == replies(program, options, text, at).output
                 return Ok(endingAfter(done, unreadable(place).ending))
             case value.Found(input, end):
-                found = answer(program, options, input)
+                found = answered(program, options, input)
                 proof:
                     before = out
                     did = effects
@@ -518,7 +537,7 @@ impl replies(program: filter.Filter, options: Options, text: bytes, at: int) -> 
             case value.End: break
             case value.Malformed(place): return followed(done, unreadable(place))
             case value.Found(input, end):
-                done = followed(done, answer(program, options, input))
+                done = followed(done, answered(program, options, input))
                 i = end
     return done
 
@@ -536,7 +555,7 @@ impl replyToWhole(
             case value.End: break
             case value.Malformed(place): return unreadable(place)
             case value.Found(input, end):
-                items.push(input)
+                appendParts(mut items, input, options)
                 i = end
     return answer(program, options, value.Array(value.Items.of(items)))
 
@@ -600,6 +619,40 @@ impl argumentsShown(options: Options) -> value.Value:
         value.Object(value.Members.of(options.variables.clone()))
     )
 
+impl separated(text: bytes, options: Options) -> bytes:
+    if options.hasMark:
+        return text.replace("\x1e", "\n")
+    return text.clone()
+
+impl partsOf(input: value.Value, options: Options) -> List[value.Value]:
+    if options.isStream:
+        return value.eventsOf(input)
+    return [input.clone()]
+
+impl answered(program: filter.Filter, options: Options, move input: value.Value) -> Reply:
+    if not options.isStream:
+        proof:
+            oneAnswer(program, options, input)
+        return answer(program, options, input)
+    parts = value.eventsOf(input)
+    return answersTo(program, options, parts, len(parts))
+
+lemma oneAnswer(program: filter.Filter, options: Options, input: value.Value):
+    ensure answersTo(program, options, [input], 1) == answer(program, options, input)
+    assert answersTo(program, options, [input], 0) == Reply("", Ending("", None, Unused))
+    replyNothingChanges(answer(program, options, input))
+
+impl answersTo(
+    program: filter.Filter, options: Options, inputs: List[value.Value], n: int
+) -> Reply:
+    mut done = Reply("", Ending("", None, Unused))
+    if n <= 0 or n > len(inputs):
+        return done
+    for i in range(n):
+        invariant done == answersTo(program, options, inputs, i)
+        done = followed(done, answer(program, options, inputs[i].clone()))
+    return done
+
 impl answer(program: filter.Filter, options: Options, move input: value.Value) -> Reply:
     found = evaluation.run(program, input, evaluation.scopeOf(options.variables.clone()))
     count = writable(found.values, len(found.values), options)
@@ -646,12 +699,24 @@ impl hasNul(given: value.Value) -> bool:
         case value.String(text): return 0 in text.bytes
         case _: return false
 
+impl inColors(options: Options, given: Option[bytes]) -> Options:
+    if options.color is not Always:
+        return options.clone()
+    mut colors = value.usualColors.clone()
+    if given is Some:
+        chosen = value.colorsFrom(given.value)
+        if chosen is Some:
+            colors = chosen.value.clone()
+    return options.clone().with(style = options.style.clone().with(colors = Some(colors)))
+
 impl shown(given: value.Value, options: Options) -> bytes:
     match given:
         case value.String(text):
             if options.isRaw and not options.style.isAscii:
                 return f"{text.bytes}{endOf(options)}"
         case _: pass
+    if options.hasMark:
+        return f"\x1e{value.write(given, options.style)}{endOf(options)}"
     return f"{value.write(given, options.style)}{endOf(options)}"
 
 impl endOf(options: Options) -> bytes:

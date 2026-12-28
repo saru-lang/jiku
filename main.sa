@@ -25,14 +25,34 @@ fn showVersion() -> int:
     return 0 if os.stdout().write(embed("version.txt")) is Ok else 2
 
 fn runCommand(options: Options, arguments: List[bytes]) -> int:
-    match filterTextOf(options, arguments):
+    given = os.environmentVariable("JQ_COLORS")
+    if given is Some:
+        text = given.value.clone()
+        if value.colorsFrom(text) is None:
+            _ = os.stderr().write("Failed to set $JQ_COLORS\n")
+    asked = withColorAsked(options)
+    colored = inColors(asked, given)
+    match filterTextOf(colored, arguments):
         case Err(code): return code
         case Ok(filterText):
-            match readFiles(options):
+            match readFiles(colored):
                 case Err(code): return code
                 case Ok(known):
                     files = arguments[min(1, len(arguments)):]
                     return execute(known, filterText, inputTextOf(known, files))
+
+fn withColorAsked(options: Options) -> Options:
+    if options.color is not Unsaid:
+        return options.clone()
+    out = os.stdout()
+    if not os.isTerminal(out):
+        return options.clone()
+    match os.environmentVariable("NO_COLOR"):
+        case Some(text):
+            if len(text) > 0:
+                return options.clone()
+        case None: pass
+    return options.clone().with(color = Always)
 
 fn filterTextOf(options: Options, arguments: List[bytes]) -> Result[bytes, int]:
     if len(arguments) == 0:
@@ -95,6 +115,8 @@ fn writeResults(options: Options, program: filter.Filter, move input: Input) -> 
         return 2
     if not text.isUtf8():
         text = text.toUtf8()
+    if options.hasMark:
+        text = separated(text, options)
     if len(text) > longestInput:
         _ = os.stderr().write("jiku: error: the input is too long\n")
         return 2

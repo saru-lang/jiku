@@ -20,10 +20,6 @@ pub impl unary(function: filter.Unary, given: value.Value) -> Result[value.Value
         case filter.Min: return least(given)
         case filter.Max: return most(given)
         case filter.Add: return add(given)
-        case filter.Floor: return rounded(given, fn(x) = f64.floor(x))
-        case filter.Ceil: return rounded(given, fn(x) = f64.ceil(x))
-        case filter.Round: return rounded(given, fn(x) = math.round(x))
-        case filter.Sqrt: return rounded(given, fn(x) = f64.sqrt(x))
         case filter.Abs: return absolute(given)
         case filter.AsciiDowncase:
             return changedText(given, "explode input must be a string", fn(s) = s.toLowerAscii())
@@ -42,25 +38,6 @@ pub impl unary(function: filter.Unary, given: value.Value) -> Result[value.Value
         case filter.IsNan: return Ok(value.Bool(isFloat(given, fn(x) = f64.isNan(x))))
         case filter.IsInfinite: return Ok(value.Bool(isFloat(given, fn(x) = math.isInf(x))))
         case filter.IsNormal: return Ok(value.Bool(isFloat(given, fn(x) = isNormal(x))))
-        case filter.Sine: return rounded(given, fn(x) = math.sin(x))
-        case filter.Cosine: return rounded(given, fn(x) = math.cos(x))
-        case filter.Tangent: return rounded(given, fn(x) = math.tan(x))
-        case filter.ArcSine: return rounded(given, fn(x) = math.asin(x))
-        case filter.ArcCosine: return rounded(given, fn(x) = math.acos(x))
-        case filter.ArcTangent: return rounded(given, fn(x) = math.atan(x))
-        case filter.HyperbolicSine: return rounded(given, fn(x) = math.sinh(x))
-        case filter.HyperbolicCosine: return rounded(given, fn(x) = math.cosh(x))
-        case filter.HyperbolicTangent: return rounded(given, fn(x) = math.tanh(x))
-        case filter.Exponential: return rounded(given, fn(x) = math.exp(x))
-        case filter.PowerOfTwo: return rounded(given, fn(x) = math.exp2(x))
-        case filter.PowerOfTen: return rounded(given, fn(x) = math.pow(10.0, x))
-        case filter.Logarithm: return rounded(given, fn(x) = math.log(x))
-        case filter.BinaryLogarithm: return rounded(given, fn(x) = math.log2(x))
-        case filter.DecimalLogarithm: return rounded(given, fn(x) = math.log10(x))
-        case filter.CubeRoot: return rounded(given, fn(x) = math.cbrt(x))
-        case filter.Truncate: return rounded(given, fn(x) = math.trunc(x))
-        case filter.RoundToEven: return rounded(given, fn(x) = math.roundToEven(x))
-        case filter.Magnitude: return rounded(given, fn(x) = f64.abs(x))
         case filter.Csv: return row(given, "csv", ",", fn(x) = csvField(x))
         case filter.Tsv: return row(given, "tsv", "\t", fn(x) = tsvField(x))
         case filter.Html: return Ok(value.String(html(toText(given))))
@@ -72,7 +49,15 @@ pub impl unary(function: filter.Unary, given: value.Value) -> Result[value.Value
         case filter.FromBase64: return fromBase64(toText(given))
         case filter.GmTime: return gmTime(given)
         case filter.MakeTime: return makeTime(given)
+        case filter.SignedLogGamma:
+            return ofNumber(given, fn(x) = pairOfNumbers(math.logGamma(x), signOfGamma(x)))
+        case filter.Mantissa: return ofNumber(given, fn(x) = mantissa(x))
+        case filter.Parts: return ofNumber(given, fn(x) = parts(x))
         case filter.Fail: return Err(given.clone())
+        case filter.Real(of): return rounded(given, fn(x) = real(of, x))
+
+impl pairOfNumbers(first: f64, second: f64) -> value.Value:
+    return value.Array(value.Items.of([value.Number(first), value.Number(second)]))
 
 impl textOf(s: bytes) -> string:
     if string.isText(s):
@@ -347,11 +332,16 @@ pub impl binary(
         case filter.ParseTime: return parseTime(a, b)
         case filter.LocalTime: return localTime(a, b)
         case filter.FormatLocalTime: return formatLocalTime(a, b)
-        case filter.Power: return ofNumbers(a, b, fn(x, y) = math.pow(x, y))
-        case filter.AngleOf: return ofNumbers(a, b, fn(x, y) = math.atan2(x, y))
-        case filter.Smaller: return ofNumbers(a, b, fn(x, y) = y if f64.isNan(x) or y < x else x)
-        case filter.Larger: return ofNumbers(a, b, fn(x, y) = y if f64.isNan(x) or y > x else x)
-        case filter.FloatRemainder: return ofNumbers(a, b, fn(x, y) = math.mod(x, y))
+        case filter.Formatted: return formatted(a, b)
+        case filter.RealOfTwo(of): return ofNumbers(a, b, fn(x, y) = realOfTwo(of, x, y))
+
+impl formatted(given: value.Value, name: value.Value) -> Result[value.Value, value.Value]:
+    if name is not value.String:
+        return failure(described(name) + " is not a valid format")
+    function = filter.formatNamed(name.text)
+    if function is None:
+        return failure(name.text + " is not a valid format")
+    return unary(function.value, given)
 
 pub impl isTrue(given: value.Value) -> bool:
     match given:

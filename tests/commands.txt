@@ -80,3 +80,16 @@ reduce
 -b .
 --unbuffered -c .
 --binary -c .
+-c [tostream]
+-c fromstream(tostream)
+--seq -nc 1,"a",[2]
+--seq -nr "a",1
+--seq -nj "a",1
+--seq --raw-output0 -n "a",1
+-C .
+-Cc .
+-C --tab .
+-C --indent 1 .
+--color-output -c .
+-C --raw-output0 -n "a",[1]
+-C -M .

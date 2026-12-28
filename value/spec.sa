@@ -1,6 +1,8 @@
 use std::encoding::json
 
-pub const oneLine = Style(None, false, false)
+pub const oneLine = Style(None, false, false, None)
+pub const usualColors = Colors("0;90", "0;39", "0;39", "0;39", "0;32", "1;39", "1;39", "1;34")
+const colorCount = 8
 const furthest = 0x200000000000000
 const largest = 1.7976931348623157e308
 const largestExponent = 999_999_999
@@ -69,7 +71,20 @@ type Members = Map[string, Value] implements Clone:
 
 pub type Next = End | Found(value: Value, end: int) | Malformed(at: int)
 
-pub type Style(indent: Option[string], isSorted: bool, isAscii: bool) implements Clone
+pub type Style(
+    indent: Option[string], isSorted: bool, isAscii: bool, colors: Option[Colors]
+) implements Clone
+
+pub type Colors(
+    nulls: bytes,
+    falses: bytes,
+    trues: bytes,
+    numbers: bytes,
+    strings: bytes,
+    arrays: bytes,
+    objects: bytes,
+    keys: bytes
+) implements Clone
 
 pub type Order = Before | Same | After
 
@@ -372,17 +387,116 @@ fn floatOf(given: Value) -> f64:
         case _: return 0.0
 
 fn write(given: Value, style: Style = oneLine) -> bytes:
-    return written(given, style, firstLine(style))
+    if style.colors is None:
+        return written(given, style, firstLine(style))
+    return painted(given, style, style.colors.value, firstLine(style))
 
 law textsAreEscaped():
     ensure write(String("a\n\x7f")) == "\"a\\n\\u007f\""
-    ensure write(String("é😀"), Style(None, false, true)) == "\"\\u00e9\\ud83d\\ude00\""
+    ensure write(String("é😀"), Style(None, false, true, None)) == "\"\\u00e9\\ud83d\\ude00\""
 
 law arraysAreIndented():
-    ensure write(Array([Null, Array([])]), Style(Some(" "), false, false)) == "[\n null,\n []\n]"
+    ensure write(Array([Null, Array([])]), Style(Some(" "), false, false, None))
+        == "[\n null,\n []\n]"
+
+law valuesArePainted():
+    painting = Style(None, false, false, Some(usualColors))
+    ensure write(Null, painting) == "\x1b[0;90mnull\x1b[0m"
+    ensure write(Array([]), painting) == "\x1b[1;39m[]\x1b[0m"
 
 fn firstLine(style: Style) -> bytes:
     return "" if style.indent is None else "\n"
+
+fn painted(given: Value, style: Style, colors: Colors, start: bytes) -> bytes:
+    decreases size(given), 1, 0
+    match given:
+        case Null: return inColor(colors.nulls, "null")
+        case Bool(isTrue):
+            return inColor(colors.trues, "true") if isTrue else inColor(colors.falses, "false")
+        case Number(size): return inColor(colors.numbers, floatText(size))
+        case Literal(digits): return inColor(colors.numbers, digits)
+        case String(text): return inColor(colors.strings, quoted(text, style.isAscii))
+        case Array(items):
+            if len(items) == 0:
+                return inColor(colors.arrays, "[]")
+            return inColor(colors.arrays, "[")
+                + itemsPainted(items, len(items), style, colors, deeper(start, style))
+                + start
+                + inColor(colors.arrays, "]")
+        case Object(members):
+            if len(members) == 0:
+                return inColor(colors.objects, "{}")
+            names = sortedNames(members) if style.isSorted else [m.key for m in members]
+            return inColor(colors.objects, "{")
+                + namesPainted(members, names, len(names), style, colors, deeper(start, style))
+                + start
+                + inColor(colors.objects, "}")
+
+fn inColor(color: bytes, text: bytes) -> bytes:
+    return "\x1b[" + color + "m" + text + "\x1b[0m"
+
+fn itemsPainted(items: List[Value], n: int, style: Style, colors: Colors, start: bytes) -> bytes:
+    decreases size(items), 0, n
+    if n <= 0 or n > len(items):
+        return ""
+    return itemsPainted(items, n - 1, style, colors, start)
+        + (inColor(colors.arrays, ",") if n > 1 else "")
+        + start
+        + painted(items[n - 1], style, colors, start)
+
+fn namesPainted(
+    members: Map[string, Value],
+    names: List[string],
+    n: int,
+    style: Style,
+    colors: Colors,
+    start: bytes
+) -> bytes:
+    decreases size(members), 0, n
+    if n <= 0 or n > len(names):
+        return ""
+    before = namesPainted(members, names, n - 1, style, colors, start)
+    last = members.get(names[n - 1])
+    if last is None:
+        return before
+    return before
+        + (inColor(colors.objects, ",") if n > 1 else "")
+        + start
+        + inColor(colors.keys, quoted(names[n - 1], style.isAscii))
+        + inColor(colors.objects, ":")
+        + ("" if style.indent is None else " ")
+        + painted(last.value, style, colors, start)
+
+fn colorsFrom(text: bytes) -> Option[Colors]:
+    given = text.split(":")
+    return Some(colorsOf(given)) if areColors(given) else None
+
+law colorsAreRead():
+    ensure colorsFrom("0;31:4") == Some(usualColors.with(nulls = "0;31", falses = "4"))
+    ensure colorsFrom("red") is None and colorsFrom("") == Some(usualColors)
+
+fn areColors(given: List[bytes]) -> bool:
+    return all(isColor(given[i]) for i in range(min(len(given), colorCount)))
+
+fn colorsOf(given: List[bytes]) -> Colors:
+    return Colors(
+        colorAt(given, 0, usualColors.nulls),
+        colorAt(given, 1, usualColors.falses),
+        colorAt(given, 2, usualColors.trues),
+        colorAt(given, 3, usualColors.numbers),
+        colorAt(given, 4, usualColors.strings),
+        colorAt(given, 5, usualColors.arrays),
+        colorAt(given, 6, usualColors.objects),
+        colorAt(given, 7, usualColors.keys)
+    )
+
+fn isColor(part: bytes) -> bool:
+    return all('0' <= byte <= '9' or byte == ';' for byte in part)
+
+fn colorAt(given: List[bytes], i: int, usual: bytes) -> bytes:
+    if i < 0 or i >= len(given) or given[i] == "" and (i == len(given) - 1 or i == colorCount - 1):
+        return usual
+    return given[i]
 
 fn written(given: Value, style: Style, start: bytes) -> bytes:
     decreases size(given), 1, 0
@@ -470,3 +584,44 @@ fn hexadecimal(n: int, places: int) -> bytes:
     if places <= 0:
         return ""
     return hexadecimal(n // 16, places - 1) + ["0123456789abcdef"[n % 16]]
+
+fn eventsOf(given: Value) -> List[Value]:
+    return eventsWithin(given, [])
+
+fn eventsWithin(given: Value, path: List[Value]) -> List[Value]:
+    decreases size(given), 1, 0
+    match given:
+        case Array(items):
+            if len(items) > 0:
+                last = Number(f64(len(items) - 1))
+                return eventsOfItems(items, len(items), path) + [Array([Array(path + [last])])]
+        case Object(members):
+            if len(members) > 0:
+                last = String(members[len(members) - 1].key)
+                return eventsOfMembers(members, len(members), path)
+                    + [Array([Array(path + [last])])]
+        case _: pass
+    return [event(path, given)]
+
+fn eventsOfItems(items: List[Value], n: int, path: List[Value]) -> List[Value]:
+    decreases size(items), 0, n
+    if n <= 0 or n > len(items):
+        return []
+    return eventsOfItems(items, n - 1, path)
+        + eventsWithin(items[n - 1], path + [Number(f64(n - 1))])
+
+fn eventsOfMembers(members: Map[string, Value], n: int, path: List[Value]) -> List[Value]:
+    decreases size(members), 0, n
+    if n <= 0 or n > len(members):
+        return []
+    return eventsOfMembers(members, n - 1, path)
+        + eventsWithin(members[n - 1].value, path + [String(members[n - 1].key)])
+
+fn event(path: List[Value], leaf: Value) -> Value:
+    return Array([Array(path), leaf])
+
+law eventsAreThoseOfAStream():
+    ensure eventsOf(Null) == [event([], Null)]
+    ensure eventsOf(Array([])) == [event([], Array([]))]
+    ensure eventsOf(Array([Null]))
+        == [event([Number(f64(0))], Null), Array([Array([Number(f64(0))])])]

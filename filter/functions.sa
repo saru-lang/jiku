@@ -163,4 +163,4 @@ impl libraryText(title: string) -> Option[string]:
         case "gsub/3": return Some("def gsub($re; s; $flags): sub($re; s; $flags + \"g\");")
         case "finites/0": return Some("def finites: select(isinfinite | not);")
         case "normals/0": return Some("def normals: select(isnormal);")
-        case _: return None
+        case _: return textOfJoin(title)

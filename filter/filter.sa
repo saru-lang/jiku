@@ -207,9 +207,21 @@ impl variableAt(source: Source, token: Token) -> Result[Parsed, Problem]:
     mut name: string = ""
     if token.start < len(source.text):
         name = textOf(source.text, token.start + 1, token.end)
+    if name == "__loc__":
+        return Ok(Parsed(Constant(placeOf(source.text, token.start)), token.end))
     if not name in source.variables:
         return Err(Unbound(token.start, name))
     return Ok(Parsed(Variable(name), token.end))
+
+impl linesIn(text: bytes, at: int) -> int:
+    if at <= 0 or at > len(text):
+        return 0
+    mut n = 0
+    for i in range(at):
+        invariant n == linesIn(text, i) and n <= i
+        if text[i] == '\n':
+            n += 1
+    return n
 
 impl wordAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 4

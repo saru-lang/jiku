@@ -15,7 +15,11 @@ fn pathOfJq() -> bytes:
     return found.value.clone()
 
 fn compare(jq: bytes, args: List[bytes], name: bytes, environment: List[bytes] = []):
-    input = embed("inputs.json")
+    compareOn(embed("inputs.json"), jq, args, name, environment)
+
+fn compareOn(
+    input: bytes, jq: bytes, args: List[bytes], name: bytes, environment: List[bytes] = []
+):
     theirs = answerOf(jq, args, input, name, environment)
     ours = test.run(args, input, environment)
     test.equal(ours.status, theirs.status, name)
@@ -51,12 +55,49 @@ fn clocksOfZonesAreThoseOfJq():
             if filter != "":
                 compare(jq, ["-nc", filter.clone()], f"{zone}: {filter}", [f"TZ={zone}"])
 
+fn builtinsAreThoseOfJq():
+    jq = pathOfJq()
+    ours = test.run(["-r", "-n", "builtins[]"])
+    theirs = answerOf(jq, ["-r", "-n", "builtins[]"], "", "builtins")
+    known = ours.output.split("\n")
+    for name in theirs.output.trimSuffix("\n").split("\n"):
+        done = test.run(["-n", f"if true then 1 else {called(name)} end"])
+        test.equal(done.status == 0, name in known, name)
+
+fn called(name: bytes) -> bytes:
+    parts = name.cut("/")
+    if parts is None or parts.value.after == "0":
+        return name.trimSuffix("/0").clone()
+    if parts.value.after == "1":
+        return f"{parts.value.before}(.)"
+    if parts.value.after == "2":
+        return f"{parts.value.before}(.; .)"
+    if parts.value.after == "3":
+        return f"{parts.value.before}(.; .; .)"
+    return f"{parts.value.before}(.; .; .; .)"
+
+fn colorsAreThoseOfJq():
+    jq = pathOfJq()
+    given = "[null,false,true,1.50,\"é\",[],{},{\"b\":[1,2],\"a\":{\"c\":null}}],\"a\""
+    for options in ["-Cn", "-Cnc", "-CnS", "-Cna", "-Cnr", "-Cnj", "-CnM", "-MCn", "-nc"]:
+        for colors in embed("colors.txt").split("\n"):
+            name: bytes = f"{options} with JQ_COLORS={colors}"
+            compare(jq, [options.clone(), given.clone()], name, [f"JQ_COLORS={colors}"])
+
 fn optionsDoWhatJqDoes():
     jq = pathOfJq()
     for line in embed("commands.txt").split("\n"):
         if line != "":
             args = [word.clone() for word in line.split(" ")]
             compare(jq, args, line)
+
+fn streamsAreThoseOfJq():
+    jq = pathOfJq()
+    withKeysOnce = answerOf(jq, ["-c", "."], embed("inputs.json"), "the inputs").output
+    for line in embed("streams.txt").split("\n"):
+        if line != "":
+            args = [word.clone() for word in line.split(" ")]
+            compareOn(withKeysOnce, jq, args, line)
 
 fn casesOfJqGiveWhatTheySay():
     jq = pathOfJq()
