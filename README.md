@@ -8,7 +8,7 @@ It is written in [Saru](https://github.com/saru-lang/saru), whose compiler prove
 - each filter ends,
 - nothing outside of the data is read, and no number overflows unnoticed.
 
-That jq gives the same is no proof but [a comparison](tests/compare.py), of 482 commands on 73 inputs each and of jq's own tests.
+That jq gives the same is no proof but [a comparison](tests/compare.py), of 547 commands on 73 inputs each and of jq's own tests.
 
 ## Install
 
@@ -39,10 +39,11 @@ salt, tea
 - `+ - * / %`, comparisons, `and`, `or`, `not`, `//`
 - `=`, `|=`, `+=`, `-=`, `*=`, `/=`, `%=`, `//=`
 - `if`, `try`, `catch`, `error`, `. as $x`, `. as [$a, {b: $c}]`, `?//`, `reduce`, `foreach`, `$x` from `--arg` and `--argjson`
-- `abs acos add all any arrays ascii_downcase ascii_upcase asin atan atan2 booleans bsearch cbrt ceil contains cos cosh del delpaths empty endswith exp exp10 exp2 explode fabs first flatten floor fmax fmin fmod from_entries fromjson getpath group_by has implode IN in INDEX index indices infinite inside isempty isinfinite isnan isnormal iterables join keys keys_unsorted last length limit log log10 log2 ltrim ltrimstr map map_values max max_by min min_by nan nearbyint nth nulls numbers objects path paths pick pow range recurse reverse rindex rint round rtrim rtrimstr scalars select setpath sin sinh skip sort sort_by split sqrt startswith strings tan tanh to_entries toboolean tojson tonumber tostring transpose trim trimstr trunc type unique unique_by utf8bytelength values with_entries`
+- `def`, also within another one, with filters or `$values` as arguments, and calling itself
+- `abs acos add all any arrays ascii_downcase ascii_upcase asin atan atan2 booleans bsearch cbrt ceil combinations contains cos cosh del delpaths empty endswith exp exp10 exp2 explode fabs finites first flatten floor fmax fmin fmod from_entries fromjson fromstream getpath group_by has implode IN in INDEX index indices infinite inside isempty isinfinite isnan isnormal iterables join keys keys_unsorted last length limit log log10 log2 ltrim ltrimstr map map_values max max_by min min_by nan nearbyint normals nth nulls numbers objects path paths pick pow range recurse repeat reverse rindex rint round rtrim rtrimstr scalars select setpath sin sinh skip sort sort_by split sqrt startswith strings tan tanh to_entries toboolean tojson tonumber tostream tostring transpose trim trimstr trunc truncate_stream type unique unique_by until utf8bytelength values walk while with_entries`
 - `@text @json @csv @tsv @html @uri @urid @sh @base64 @base64d`, also before a text
 
-`def`, functions that need it such as `walk` and `until`, regular expressions, and dates are not there yet. A filter that uses them is refused.
+`label` and `break`, regular expressions, dates, `input`, `debug`, `env` and `halt` are not there yet. A filter that uses them is refused.
 
 ## Where it differs on purpose
 
@@ -53,7 +54,8 @@ salt, tea
 - `path(. as [$a] | .b)` and an assignment to such a filter work. jq refuses them.
 - A whole number of more than 15 digits is compared by all its digits, as in jq, but one that was computed is not.
 - The last digit of `sin`, `exp` and the like can be another one, as it can between two builds of jq.
-- A range has at most 100,000,000 numbers. Inputs nest at most 1000 levels deep, and brackets in a filter about 500.
+- A range has at most 100,000,000 numbers, and all are made before the first is used: `limit(3; range(1; infinite))` gives the right answer and takes 6 GB. Inputs nest at most 1000 levels deep, and brackets in a filter about 500.
+- Calls of functions nest at most 1000 levels deep, counted with the filters around them, so `walk` ends with an error at values of some 400 levels. A call that comes last does not count: `def f: if . > 1000000 then . else . + 1 | f end; 0 | f` works.
 
 ## Speed
 
