@@ -41,7 +41,12 @@ pub impl run(program: filter.Filter, move input: value.Value, scope: Scope) -> O
                     turnIsSmaller(now.whole(), state, here)
                 step = turn(now.whole(), state, here)
                 match move step:
-                    case Done(found): return followed(Outcome(given, None), found)
+                    case Done(found):
+                        if len(given) == 0:
+                            proof:
+                                outcomeFollowedIsNeutral(found)
+                            return found
+                        return followed(Outcome(given, None), found)
                     case Next(more, body, reached, inner):
                         proof:
                             before = given
@@ -60,6 +65,10 @@ pub impl run(program: filter.Filter, move input: value.Value, scope: Scope) -> O
                         state = reached
                         here = inner
         case _: return nested(program, input, deeper(scope))
+
+lemma outcomeFollowedIsNeutral(a: Outcome):
+    ensure followed(Outcome([], None), a) == a
+    pass
 
 impl turn(program: filter.Filter, move input: value.Value, scope: Scope) -> Turn:
     decreases scope.calls, size(program), 3, 0
@@ -123,7 +132,7 @@ impl turn(program: filter.Filter, move input: value.Value, scope: Scope) -> Turn
             found = functionNamed(scope.functions.list(), name, len(scope.functions.list()))
             if found is None or scope.calls <= 0 or scope.depth <= 0:
                 return Done(outcome(functions.failure("Too many nested calls")))
-            match move found:
+            match found:
                 case Some(function):
                     return Next(
                         [],
@@ -279,12 +288,14 @@ impl nested(program: filter.Filter, move input: value.Value, inner: Scope) -> Ou
 impl deeper(scope: Scope) -> Scope:
     return scope.clone().with(depth = scope.depth - 1 if scope.depth > 0 else 0)
 
-impl functionNamed(functions: List[Function], name: string, n: int) -> Option[Function]:
+impl functionNamed(
+    functions: List[Function], name: string, n: int
+) -> Option[view Function] from functions:
     decreases n
     if n <= 0 or n > len(functions):
         return None
     if functions[n - 1].name == name:
-        return Some(functions[n - 1].clone())
+        return Some(functions[n - 1])
     return functionNamed(functions, name, n - 1)
 
 impl called(function: Function, arguments: List[filter.Filter], scope: Scope) -> Scope:
@@ -715,10 +726,6 @@ lemma restFirstOfOne(
         )
     assert restFirst(program, values, 0, input, scope) == Outcome([], None)
     outcomeFollowedIsNeutral(rest(program, values[0], input, scope))
-    pass
-
-lemma outcomeFollowedIsNeutral(a: Outcome):
-    ensure followed(Outcome([], None), a) == a
     pass
 
 pub impl rest(

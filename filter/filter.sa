@@ -150,11 +150,15 @@ fn escaped(c: u8) -> bytes:
     return [c]
 
 impl joined(move before: Filter, plain: string) -> Filter:
-    if before == textConstant(""):
+    if before is Constant and isEmptyText(before.value):
         return textConstant(plain)
     if plain == "":
         return before
     return Binary(Plus, before, textConstant(plain))
+
+fn isEmptyText(given: value.Value) -> bool:
+    ensure result == (given == value.String(""))
+    return given is value.String and given.text == ""
 
 impl textConstant(text: string) -> Filter:
     return Constant(value.String(text.clone()))
