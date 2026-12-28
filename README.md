@@ -40,10 +40,10 @@ salt, tea
 - `=`, `|=`, `+=`, `-=`, `*=`, `/=`, `%=`, `//=`
 - `if`, `try`, `catch`, `error`, `. as $x`, `. as [$a, {b: $c}]`, `?//`, `reduce`, `foreach`, `$x` from `--arg` and `--argjson`
 - `def`, also within another one, with filters or `$values` as arguments, and calling itself
-- `abs acos add all any arrays ascii_downcase ascii_upcase asin atan atan2 booleans bsearch capture cbrt ceil combinations contains cos cosh del delpaths empty endswith exp exp10 exp2 explode fabs finites first flatten floor fmax fmin fmod from_entries fromdate fromdateiso8601 fromjson fromstream getpath gmtime group_by gsub has implode IN in INDEX index indices infinite inside isempty isinfinite isnan isnormal iterables join keys keys_unsorted last length limit log log10 log2 ltrim ltrimstr map map_values match max max_by min min_by mktime nan nearbyint normals now nth nulls numbers objects path paths pick pow range recurse repeat reverse rindex rint round rtrim rtrimstr scalars scan select setpath sin sinh skip sort sort_by split splits sqrt startswith strftime strings strptime sub tan tanh test to_entries toboolean todate todateiso8601 tojson tonumber tostream tostring transpose trim trimstr trunc truncate_stream type unique unique_by until utf8bytelength values walk while with_entries`
+- `abs acos add all any arrays ascii_downcase ascii_upcase asin atan atan2 booleans bsearch capture cbrt ceil combinations contains cos cosh del delpaths empty endswith exp exp10 exp2 explode fabs finites first flatten floor fmax fmin fmod from_entries fromdate fromdateiso8601 fromjson fromstream getpath gmtime group_by gsub has implode IN in INDEX index indices infinite inside isempty isinfinite isnan isnormal iterables join keys keys_unsorted last length limit localtime log log10 log2 ltrim ltrimstr map map_values match max max_by min min_by mktime nan nearbyint normals now nth nulls numbers objects path paths pick pow range recurse repeat reverse rindex rint round rtrim rtrimstr scalars scan select setpath sin sinh skip sort sort_by split splits sqrt startswith strflocaltime strftime strings strptime sub tan tanh test to_entries toboolean todate todateiso8601 tojson tonumber tostream tostring transpose trim trimstr trunc truncate_stream type unique unique_by until utf8bytelength values walk while with_entries`
 - `@text @json @csv @tsv @html @uri @urid @sh @base64 @base64d`, also before a text
 
-`label` and `break`, `localtime` and `strflocaltime`, `input`, `debug`, `env` and `halt` are not there yet. A filter that uses them is refused.
+`label` and `break`, `input`, `debug`, `env` and `halt` are not there yet. A filter that uses them is refused.
 
 ## Where it differs on purpose
 
@@ -71,6 +71,8 @@ salt, tea
 
 - Years go from 1 to 9999.
 - `strftime` writes `UTC` for `%Z` on every system. jq writes `GMT` on Linux.
+- `strflocaltime` tells the hour that comes twice, when clocks go back, by the time that it is given. jq takes one of the two.
+- After the year 2101 the clocks of a zone change no more.
 - `now` is the time at which jiku began, and the same everywhere in a run.
 - `strptime` reads `%z` and `%Z` and leaves the offset out, as jq does on Linux.
 - `strptime` refuses `%s` and the letters for weeks.

@@ -201,6 +201,8 @@ pub type Binary = Plus
     | Edits
     | FormatTime
     | ParseTime
+    | LocalTime
+    | FormatLocalTime
     | Power
     | AngleOf
     | Smaller
@@ -834,6 +836,7 @@ fn definitionOfNone(name: string) -> Option[Filter]:
     match name:
         case "empty": return Some(Nothing)
         case "now": return Some(Variable("*now"))
+        case "localtime": return Some(Binary(LocalTime, Identity, Variable("*zone")))
         case "todate" | "todateiso8601":
             return Some(Binary(FormatTime, Identity, textConstant(isoTime)))
         case "fromdate" | "fromdateiso8601":
@@ -949,6 +952,10 @@ fn definitionOfOne(name: string, argument: Filter) -> Option[Filter]:
         case "map": return Some(map(argument))
         case "select": return Some(select(argument))
         case "error": return Some(Unary(Fail, argument))
+        case "strflocaltime":
+            layout = Collect(Comma(Variable("*layout"), Variable("*zone")))
+            shown = Binary(FormatLocalTime, Identity, layout)
+            return Some(Bind(argument, "*layout", shown))
         case "path": return Some(PathsOf(argument))
         case "paths": return Some(pathsWhere(Pipe(Descendants, select(argument))))
         case "del": return Some(Binary(DeletePaths, Identity, Collect(PathsOf(argument))))

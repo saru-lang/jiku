@@ -7,6 +7,8 @@ use std::os
 use std::time
 use value
 
+const monthsShown = 1600
+
 type Input(text: bytes, hasError: bool)
 
 fn main(args: List[bytes]) -> int:
@@ -48,7 +50,7 @@ fn execute(options: Options, filterText: bytes, move input: Input) -> int:
         case Err(why):
             _ = os.stderr().write(f"jiku: error: {problemText(why, filterText)}\n")
             return 3
-        case Ok(program): return writeResults(withNow(options), program, input)
+        case Ok(program): return writeResults(withClock(options, filterText), program, input)
 
 fn writeResults(options: Options, program: filter.Filter, move input: Input) -> int:
     hasError = input.hasError
@@ -79,12 +81,50 @@ fn wroteNothing(why: errors.Problem) -> int:
         _ = os.stderr().write(f"jiku: error: {why.text()}\n")
     return 2
 
-fn withNow(options: Options) -> Options:
+fn withClock(options: Options, filterText: bytes) -> Options:
     moment = time.now()
     seconds = f64(moment.seconds) + f64(moment.nanos) / 1000000000.0
     mut variables = options.variables.clone()
     variables.put("*now", value.Number(seconds))
+    if filterText.contains("localtime"):
+        zone = localZone()
+        variables.put("*zone", zoneShown(zone))
     return options.clone().with(variables = variables)
+
+fn localZone() -> time.Zone:
+    ensure result.isInOrder()
+    match time.local():
+        case Ok(zone): return zone
+        case Err(_): return time.utc()
+
+fn zoneShown(zone: time.Zone) -> value.Value:
+    require zone.isInOrder()
+    mut rows: List[value.Value] = []
+    mut known = time.first
+    for change in zone.changes:
+        rows.push(rowShown(change))
+        known = change.at
+    if len(rows) == 0:
+        rows.push(rowShown(zone.changeAt(time.first)))
+    mut now = known if time.epoch < known else time.epoch
+    for _ in range(monthsShown):
+        now = now + 30 * time.day
+        change = zone.changeAt(now)
+        if known < change.at:
+            rows.push(rowShown(change))
+            known = change.at
+    return value.Array(value.Items.of(rows))
+
+fn rowShown(change: time.Change) -> value.Value:
+    mut name: string = ""
+    if string.isText(change.abbreviation):
+        name = string.fromValid(change.abbreviation.clone())
+    row = [
+        value.Number(f64(change.at.seconds // 60)),
+        value.Number(f64(change.offset // time.minute)),
+        value.String(name)
+    ]
+    return value.Array(value.Items.of(row))
 
 fn inputTextOf(options: Options, files: List[bytes]) -> Input:
     if options.isInputNull:

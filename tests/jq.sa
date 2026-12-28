@@ -14,17 +14,22 @@ fn pathOfJq() -> bytes:
         test.skip("jq")
     return found.value.clone()
 
-fn compare(jq: bytes, args: List[bytes], name: bytes):
+fn compare(jq: bytes, args: List[bytes], name: bytes, environment: List[bytes] = []):
     input = embed("inputs.json")
-    theirs = answerOf(jq, args, input, name)
-    ours = test.run(args, input)
+    theirs = answerOf(jq, args, input, name, environment)
+    ours = test.run(args, input, environment)
     test.equal(ours.status, theirs.status, name)
     test.equal(ours.output, theirs.output, name)
     if theirs.status != 2 and theirs.status != 3:
         test.equal(messages(ours.errors), messages(theirs.errors), name)
 
-fn answerOf(jq: bytes, args: List[bytes], input: bytes, name: bytes) -> test.Ended:
-    done = process.command(jq, args).run(input, Some(10 * time.second))
+fn answerOf(
+    jq: bytes, args: List[bytes], input: bytes, name: bytes, environment: List[bytes] = []
+) -> test.Ended:
+    mut command = process.command(jq, args)
+    if len(environment) > 0:
+        command = command.with(environment = Some(environment.clone()))
+    done = command.run(input, Some(10 * time.second))
     if done is Err:
         test.check(false, f"jq has no answer to {name}: {done.why.text()}")
     status = match done.value.status:
@@ -38,6 +43,13 @@ fn messages(errors: bytes) -> bytes:
         said = line.trimPrefix("jq: ").trimPrefix("jiku: ")
         out.append(f"{withoutPlace(said)}\n")
     return out
+
+fn clocksOfZonesAreThoseOfJq():
+    jq = pathOfJq()
+    for zone in ["America/New_York", "Asia/Shanghai", "Asia/Kolkata", "Australia/Lord_Howe", "UTC"]:
+        for filter in embed("zones.txt").split("\n"):
+            if filter != "":
+                compare(jq, ["-nc", filter.clone()], f"{zone}: {filter}", [f"TZ={zone}"])
 
 fn optionsDoWhatJqDoes():
     jq = pathOfJq()

@@ -1,14 +1,10 @@
 use std::time
 
-impl gmTime(given: value.Value) -> Result[value.Value, value.Value]:
-    size = toFloat(given)
-    if size is None:
-        return failure("gmtime() requires numeric inputs")
-    moment = momentOf(size.value)
+impl brokenDown(moment: Option[time.Moment], size: f64) -> Result[value.Value, value.Value]:
     if moment is None:
         return failure("error converting number of seconds since epoch to datetime")
     date = moment.value.date
-    second = f64(moment.value.second) + (size.value - f64.floor(size.value))
+    second = f64(moment.value.second) + (size - f64.floor(size))
     return Ok(
         value.Array(
             value.Items.of(
@@ -25,6 +21,38 @@ impl gmTime(given: value.Value) -> Result[value.Value, value.Value]:
             )
         )
     )
+
+impl shiftAt(zone: value.Value, seconds: int) -> Shift:
+    match zone:
+        case value.Array(items):
+            rows = items.list()
+            if len(rows) == 0:
+                return Shift(time.zero, "UTC")
+            return shiftOf(rows[rowAt(rows, seconds, 0, len(rows))])
+        case _: return Shift(time.zero, "UTC")
+
+impl partsAt(row: value.Value) -> List[value.Value]:
+    match row:
+        case value.Array(items): return items.list().clone()
+        case _: return []
+
+impl shiftOf(row: value.Value) -> Shift:
+    parts = partsAt(row)
+    minutes = partAt(parts, 1)
+    mut name: string = ""
+    if len(parts) > 2 and parts[2] is value.String:
+        name = parts[2].text.clone()
+    if not -1440 < minutes < 1440:
+        return Shift(time.zero, name)
+    proof:
+        minutesAreOffsets(minutes)
+    return Shift(minutes * time.minute, name)
+
+lemma minutesAreOffsets(minutes: int):
+    require -1440 < minutes < 1440
+    ensure (minutes * time.minute).isOffset()
+    assert (minutes * time.minute).nanos == minutes * 60_000_000_000
+    assert minutes * 60_000_000_000 % 60_000_000_000 == 0
 
 impl makeTime(given: value.Value) -> Result[value.Value, value.Value]:
     if given is not value.Array:
@@ -49,54 +77,80 @@ impl formatTime(given: value.Value, layout: value.Value) -> Result[value.Value, 
         seconds = secondsOf(items)
         if seconds is None:
             return failure("error converting number of seconds since epoch to datetime")
-        return shownMoment(momentAt(seconds.value), layout.text)
-    return shownMoment(momentOf(toFloat(given).value), layout.text)
+        return shownMoment(momentAt(seconds.value, time.zero), "UTC", layout.text)
+    return shownMoment(momentOf(toFloat(given).value), "UTC", layout.text)
 
-impl shownFrom(moment: time.Moment, layout: bytes, at: int) -> bytes:
+impl formatLocalTime(given: value.Value, how: value.Value) -> Result[value.Value, value.Value]:
+    parts = partsAt(how)
+    if given is not value.Array and toFloat(given) is None:
+        return failure("strflocaltime/1 requires parsed datetime inputs")
+    if len(parts) != 2 or parts[0] is not value.String:
+        return failure("strflocaltime/1 requires a string format")
+    if given is value.Array:
+        items = given.items.list()
+        if not areParts(items):
+            return failure("strflocaltime/1 requires parsed datetime inputs")
+        clock = secondsOf(items)
+        if clock is None:
+            return failure("error converting number of seconds since epoch to datetime")
+        return shownLocal(localSeconds(parts[1], clock.value), parts[1], parts[0].text)
+    size = toFloat(given).value
+    if not isInReach(size):
+        return failure("error converting number of seconds since epoch to datetime")
+    return shownLocal(f64.trunc(size), parts[1], parts[0].text)
+
+impl shownFrom(moment: time.Moment, zone: string, layout: bytes, at: int) -> bytes:
     mut out: bytes = ""
     mut i = at
     while 0 <= i and i < len(layout):
-        invariant out + shownFrom(moment, layout, i) == shownFrom(moment, layout, at)
+        invariant out + shownFrom(moment, zone, layout, i) == shownFrom(moment, zone, layout, at)
         decreases len(layout) - i
         if layout[i] != '%' or i + 1 >= len(layout):
             proof:
-                shownFromPlain(moment, layout, i)
+                shownFromPlain(moment, zone, layout, i)
             out.append([layout[i]])
             i += 1
         elif layout[i + 1] == '-' and i + 2 < len(layout):
             proof:
-                shownFromPadded(moment, layout, i)
-            out.append(unpadded(piece(moment, layout[i + 2])).bytes)
+                shownFromPadded(moment, zone, layout, i)
+            out.append(unpadded(pieceIn(moment, zone, layout[i + 2])).bytes)
             i += 3
         else:
             proof:
-                shownFromPiece(moment, layout, i)
-            out.append(piece(moment, layout[i + 1]).bytes)
+                shownFromPiece(moment, zone, layout, i)
+            out.append(pieceIn(moment, zone, layout[i + 1]).bytes)
             i += 2
     return out
 
 proof momentsAreShown():
     pass
 
-lemma shownFromPlain(moment: time.Moment, layout: bytes, i: int):
+lemma shownFromPlain(moment: time.Moment, zone: string, layout: bytes, i: int):
     require moment.isValid() and 0 <= i and i < len(layout)
     require layout[i] != '%' or i + 1 >= len(layout)
-    ensure shownFrom(moment, layout, i) == [layout[i]] + shownFrom(moment, layout, i + 1)
+    ensure shownFrom(moment, zone, layout, i)
+        == [layout[i]] + shownFrom(moment, zone, layout, i + 1)
     pass
 
-lemma shownFromPadded(moment: time.Moment, layout: bytes, i: int):
+lemma shownFromPadded(moment: time.Moment, zone: string, layout: bytes, i: int):
     require moment.isValid() and 0 <= i and i + 2 < len(layout)
     require layout[i] == '%' and layout[i + 1] == '-'
-    ensure shownFrom(moment, layout, i)
-        == unpadded(piece(moment, layout[i + 2])).bytes + shownFrom(moment, layout, i + 3)
+    ensure shownFrom(moment, zone, layout, i)
+        == unpadded(pieceIn(moment, zone, layout[i + 2])).bytes
+            + shownFrom(moment, zone, layout, i + 3)
     pass
 
-lemma shownFromPiece(moment: time.Moment, layout: bytes, i: int):
+lemma shownFromPiece(moment: time.Moment, zone: string, layout: bytes, i: int):
     require moment.isValid() and 0 <= i and i + 1 < len(layout) and layout[i] == '%'
     require not (layout[i + 1] == '-' and i + 2 < len(layout))
-    ensure shownFrom(moment, layout, i)
-        == piece(moment, layout[i + 1]).bytes + shownFrom(moment, layout, i + 2)
+    ensure shownFrom(moment, zone, layout, i)
+        == pieceIn(moment, zone, layout[i + 1]).bytes + shownFrom(moment, zone, layout, i + 2)
     pass
+
+impl pieceIn(moment: time.Moment, zone: string, letter: int) -> string:
+    if letter == 'Z':
+        return zone.clone()
+    return piece(moment, letter)
 
 proof weeksAreThoseOfTheStandard():
     pass
