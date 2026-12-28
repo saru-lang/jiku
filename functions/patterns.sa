@@ -145,16 +145,6 @@ fn matchShownAt(
         assert endAt - startAt == charactersIn(text.bytes, span)
     return value.Object(value.Members.of(members))
 
-impl matchShown(text: string, found: regex.Match, names: List[string]) -> value.Value:
-    span = spanOf(found, 0)
-    groups = [captureShown(text, found, names, i) for i in range(1, len(found.groups))]
-    mut members: Map[string, value.Value] = Map.new()
-    members.put("offset", numberOf(charactersTo(text.bytes, span.start)))
-    members.put("length", numberOf(charactersIn(text.bytes, span)))
-    members.put("string", value.String(partOf(text, span)))
-    members.put("captures", value.Array(value.Items.of(groups)))
-    return value.Object(value.Members.of(members))
-
 impl captureShown(text: string, found: regex.Match, names: List[string], group: int) -> value.Value:
     name = nameShown(names, group)
     if group < 0 or group >= len(found.groups) or found.groups[group] is None:
