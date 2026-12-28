@@ -70,6 +70,7 @@ salt, tea
 ### Dates
 
 - Years go from 1 to 9999.
+- `strftime` writes `UTC` for `%Z` on every system. jq writes `GMT` on Linux.
 - `now` is the time at which jiku began, and the same everywhere in a run.
 - `strptime` reads `%z` and `%Z` and leaves the offset out, as jq does on Linux.
 - `strptime` refuses `%s` and the letters for weeks.

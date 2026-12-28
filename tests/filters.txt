@@ -545,7 +545,7 @@ try test("a") catch .
 .[]?|numbers|gmtime|mktime
 (0,1425599621,1425599621.678,-100,951782400,4102444799)|gmtime,todate,(gmtime|mktime,todate)
 (0,1425599621,1230768000,1609459200,1735603200)|strftime("%a %A %b %B %h %d %e %j %m %y %Y %H %I %M %S %p")
-(0,1425599621,1230768000,1609459200,1735603200)|strftime("%C %D %F %g %G %k %l %n %r %R %s %t %T %u %U %V %w %W %z %Z %% %c %x %X")
+(0,1425599621,1230768000,1609459200,1735603200)|strftime("%C %D %F %g %G %k %l %n %r %R %s %t %T %u %U %V %w %W %z %% %c %x %X")
 range(0;800;7)|1500000000+86400*.|strftime("%F %a %j %U %V %W %G %g %u %w")
 1425599621|strftime(""),strftime("é %Y日"),strftime("100%")
 "2015-03-05T23:51:47Z","1970-01-01T00:00:00Z","2024-02-29T12:00:00Z"|fromdate,strptime("%Y-%m-%dT%H:%M:%SZ")
