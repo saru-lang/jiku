@@ -230,3 +230,83 @@ lemma joinedStepsAreNotNegative(first: Told, second: Told):
     ensure joined(first, second).steps >= 0
     if first.outcome.failure is Some:
         assert joined(first, second) == first
+
+lemma joinedOutcome(first: Told, second: Told):
+    ensure joined(first, second).outcome == followed(first.outcome, second.outcome)
+    if first.outcome.failure is Some:
+        assert joined(first, second) == first
+    else:
+        assert joined(first, second)
+            == Told(followed(first.outcome, second.outcome), first.steps + second.steps)
+
+lemma tickOutcome(first: Told):
+    ensure tick(first).outcome == first.outcome
+
+lemma afterOutcome(n: int, first: Told):
+    ensure after(n, first).outcome == first.outcome
+
+lemma countedOutcome(program: Filter, input: int):
+    ensure counted(program, input).outcome == run(program, input)
+    decreases size(program), 0, 0
+    match program:
+        case Identity | Constant(_) | Fail: pass
+        case Comma(first, second):
+            countedOutcome(first, input)
+            countedOutcome(second, input)
+            joinedOutcome(counted(first, input), counted(second, input))
+        case Pipe(first, second):
+            countedOutcome(first, input)
+            found = counted(first, input)
+            each = countedThrough(second, found.outcome.values, len(found.outcome.values))
+            countedThroughOutcome(second, found.outcome.values, len(found.outcome.values))
+            joinedOutcome(each, failing(found.outcome.failure))
+        case Divide(left, right):
+            countedOutcome(right, input)
+            countedOutcome(left, input)
+            found = counted(right, input)
+            lefts = counted(left, input)
+            each = countedQuotients(lefts, found.outcome.values, len(found.outcome.values))
+            countedQuotientsOutcome(lefts, found.outcome.values, len(found.outcome.values))
+            joinedOutcome(each, failing(found.outcome.failure))
+
+lemma countedThroughOutcome(program: Filter, values: List[int], n: int):
+    ensure countedThrough(program, values, n).outcome == through(program, values, n)
+    decreases size(program), 1, n
+    if 0 < n <= len(values):
+        countedThroughOutcome(program, values, n - 1)
+        countedOutcome(program, values[n - 1])
+        joinedOutcome(countedThrough(program, values, n - 1), tick(counted(program, values[n - 1])))
+        tickOutcome(counted(program, values[n - 1]))
+
+lemma countedQuotientsOutcome(lefts: Told, rights: List[int], n: int):
+    ensure countedQuotients(lefts, rights, n).outcome == quotients(lefts.outcome, rights, n)
+    decreases n
+    if 0 < n <= len(rights):
+        countedQuotientsOutcome(lefts, rights, n - 1)
+        countedQuotientsByOutcome(lefts, rights[n - 1])
+        joinedOutcome(
+            countedQuotients(lefts, rights, n - 1), tick(countedQuotientsBy(lefts, rights[n - 1]))
+        )
+        tickOutcome(countedQuotientsBy(lefts, rights[n - 1]))
+
+lemma countedQuotientsByOutcome(lefts: Told, right: int):
+    ensure countedQuotientsBy(lefts, right).outcome == quotientsBy(lefts.outcome, right)
+    countedEachByOutcome(lefts.outcome.values, right, len(lefts.outcome.values))
+    joinedOutcome(
+        countedEachBy(lefts.outcome.values, right, len(lefts.outcome.values)),
+        failing(lefts.outcome.failure)
+    )
+    afterOutcome(
+        lefts.steps,
+        joined(
+            countedEachBy(lefts.outcome.values, right, len(lefts.outcome.values)),
+            failing(lefts.outcome.failure)
+        )
+    )
+
+lemma countedEachByOutcome(lefts: List[int], right: int, n: int):
+    ensure countedEachBy(lefts, right, n).outcome == eachBy(lefts, right, n)
+    decreases n
+    if 0 < n <= len(lefts):
+        countedEachByOutcome(lefts, right, n - 1)
+        joinedOutcome(countedEachBy(lefts, right, n - 1), Told(quotient(lefts[n - 1], right), 2))
