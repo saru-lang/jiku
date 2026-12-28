@@ -72,7 +72,7 @@ salt, tea
 - Years go from 1 to 9999.
 - `strftime` writes `UTC` for `%Z` on every system. jq writes `GMT` on Linux.
 - `strflocaltime` tells the hour that comes twice, when clocks go back, by the time that it is given. jq takes one of the two.
-- After the year 2100 the clocks of a zone change no more.
+- After the year 2101 the clocks of a zone change no more.
 - `now` is the time at which jiku began, and the same everywhere in a run.
 - `strptime` reads `%z` and `%Z` and leaves the offset out, as jq does on Linux.
 - `strptime` refuses `%s` and the letters for weeks.
