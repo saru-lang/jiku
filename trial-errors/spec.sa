@@ -80,7 +80,8 @@ fn failing(why: Option[int]) -> Told:
 fn counted(program: Filter, input: int) -> Told:
     decreases size(program), 0, 0
     match program:
-        case Identity | Constant(_) | Fail: return Told(run(program, input), 1)
+        case Identity | Constant(_): return Told(run(program, input), 1)
+        case Fail: return Told(run(program, input), 2)
         case Comma(first, second):
             return tick(joined(counted(first, input), counted(second, input)))
         case Pipe(first, second):

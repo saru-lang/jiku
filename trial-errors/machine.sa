@@ -79,3 +79,154 @@ lemma coversJoinedOnRight(second: Told, first: Told, first2: Told):
         pass
     else:
         pass
+
+lemma meaningOfStepsAreNotNegative(work: List[Task], n: int):
+    ensure meaningOf(work, n).steps >= 0
+    decreases n
+    if 0 < n <= len(work):
+        meaningStepsAreNotNegative(work[n - 1])
+        meaningOfStepsAreNotNegative(work, n - 1)
+        joinedStepsAreNotNegative(meaning(work[n - 1]), meaningOf(work, n - 1))
+
+lemma meaningStepsAreNotNegative(task: Task):
+    ensure meaning(task).steps >= 0
+    match task:
+        case Run(program, input, next):
+            countedStepsAreNotNegative(program, input)
+            forwardStepsAreNotNegative(next.value, counted(program, input))
+        case Give(given, next):
+            onwardStepsAreNotNegative(next.value, given)
+            tickStepsAreNotNegative(onward(next.value, given))
+        case Break(_): pass
+
+lemma countedStepsAreNotNegative(program: Filter, input: int):
+    ensure counted(program, input).steps >= 0
+    decreases size(program), 0, 0
+    match program:
+        case Identity | Constant(_) | Fail: pass
+        case Comma(first, second):
+            countedStepsAreNotNegative(first, input)
+            countedStepsAreNotNegative(second, input)
+            joinedStepsAreNotNegative(counted(first, input), counted(second, input))
+            tickStepsAreNotNegative(joined(counted(first, input), counted(second, input)))
+        case Pipe(first, second):
+            countedStepsAreNotNegative(first, input)
+            found = counted(first, input)
+            each = countedThrough(second, found.outcome.values, len(found.outcome.values))
+            countedThroughStepsAreNotNegative(
+                second, found.outcome.values, len(found.outcome.values)
+            )
+            joinedStepsAreNotNegative(each, failing(found.outcome.failure))
+            afterStepsAreNotNegative(found.steps, joined(each, failing(found.outcome.failure)))
+            tickStepsAreNotNegative(
+                after(found.steps, joined(each, failing(found.outcome.failure)))
+            )
+        case Divide(left, right):
+            countedStepsAreNotNegative(right, input)
+            countedStepsAreNotNegative(left, input)
+            found = counted(right, input)
+            lefts = counted(left, input)
+            each = countedQuotients(lefts, found.outcome.values, len(found.outcome.values))
+            countedQuotientsStepsAreNotNegative(
+                lefts, found.outcome.values, len(found.outcome.values)
+            )
+            joinedStepsAreNotNegative(each, failing(found.outcome.failure))
+            afterStepsAreNotNegative(found.steps, joined(each, failing(found.outcome.failure)))
+            tickStepsAreNotNegative(
+                after(found.steps, joined(each, failing(found.outcome.failure)))
+            )
+
+lemma countedThroughStepsAreNotNegative(program: Filter, values: List[int], n: int):
+    ensure countedThrough(program, values, n).steps >= 0
+    decreases size(program), 1, n
+    if 0 < n <= len(values):
+        countedThroughStepsAreNotNegative(program, values, n - 1)
+        countedStepsAreNotNegative(program, values[n - 1])
+        joinedStepsAreNotNegative(
+            countedThrough(program, values, n - 1), tick(counted(program, values[n - 1]))
+        )
+        tickStepsAreNotNegative(counted(program, values[n - 1]))
+
+lemma afterStepsAreNotNegative(n: int, first: Told):
+    require n >= 0 and first.steps >= 0
+    ensure after(n, first).steps >= 0
+
+lemma countedQuotientsStepsAreNotNegative(lefts: Told, rights: List[int], n: int):
+    require lefts.steps >= 0
+    ensure countedQuotients(lefts, rights, n).steps >= 0
+    decreases n
+    if 0 < n <= len(rights):
+        countedQuotientsStepsAreNotNegative(lefts, rights, n - 1)
+        countedQuotientsByStepsAreNotNegative(lefts, rights[n - 1])
+        joinedStepsAreNotNegative(
+            countedQuotients(lefts, rights, n - 1), tick(countedQuotientsBy(lefts, rights[n - 1]))
+        )
+        tickStepsAreNotNegative(countedQuotientsBy(lefts, rights[n - 1]))
+
+lemma countedQuotientsByStepsAreNotNegative(lefts: Told, right: int):
+    require lefts.steps >= 0
+    ensure countedQuotientsBy(lefts, right).steps >= 0
+    countedEachByStepsAreNotNegative(lefts.outcome.values, right, len(lefts.outcome.values))
+    joinedStepsAreNotNegative(
+        countedEachBy(lefts.outcome.values, right, len(lefts.outcome.values)),
+        failing(lefts.outcome.failure)
+    )
+    afterStepsAreNotNegative(
+        lefts.steps,
+        joined(
+            countedEachBy(lefts.outcome.values, right, len(lefts.outcome.values)),
+            failing(lefts.outcome.failure)
+        )
+    )
+
+lemma countedEachByStepsAreNotNegative(lefts: List[int], right: int, n: int):
+    ensure countedEachBy(lefts, right, n).steps >= 0
+    decreases n
+    if 0 < n <= len(lefts):
+        countedEachByStepsAreNotNegative(lefts, right, n - 1)
+        joinedStepsAreNotNegative(
+            countedEachBy(lefts, right, n - 1), Told(quotient(lefts[n - 1], right), 2)
+        )
+
+lemma forwardStepsAreNotNegative(next: Next, told: Told):
+    require told.steps >= 0
+    ensure forward(next, told).steps >= 0
+    decreases size(next), 2, 0
+    each = onwardAll(next, told.outcome.values, len(told.outcome.values))
+    onwardAllStepsAreNotNegative(next, told.outcome.values, len(told.outcome.values))
+    joinedStepsAreNotNegative(each, failing(told.outcome.failure))
+    afterStepsAreNotNegative(told.steps, joined(each, failing(told.outcome.failure)))
+
+lemma onwardAllStepsAreNotNegative(next: Next, values: List[int], n: int):
+    ensure onwardAll(next, values, n).steps >= 0
+    decreases size(next), 1, n
+    if 0 < n <= len(values):
+        onwardAllStepsAreNotNegative(next, values, n - 1)
+        onwardStepsAreNotNegative(next, values[n - 1])
+        joinedStepsAreNotNegative(onwardAll(next, values, n - 1), tick(onward(next, values[n - 1])))
+        tickStepsAreNotNegative(onward(next, values[n - 1]))
+
+lemma onwardStepsAreNotNegative(next: Next, given: int):
+    ensure onward(next, given).steps >= 0
+    decreases size(next), 0, 0
+    match next:
+        case End: pass
+        case PipeTo(second, more):
+            countedStepsAreNotNegative(second, given)
+            forwardStepsAreNotNegative(more.value, counted(second, given))
+        case LeftOf(left, input, more):
+            countedStepsAreNotNegative(left, input)
+            countedQuotientsByStepsAreNotNegative(counted(left, input), given)
+            forwardStepsAreNotNegative(more.value, countedQuotientsBy(counted(left, input), given))
+        case RightIs(right, more):
+            forwardStepsAreNotNegative(more.value, Told(quotient(given, right), 1))
+
+lemma tickStepsAreNotNegative(first: Told):
+    require first.steps >= 0
+    ensure tick(first).steps >= 0
+
+lemma joinedStepsAreNotNegative(first: Told, second: Told):
+    require first.steps >= 0 and second.steps >= 0
+    ensure joined(first, second).steps >= 0
+    if first.outcome.failure is Some:
+        assert joined(first, second) == first
