@@ -12,7 +12,6 @@ What no promise can say is that jq does the same. `tests/compare.py` runs both o
 
 - `value.Value` has its members in a list, so finding one takes time in proportion to how many there are. A `Map` can hold them since Saru 0.4.2 (saru-lang/jiku#4).
 - `rest` and `restFirst` in `evaluation/spec.sa` do what a function that takes a function could do, which is not found to end (saru-lang/saru#337).
-- A law has one computed claim. With several, the kernel of Saru 0.4.2 rejects the proof (saru-lang/saru#340).
 - The spec is written for the proof, and following it literally takes quadratic time in many places. The `impl` is where a function is fast, so measure with `tests/measure.sh` after a change.
 
 ## Handbook
