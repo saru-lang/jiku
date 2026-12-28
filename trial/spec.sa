@@ -67,3 +67,55 @@ fn onward(next: Next, given: int) -> List[int]:
             found = [max(a, given) for a in run(left, input)]
             return onwardAll(more.value, found, len(found))
         case RightIs(right, more): return onward(more.value, max(given, right))
+
+fn stepsOfRun(program: Filter, input: int) -> int:
+    decreases size(program), 0, 0
+    match program:
+        case Identity | Constant(_): return 1
+        case Comma(first, second): return 1 + stepsOfRun(first, input) + stepsOfRun(second, input)
+        case Pipe(first, second):
+            found = run(first, input)
+            return 1 + stepsOfRun(first, input) + stepsThrough(second, found, len(found))
+        case Larger(left, right):
+            each = 1 + stepsOfRun(left, input) + len(run(left, input))
+            return 1 + stepsOfRun(right, input) + len(run(right, input)) * each
+
+fn stepsThrough(program: Filter, values: List[int], n: int) -> int:
+    decreases size(program), 1, n
+    if n <= 0 or n > len(values):
+        return 0
+    return stepsThrough(program, values, n - 1) + 1 + stepsOfRun(program, values[n - 1])
+
+fn stepsOnward(next: Next, given: int) -> int:
+    decreases size(next), 0, 0
+    match next:
+        case End: return 0
+        case PipeTo(second, more):
+            found = run(second, given)
+            return stepsOfRun(second, given) + stepsOnwardAll(more.value, found, len(found))
+        case LeftOf(left, input, more):
+            lefts = run(left, input)
+            found = [max(a, given) for a in lefts]
+            return stepsOfRun(left, input)
+                + len(lefts)
+                + stepsOnwardAll(more.value, found, len(found))
+        case RightIs(right, more): return 1 + stepsOnward(more.value, max(given, right))
+
+fn stepsOnwardAll(next: Next, values: List[int], n: int) -> int:
+    decreases size(next), 1, n
+    if n <= 0 or n > len(values):
+        return 0
+    return stepsOnwardAll(next, values, n - 1) + 1 + stepsOnward(next, values[n - 1])
+
+fn stepsOf(task: Task) -> int:
+    match task:
+        case Run(program, input, next):
+            found = run(program, input)
+            return stepsOfRun(program, input) + stepsOnwardAll(next.value, found, len(found))
+        case Give(given, next): return 1 + stepsOnward(next.value, given)
+
+fn stepsOfAll(work: List[Task], n: int) -> int:
+    decreases n
+    if n <= 0 or n > len(work):
+        return 0
+    return stepsOf(work[n - 1]) + stepsOfAll(work, n - 1)
