@@ -376,6 +376,219 @@ pub impl setPath(
         case value.Array(keys): return withValueAt(given, keys.list(), 0, new)
         case _: return failure("Path must be specified as an array")
 
+pub impl opened(move given: value.Value, path: value.Value) -> Opened:
+    match path:
+        case value.Array(keys): return openedAt(given, keys.list(), 0)
+        case _: return Opened(given, value.Null)
+
+fn openedAt(move given: value.Value, keys: List[value.Value], i: int) -> Opened:
+    require isThere(given, keys, i)
+    ensure valueAt(given, keys, i) == Ok(result.part)
+    ensure result.whole == withHole(given, keys, i)
+    decreases len(keys) - i, 1
+    if i < 0 or i >= len(keys):
+        return Opened(value.Null, given)
+    match move given:
+        case value.Object(members): return openedMember(members.taken(), keys, i)
+        case value.Array(items): return openedItem(items.taken(), keys, i)
+        case other: return Opened(other, value.Null)
+
+fn openedMember(move members: Map[string, value.Value], keys: List[value.Value], i: int) -> Opened:
+    require 0 <= i < len(keys)
+    require isThere(value.Object(members), keys, i)
+    ensure valueAt(value.Object(members), keys, i) == Ok(result.part)
+    ensure result.whole == withHole(value.Object(members), keys, i)
+    decreases len(keys) - i, 0
+    proof:
+        was = members
+    match keys[i]:
+        case value.String(name):
+            place = members.index(name)
+            mut out = members
+            if place is Some:
+                at = place.value
+                part = out.entries()[at].value.clone()
+                out.setValue(at, value.Null)
+                inner = openedAt(part, keys, i + 1)
+                match move inner:
+                    case Opened(whole, found):
+                        proof:
+                            hole = whole
+                        out.setValue(at, whole)
+                        proof:
+                            assert index(value.Object(was), keys[i]) == Ok(was[at].value)
+                            assert out == was.put(name, hole)
+                        return Opened(value.Object(value.Members.of(out)), found)
+            return Opened(value.Object(value.Members.of(out)), value.Null)
+        case _: return Opened(value.Object(value.Members.of(members)), value.Null)
+
+fn openedItem(move items: List[value.Value], keys: List[value.Value], i: int) -> Opened:
+    require 0 <= i < len(keys)
+    require isThere(value.Array(items), keys, i)
+    ensure valueAt(value.Array(items), keys, i) == Ok(result.part)
+    ensure result.whole == withHole(value.Array(items), keys, i)
+    decreases len(keys) - i, 0
+    proof:
+        was = items
+    at = placeOf(items, keys[i])
+    mut out = items
+    if 0 <= at < len(out):
+        part = out[at].replace(value.Null)
+        inner = openedAt(part, keys, i + 1)
+        match move inner:
+            case Opened(whole, found):
+                proof:
+                    hole = whole
+                _ = out[at].replace(whole)
+                proof:
+                    assert index(value.Array(was), keys[i]) == Ok(was[at])
+                    assert out == was[:at] + [hole] + was[at + 1:]
+                return Opened(value.Array(value.Items.of(out)), found)
+    return Opened(value.Array(value.Items.of(out)), value.Null)
+
+pub impl canOpen(given: value.Value, path: value.Value) -> bool:
+    match path:
+        case value.Array(keys): return isThere(given, keys.list(), 0)
+        case _: return false
+
+proof theHoleTakesWhatComes(given: value.Value, path: value.Value, new: value.Value):
+    holeTakes(given, path.items, 0, new)
+
+lemma holeTakes(given: value.Value, keys: List[value.Value], i: int, new: value.Value):
+    require 0 <= i and isThere(given, keys, i)
+    ensure withValueAt(withHole(given, keys, i), keys, i, new) == withValueAt(given, keys, i, new)
+    decreases len(keys) - i, 1
+    if i < len(keys):
+        if given is value.Object and keys[i] is value.String:
+            assert given == value.Object(given.members)
+            holeTakesInMember(given.members, keys[i].text, keys, i, new)
+            assert withValueAt(withHole(given, keys, i), keys, i, new)
+                == withValueAt(given, keys, i, new)
+        else:
+            assert given is value.Array and (keys[i] is value.Number or keys[i] is value.Literal)
+            assert given == value.Array(given.items)
+            holeTakesInItem(given.items, keys, i, new)
+            assert withValueAt(withHole(given, keys, i), keys, i, new)
+                == withValueAt(given, keys, i, new)
+
+lemma holeTakesInMember(
+    members: Map[string, value.Value],
+    name: string,
+    keys: List[value.Value],
+    i: int,
+    new: value.Value
+):
+    require 0 <= i < len(keys) and keys[i] == value.String(name)
+    require isThere(value.Object(members), keys, i)
+    ensure withValueAt(withHole(value.Object(members), keys, i), keys, i, new)
+        == withValueAt(value.Object(members), keys, i, new)
+    decreases len(keys) - i, 0
+    part = members.getOr(name, value.Null)
+    hole = withHole(part, keys, i + 1)
+    holeTakes(part, keys, i + 1, new)
+    opened = members.put(name, hole)
+    assert withHole(value.Object(members), keys, i) == value.Object(opened)
+    indexOfPut(members, name, hole)
+    assert index(value.Object(members), keys[i]) == Ok(part)
+    made = withValueAt(part, keys, i + 1, new)
+    if made is Ok:
+        putTwice(members, name, hole, made.value)
+
+lemma indexOfPut(members: Map[string, value.Value], name: string, part: value.Value):
+    ensure index(value.Object(members.put(name, part)), value.String(name)) == Ok(part)
+    grown = members.put(name, part)
+    assert grown.getOr(name, value.Null) == part
+    assert index(value.Object(grown), value.String(name)) == Ok(grown.getOr(name, value.Null))
+
+lemma putTwice(
+    members: Map[string, value.Value], name: string, first: value.Value, second: value.Value
+):
+    ensure members.put(name, first).put(name, second) == members.put(name, second)
+    pass
+
+lemma holeTakesInItem(items: List[value.Value], keys: List[value.Value], i: int, new: value.Value):
+    require 0 <= i < len(keys) and (keys[i] is value.Number or keys[i] is value.Literal)
+    require isThere(value.Array(items), keys, i)
+    ensure withValueAt(withHole(value.Array(items), keys, i), keys, i, new)
+        == withValueAt(value.Array(items), keys, i, new)
+    decreases len(keys) - i, 0
+    at = placeOf(items, keys[i])
+    hole = withHole(items[at], keys, i + 1)
+    holeTakes(items[at], keys, i + 1, new)
+    opened = items[:at] + [hole] + items[at + 1:]
+    assert withHole(value.Array(items), keys, i) == value.Array(opened)
+    indexOfHole(items, keys[i], hole)
+    assert index(value.Array(items), keys[i]) == Ok(items[at])
+    made = withValueAt(items[at], keys, i + 1, new)
+    stepInto(value.Array(opened), keys, i, hole, new)
+    stepInto(value.Array(items), keys, i, items[at], new)
+    if made is Ok:
+        partInArray(opened, keys[i], at, made.value)
+        partInArray(items, keys[i], at, made.value)
+        assert opened[:at] == items[:at] and opened[at + 1:] == items[at + 1:]
+        assert withPart(value.Array(opened), keys[i], made.value)
+            == withPart(value.Array(items), keys[i], made.value)
+    assert withValueAt(value.Array(opened), keys, i, new)
+        == withValueAt(value.Array(items), keys, i, new)
+
+lemma indexOfHole(items: List[value.Value], key: value.Value, hole: value.Value):
+    require key is value.Number or key is value.Literal
+    require 0 <= placeOf(items, key) < len(items)
+    ensure index(
+        value.Array(items[:placeOf(items, key)] + [hole] + items[placeOf(items, key) + 1:]), key
+    )
+        == Ok(hole)
+    pass
+
+lemma stepInto(
+    given: value.Value, keys: List[value.Value], i: int, part: value.Value, new: value.Value
+):
+    require 0 <= i < len(keys) and index(given, keys[i]) == Ok(part)
+    ensure withValueAt(part, keys, i + 1, new) is Ok
+        implies withValueAt(given, keys, i, new)
+            == withPart(given, keys[i], withValueAt(part, keys, i + 1, new).value)
+    ensure withValueAt(part, keys, i + 1, new) is Err
+        implies withValueAt(given, keys, i, new) == withValueAt(part, keys, i + 1, new)
+    pass
+
+lemma partInArray(items: List[value.Value], key: value.Value, at: int, part: value.Value):
+    require key is value.Number or key is value.Literal
+    require at == (wholeOf(key) + len(items) if wholeOf(key) < 0 else wholeOf(key))
+    require 0 <= at and at < len(items) and at <= largestPlace
+    ensure withPart(value.Array(items), key, part)
+        == Ok(value.Array(items[:at] + [part] + items[at + 1:]))
+    assert withItem(items, wholeOf(key), part)
+        == Ok(value.Array(items[:at] + [part] + items[at + 1:]))
+    assert withPart(value.Array(items), key, part) == withItem(items, wholeOf(key), part)
+    pass
+
+proof whatWasThereIsTheOpenedPart(given: value.Value, path: value.Value):
+    thereIsAPart(given, path.items, 0)
+
+lemma thereIsAPart(given: value.Value, keys: List[value.Value], i: int):
+    require 0 <= i and isThere(given, keys, i)
+    ensure valueAt(given, keys, i) is Ok
+    decreases len(keys) - i
+    if i < len(keys):
+        inner = index(given, keys[i])
+        assert inner is Ok and isThere(inner.value, keys, i + 1)
+        thereIsAPart(inner.value, keys, i + 1)
+
+impl isThere(given: value.Value, keys: List[value.Value], i: int) -> bool:
+    decreases len(keys) - i
+    if i < 0 or i >= len(keys):
+        return true
+    match (given, keys[i]):
+        case(value.Object(members), value.String(name)):
+            found = members.map().get(name)
+            return found is Some and isThere(found.value, keys, i + 1)
+        case(value.Array(items), value.Number(_) | value.Literal(_)):
+            at = placeOf(items.list(), keys[i])
+            if not 0 <= at < len(items.list()) or at > largestPlace:
+                return false
+            return isThere(items.list()[at], keys, i + 1)
+        case _: return false
+
 impl withValueAt(
     move given: value.Value, keys: List[value.Value], i: int, move new: value.Value
 ) -> Result[value.Value, value.Value]:
@@ -418,17 +631,6 @@ impl withValueAt(
             proof:
                 assert other == original
             return withPartChanged(other, keys, i, new)
-
-lemma partInArray(items: List[value.Value], key: value.Value, at: int, part: value.Value):
-    require key is value.Number or key is value.Literal
-    require at == (wholeOf(key) + len(items) if wholeOf(key) < 0 else wholeOf(key))
-    require 0 <= at and at < len(items) and at <= largestPlace
-    ensure withPart(value.Array(items), key, part)
-        == Ok(value.Array(items[:at] + [part] + items[at + 1:]))
-    assert withItem(items, wholeOf(key), part)
-        == Ok(value.Array(items[:at] + [part] + items[at + 1:]))
-    assert withPart(value.Array(items), key, part) == withItem(items, wholeOf(key), part)
-    pass
 
 fn withPartChanged(
     move given: value.Value, keys: List[value.Value], i: int, move new: value.Value
