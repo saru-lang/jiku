@@ -1,3 +1,6 @@
+proof aFunctionKnowsWhereItWasDefined():
+    pass
+
 proof aPathIsAskedForAtTheEnd():
     pass
 

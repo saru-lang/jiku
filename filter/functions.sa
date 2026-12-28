@@ -1,0 +1,145 @@
+use value
+
+impl definedAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 8
+    if depth <= 0:
+        return Err(TooDeep(at))
+    found = try functionAt(source, at, depth - 1)
+    mut functions = source.functions.clone()
+    functions.push(found.name.clone())
+    inner = Source(source.text.clone(), source.variables.clone(), functions)
+    rest = try pipeAt(inner, found.end, depth - 1)
+    match move rest:
+        case Parsed(whole, stop):
+            return Ok(
+                Parsed(
+                    Define(found.name.clone(), found.parameters.clone(), found.body.clone(), whole),
+                    stop
+                )
+            )
+
+impl functionAt(source: Source, at: int, depth: int) -> Result[Function, Problem]:
+    decreases depth, 12
+    token = tokenAt(source.text, at)
+    if depth <= 0:
+        return Err(TooDeep(token.start))
+    name = textOf(source.text, token.start, token.end)
+    if token.kind is not Word or name in keywords:
+        return Err(Unexpected(token.start))
+    parameters = try parametersAt(source, token.end)
+    title = titleOf(name.clone(), len(parameters.items))
+    names = [titleOf(item.name, 0) for item in parameters.items]
+    values = [item.name.clone() for item in parameters.items if item.isValue]
+    mut known = source.functions.clone()
+    known.push(title.clone())
+    known.append(names.clone())
+    mut variables = source.variables.clone()
+    variables.append(values)
+    inner = Source(source.text.clone(), variables, known)
+    body = try pipeAt(inner, try expect(source, parameters.end, ":"), depth - 1)
+    end = try expect(source, body.end, ";")
+    whole = body.filter.clone()
+    return Ok(Function(title, names, withValues(parameters.items, whole), end))
+
+impl parametersAt(source: Source, at: int) -> Result[Parameters, Problem]:
+    if not isNext(source, at, "("):
+        return Ok(Parameters([], at))
+    return parametersFrom(source, tokenAt(source.text, at).end, [], mostParameters)
+
+impl parametersFrom(
+    source: Source, at: int, move before: List[Parameter], left: int
+) -> Result[Parameters, Problem]:
+    decreases left
+    token = tokenAt(source.text, at)
+    if left <= 0:
+        return Err(TooDeep(token.start))
+    isValue = token.kind is Binding
+    name = textOf(source.text, token.start + (1 if isValue else 0), token.end)
+    if not isValue and (token.kind is not Word or name in keywords):
+        return Err(Unexpected(token.start))
+    mut items = before
+    items.push(Parameter(name, isValue))
+    if isNext(source, token.end, ";"):
+        return parametersFrom(source, tokenAt(source.text, token.end).end, items, left - 1)
+    return Ok(Parameters(items, try expect(source, token.end, ")")))
+
+impl titleOf(name: string, count: int) -> string:
+    return f"{name}/{count}"
+
+impl withValues(parameters: List[Parameter], move body: Filter) -> Filter:
+    decreases len(parameters)
+    if len(parameters) == 0:
+        return body
+    last = parameters[len(parameters) - 1].clone()
+    if not last.isValue:
+        return withValues(parameters[:len(parameters) - 1], body)
+    bound = Bind(Call(titleOf(last.name.clone(), 0), []), last.name.clone(), body)
+    return withValues(parameters[:len(parameters) - 1], bound)
+
+proof functionsAreDefined():
+    pass
+
+impl called(
+    source: Source, token: Token, arguments: List[Filter], end: int, depth: int
+) -> Result[Parsed, Problem]:
+    decreases depth, 13
+    name = textOf(source.text, token.start, token.end)
+    title = titleOf(name.clone(), len(arguments))
+    if title in source.functions:
+        return Ok(Parsed(Call(title, arguments.clone()), end))
+    found = definition(name.clone(), arguments.clone())
+    match move found:
+        case Some(whole): return Ok(Parsed(whole, end))
+        case None: pass
+    text = libraryText(title.clone())
+    if text is None:
+        return Err(Undefined(token.start, name, len(arguments)))
+    if depth <= 0:
+        return Err(TooDeep(token.start))
+    library = Source(text.value.clone(), [], [])
+    function = try functionAt(library, tokenAt(library.text, 0).end, depth - 1)
+    return Ok(
+        Parsed(
+            Define(
+                title.clone(),
+                function.parameters.clone(),
+                function.body.clone(),
+                Call(title, arguments.clone())
+            ),
+            end
+        )
+    )
+
+impl libraryText(title: string) -> Option[string]:
+    match title:
+        case "recurse/1": return Some("def recurse(f): def r: ., (f | r); r;")
+        case "recurse/2": return Some("def recurse(f; g): def r: ., (f | select(g) | r); r;")
+        case "repeat/1": return Some("def repeat(f): def r: ., (f | r); r;")
+        case "while/2":
+            return Some("def while(c; f): def r: if c then ., (f | r) else empty end; r;")
+        case "until/2": return Some("def until(c; f): def r: if c then . else f | r end; r;")
+        case "walk/1":
+            return Some(
+                "def walk(f): def w: if type == \"object\" then map_values(w) elif type == \"array\" then map(w) else . end | f; w;"
+            )
+        case "combinations/0":
+            return Some(
+                "def combinations: if length == 0 then [] else .[0][] as $x | (.[1:] | combinations) as $w | [$x] + $w end;"
+            )
+        case "combinations/1":
+            return Some("def combinations(n): . as $dot | [range(n)] | map($dot) | combinations;")
+        case "tostream/0":
+            return Some(
+                "def tostream: path(def r: (.[]? | r), .; r) as $p | getpath($p) | reduce path(.[]?) as $q ([$p, .]; [$p + $q]);"
+            )
+        case "fromstream/1":
+            return Some(
+                "def fromstream(f): {x: null, e: false} as $init | foreach f as $i ($init; if .e then $init else . end | if $i | length == 2 then setpath([\"e\"]; $i[0] | length == 0) | setpath([\"x\"] + $i[0]; $i[1]) else setpath([\"e\"]; $i[0] | length == 1) end; if .e then .x else empty end);"
+            )
+        case "truncate_stream/1":
+            return Some(
+                "def truncate_stream(stream): . as $n | null | stream | . as $input | if (.[0] | length) > $n then setpath([0]; .[0][$n:]) else empty end;"
+            )
+        case "finites/0": return Some("def finites: select(isinfinite or isnan | not);")
+        case "normals/0": return Some("def normals: select(isnormal);")
+        case _: return None

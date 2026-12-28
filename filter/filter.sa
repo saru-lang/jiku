@@ -1,7 +1,7 @@
 use std::encoding::hex
 
 pub impl parse(text: bytes, variables: List[string]) -> Result[Filter, Problem]:
-    found = try pipeAt(Source(text.clone(), variables.clone()), 0, deepest)
+    found = try pipeAt(Source(text.clone(), variables.clone(), []), 0, deepest)
     rest = tokenAt(text, found.end)
     if rest.kind is End:
         match move found:
@@ -19,6 +19,8 @@ proof assignmentsBindBetweenAlternativesAndOr():
 
 impl boundAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 9
+    if isNext(source, at, "def"):
+        return definedAt(source, tokenAt(source.text, at).end, depth)
     first = try operationAt(source, at, 0, depth)
     if not isNext(source, first.end, "as"):
         return Ok(first)
@@ -163,7 +165,7 @@ proof onlyTheStepIsTried():
 lemma parenthesizedIsTried():
     ensure parse("(.a)?", []) == Ok(Try(Binary(Index, Identity, textConstant("a")), Nothing))
     a = Binary(Index, Identity, textConstant("a"))
-    source = Source("(.a)?".bytes, [])
+    source = Source("(.a)?".bytes, [], [])
     assert pipeAt(source, 1, deepest - 2) == Ok(Parsed(a, 3))
     assert afterTerm(source, Parsed(a, 4), deepest - 1) == Ok(Parsed(Try(a, Nothing), 5))
     assert termAt(source, 0, deepest) == Ok(Parsed(Try(a, Nothing), 5))
@@ -186,7 +188,7 @@ lemma joinedTexts():
     whole = Binary(
         Plus, Binary(Plus, textConstant("a"), Unary(ToString, Identity)), textConstant("b")
     )
-    source = Source("\"a\\(.)b\"".bytes, [])
+    source = Source("\"a\\(.)b\"".bytes, [], [])
     assert pipeAt(source, 4, deepest - 3) == Ok(Parsed(Identity, 5))
     assert textFrom(source, 1, textConstant(""), "text", deepest - 2) == Ok(Parsed(whole, 8))
     assert primaryAt(source, tokenAt(source.text, 0), deepest - 1) == Ok(Parsed(whole, 8))
@@ -237,7 +239,7 @@ impl wordAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]
                 return argumentsFrom(
                     source, token, tokenAt(source.text, token.end).end, [], depth - 1
                 )
-            return called(token, name, [], token.end)
+            return called(source, token, [], token.end, depth - 1)
 
 impl foldAt(source: Source, word: string, at: int, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 11
@@ -304,16 +306,7 @@ impl argumentsFrom(
     if isNext(source, stop, ";"):
         return argumentsFrom(source, name, tokenAt(source.text, stop).end, arguments, depth - 1)
     end = try expect(source, stop, ")")
-    return called(name, textOf(source.text, name.start, name.end), arguments, end)
-
-impl called(
-    token: Token, move name: string, move arguments: List[Filter], end: int
-) -> Result[Parsed, Problem]:
-    count = len(arguments)
-    found = definition(name, arguments)
-    match move found:
-        case None: return Err(Undefined(token.start, name, count))
-        case Some(whole): return Ok(Parsed(whole, end))
+    return called(source, name, arguments, end, depth - 1)
 
 impl signAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 4

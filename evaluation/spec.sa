@@ -105,57 +105,6 @@ fn run(program: filter.Filter, input: value.Value, scope: Scope) -> Outcome:
                 return outcome(functions.failure("Too many nested calls"))
             return run(found.value.body, input, called(found.value, arguments, scope))
 
-fn deeper(scope: Scope) -> Scope:
-    return scope.with(depth = scope.depth - 1 if scope.depth > 0 else 0)
-
-fn isPassedOn(program: filter.Filter) -> bool:
-    return program is filter.Pipe or program is filter.If or program is filter.Bind
-
-fn functionNamed(functions: List[Function], name: string, n: int) -> Option[Function]:
-    decreases n
-    if n <= 0 or n > len(functions):
-        return None
-    if functions[n - 1].name == name:
-        return Some(functions[n - 1])
-    return functionNamed(functions, name, n - 1)
-
-fn called(function: Function, arguments: List[filter.Filter], scope: Scope) -> Scope:
-    require scope.calls > 0
-    ensure result.calls == scope.calls - 1
-    given = [
-        Function(function.parameters[i], [], arguments[i], scope)
-        for i in range(min(len(function.parameters), len(arguments)))
-    ]
-    known = function.scope.functions + [function] + given
-    return Scope(function.scope.values, known, scope.calls - 1, scope.depth)
-
-fn scopeOf(values: Variables) -> Scope:
-    return Scope(values, [], mostCalls, deepestRuns)
-
-law aFunctionKnowsWhereItWasDefined():
-    one = filter.Constant(value.Bool(true))
-    body = filter.Call("f/0", [])
-    passed = filter.Define("g/1", ["f/0"], body, filter.Call("g/1", [one]))
-    ensure run(filter.Define("f/0", [], filter.Identity, passed), value.Null, scopeOf([]))
-        == Outcome([value.Bool(true)], None)
-
-fn trimmedOf(updated: Result[Changed, value.Value]) -> Outcome:
-    match updated:
-        case Err(why): return Outcome([], Some(why))
-        case Ok(Changed(whole, dropped)):
-            return outcome(functions.deletePaths(whole, value.Array(dropped)))
-
-fn limited(count: value.Value, found: Outcome) -> Outcome:
-    size = functions.toFloat(count)
-    if size is None:
-        return outcome(functions.failure("Invalid arguments to limit"))
-    if not size.value >= 0.0:
-        return outcome(functions.failure("limit doesn't support negative count"))
-    wanted = f64.ceil(size.value)
-    if wanted > f64(len(found.values)):
-        return found
-    return Outcome(found.values[:functions.whole(wanted)], None)
-
 fn reduced(program: filter.Filter, found: Outcome, start: value.Value, scope: Scope) -> Outcome:
     decreases scope.calls, size(program), 1, 0
     ended = steps(program, found.values, len(found.values), start, scope)
@@ -183,9 +132,6 @@ fn steps(
             return Steps(followed(before.outcome, shown), lastOf(found.values))
         case _: return before
 
-fn withValue(scope: Scope, name: string, given: value.Value) -> Scope:
-    return scope.with(values = scope.values.put(name, given))
-
 fn lastOf(values: List[value.Value]) -> value.Value:
     return value.Null if len(values) == 0 else values[len(values) - 1]
 
@@ -193,6 +139,20 @@ fn traced(program: filter.Filter, found: Outcome, start: value.Value, scope: Sco
     decreases scope.calls, size(program), 1, 0
     ended = steps(program, found.values, len(found.values), start, scope)
     return followed(ended.outcome, Outcome([], found.failure))
+
+fn pathsOnly(found: Places) -> Places:
+    count = firstWithoutPath(found.found, 0)
+    if count >= len(found.found):
+        return found
+    text = "Invalid path expression with result " + functions.shown(found.found[count].given)
+    return Places(found.found[:count], Some(value.String(text)))
+
+fn firstWithoutPath(found: List[Place], i: int) -> n: int:
+    decreases len(found) - i
+    ensure i <= n and (i <= len(found) implies n <= len(found))
+    if i < 0 or i >= len(found) or not found[i].isPath:
+        return i
+    return firstWithoutPath(found, i + 1)
 
 fn places(program: filter.Filter, at: Place, scope: Scope) -> Places:
     decreases scope.calls, size(program), 3, 0
@@ -258,34 +218,6 @@ fn places(program: filter.Filter, at: Place, scope: Scope) -> Places:
         case _:
             found = run(program, at.given, inner)
             return Places([placeOf(at, given) for given in found.values], found.failure)
-
-fn placeOf(at: Place, given: value.Value) -> Place:
-    isSame = match (at.given, given):
-        case(value.Null, value.Null): true
-        case(value.Bool(first), value.Bool(second)): first == second
-        case _: false
-    return Place(at.path, given, at.isPath and isSame)
-
-fn pathsOnly(found: Places) -> Places:
-    count = firstWithoutPath(found.found, 0)
-    if count >= len(found.found):
-        return found
-    text = "Invalid path expression with result " + functions.shown(found.found[count].given)
-    return Places(found.found[:count], Some(value.String(text)))
-
-fn firstWithoutPath(found: List[Place], i: int) -> n: int:
-    decreases len(found) - i
-    ensure i <= n and (i <= len(found) implies n <= len(found))
-    if i < 0 or i >= len(found) or not found[i].isPath:
-        return i
-    return firstWithoutPath(found, i + 1)
-
-law aPathIsAskedForAtTheEnd():
-    root = Place([], value.Bool(true), true)
-    one = filter.Constant(value.Number(1.0))
-    ensure places(filter.Pipe(one, filter.Nothing), root, scopeOf([])) == Places([], None)
-    ensure places(one, root, scopeOf([])) == Places([Place([], value.Number(1.0), false)], None)
-    ensure firstWithoutPath([Place([], value.Null, false)], 0) == 0
 
 fn placesUnder(at: Place) -> Places:
     if at.isPath:
@@ -393,6 +325,13 @@ fn placesLimited(count: value.Value, found: Places) -> Places:
     size = limited(count, Outcome([p.given for p in found.found], found.failure))
     return Places(found.found[:len(size.values)], size.failure)
 
+fn placeOf(at: Place, given: value.Value) -> Place:
+    isSame = match (at.given, given):
+        case(value.Null, value.Null): true
+        case(value.Bool(first), value.Bool(second)): first == second
+        case _: false
+    return Place(at.path, given, at.isPath and isSame)
+
 fn replacements(input: value.Value, paths: Outcome, news: Outcome) -> Outcome:
     return each(paths, fn(p) = each(news, fn(new) = outcome(functions.setPath(input, p, new))))
 
@@ -415,6 +354,67 @@ fn updatedFirst(
                 return Err(new.failure.value)
             return Ok(Changed(before.whole, before.dropped + [path]))
         case _: return Ok(before)
+
+fn deeper(scope: Scope) -> Scope:
+    return scope.with(depth = scope.depth - 1 if scope.depth > 0 else 0)
+
+fn isPassedOn(program: filter.Filter) -> bool:
+    return program is filter.Pipe or program is filter.If or program is filter.Bind
+
+fn functionNamed(functions: List[Function], name: string, n: int) -> Option[Function]:
+    decreases n
+    if n <= 0 or n > len(functions):
+        return None
+    if functions[n - 1].name == name:
+        return Some(functions[n - 1])
+    return functionNamed(functions, name, n - 1)
+
+fn called(function: Function, arguments: List[filter.Filter], scope: Scope) -> Scope:
+    require scope.calls > 0
+    ensure result.calls == scope.calls - 1
+    given = [
+        Function(function.parameters[i], [], arguments[i], scope)
+        for i in range(min(len(function.parameters), len(arguments)))
+    ]
+    known = function.scope.functions + [function] + given
+    return Scope(function.scope.values, known, scope.calls - 1, scope.depth)
+
+fn scopeOf(values: Variables) -> Scope:
+    return Scope(values, [], mostCalls, deepestRuns)
+
+law aFunctionKnowsWhereItWasDefined():
+    one = filter.Constant(value.Bool(true))
+    body = filter.Call("f/0", [])
+    passed = filter.Define("g/1", ["f/0"], body, filter.Call("g/1", [one]))
+    ensure run(filter.Define("f/0", [], filter.Identity, passed), value.Null, scopeOf([]))
+        == Outcome([value.Bool(true)], None)
+
+law aPathIsAskedForAtTheEnd():
+    root = Place([], value.Bool(true), true)
+    one = filter.Constant(value.Number(1.0))
+    ensure places(filter.Pipe(one, filter.Nothing), root, scopeOf([])) == Places([], None)
+    ensure places(one, root, scopeOf([])) == Places([Place([], value.Number(1.0), false)], None)
+    ensure firstWithoutPath([Place([], value.Null, false)], 0) == 0
+
+fn trimmedOf(updated: Result[Changed, value.Value]) -> Outcome:
+    match updated:
+        case Err(why): return Outcome([], Some(why))
+        case Ok(Changed(whole, dropped)):
+            return outcome(functions.deletePaths(whole, value.Array(dropped)))
+
+fn limited(count: value.Value, found: Outcome) -> Outcome:
+    size = functions.toFloat(count)
+    if size is None:
+        return outcome(functions.failure("Invalid arguments to limit"))
+    if not size.value >= 0.0:
+        return outcome(functions.failure("limit doesn't support negative count"))
+    wanted = f64.ceil(size.value)
+    if wanted > f64(len(found.values)):
+        return found
+    return Outcome(found.values[:functions.whole(wanted)], None)
+
+fn withValue(scope: Scope, name: string, given: value.Value) -> Scope:
+    return scope.with(values = scope.values.put(name, given))
 
 fn built(members: List[filter.Pair], n: int, input: value.Value, scope: Scope) -> Outcome:
     decreases scope.calls, size(members), 1, n

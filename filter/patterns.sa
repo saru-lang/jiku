@@ -109,7 +109,7 @@ impl knowing(source: Source, choices: List[Pattern]) -> Source:
     for i, step in names:
         invariant variables == source.variables + [s.name for s in names[:i]]
         variables.push(step.name.clone())
-    return Source(source.text.clone(), variables)
+    return Source(source.text.clone(), variables, source.functions.clone())
 
 impl namesOf(choices: List[Pattern]) -> List[Step]:
     mut out: List[Step] = []

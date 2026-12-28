@@ -1,11 +1,9 @@
 use filter
 use value
 
-impl reduced(
-    program: filter.Filter, found: Outcome, start: value.Value, variables: Variables
-) -> Outcome:
-    decreases size(program), 1, 0
-    ended = steps(program, found.values, len(found.values), start, variables)
+impl reduced(program: filter.Filter, found: Outcome, start: value.Value, scope: Scope) -> Outcome:
+    decreases scope.calls, size(program), 1, 0
+    ended = steps(program, found.values, len(found.values), start, scope)
     match move ended:
         case Steps(outcome, state):
             if outcome.failure is Some:
@@ -13,13 +11,9 @@ impl reduced(
             return one(state) if found.failure is None else Outcome([], found.failure.clone())
 
 impl steps(
-    program: filter.Filter,
-    items: List[value.Value],
-    n: int,
-    start: value.Value,
-    variables: Variables
+    program: filter.Filter, items: List[value.Value], n: int, start: value.Value, scope: Scope
 ) -> Steps:
-    decreases size(program), 0, n
+    decreases scope.calls, size(program), 0, n
     if n <= 0 or n > len(items):
         return Steps(Outcome([], None), start.clone())
     mut state = start.clone()
@@ -27,15 +21,17 @@ impl steps(
     mut i = 0
     while i < n:
         invariant 0 <= i and i <= n and n <= len(items)
-        invariant Steps(acc, state) == steps(program, items, i, start, variables)
+        invariant Steps(acc, state) == steps(program, items, i, start, scope)
         decreases n - i
         if acc.failure is None:
-            inner = variables.clone().put(foldName(program), items[i].clone())
+            inner = withValue(scope, foldName(program), items[i].clone())
             match program:
                 case filter.Reduce(_, _, _, update):
                     found = run(update, state, inner)
                     match move found:
                         case Outcome(values, failure):
+                            proof:
+                                assert followed(acc, Outcome([], failure)) == Outcome([], failure)
                             state = lastOf(values)
                             acc = followed(acc, Outcome([], failure))
                 case filter.Foreach(_, _, _, update, extract):
@@ -53,14 +49,14 @@ impl steps(
                             acc = followed(acc, shown)
                 case _:
                     proof:
-                        stepsOfOther(program, items, i + 1, i, start, variables)
+                        stepsOfOther(program, items, i + 1, i, start, scope)
         else:
             proof:
-                stepsStopsAfterFailure(program, items, i + 1, i, start, variables)
+                stepsStopsAfterFailure(program, items, i + 1, i, start, scope)
         i += 1
     proof:
         assert i == n
-        assert Steps(acc, state) == steps(program, items, n, start, variables)
+        assert Steps(acc, state) == steps(program, items, n, start, scope)
     return Steps(acc, state)
 
 fn foldName(program: filter.Filter) -> string:
@@ -75,11 +71,11 @@ lemma stepsOfOther(
     n: int,
     i: int,
     start: value.Value,
-    variables: Variables
+    scope: Scope
 ):
     require not program is filter.Reduce and not program is filter.Foreach
     require 0 <= i and i <= n and n <= len(items)
-    ensure steps(program, items, n, start, variables) == steps(program, items, i, start, variables)
+    ensure steps(program, items, n, start, scope) == steps(program, items, i, start, scope)
     decreases n - i
     pass
 
@@ -89,11 +85,11 @@ lemma stepsStopsAfterFailure(
     n: int,
     i: int,
     start: value.Value,
-    variables: Variables
+    scope: Scope
 ):
     require 0 <= i and i <= n and n <= len(items)
-    require steps(program, items, i, start, variables).outcome.failure is Some
-    ensure steps(program, items, n, start, variables) == steps(program, items, i, start, variables)
+    require steps(program, items, i, start, scope).outcome.failure is Some
+    ensure steps(program, items, n, start, scope) == steps(program, items, i, start, scope)
     decreases n - i
     pass
 
@@ -103,11 +99,9 @@ impl lastOf(move values: List[value.Value]) -> value.Value:
         return value.Null
     return rest.pop()
 
-impl traced(
-    program: filter.Filter, found: Outcome, start: value.Value, variables: Variables
-) -> Outcome:
-    decreases size(program), 1, 0
-    ended = steps(program, found.values, len(found.values), start, variables)
+impl traced(program: filter.Filter, found: Outcome, start: value.Value, scope: Scope) -> Outcome:
+    decreases scope.calls, size(program), 1, 0
+    ended = steps(program, found.values, len(found.values), start, scope)
     match move ended:
         case Steps(outcome, _):
             return followed(outcome, Outcome([], found.failure.clone()))
