@@ -62,6 +62,7 @@ impl primaryAt(source: Source, token: Token, depth: int) -> Result[Parsed, Probl
                 )
             )
         case Quote: return textFrom(source, token.end, textConstant(""), "text", depth - 1)
+        case Format: return formatAt(source, token, depth - 1)
         case Binding: return variableAt(source, token)
         case Word: return wordAt(source, token, depth)
         case _: return signAt(source, token, depth)
@@ -314,88 +315,6 @@ impl called(
         case None: return Err(Undefined(token.start, name, count))
         case Some(whole): return Ok(Parsed(whole, end))
 
-impl definition(name: string, move arguments: List[Filter]) -> Option[Filter]:
-    mut rest = arguments
-    match len(rest):
-        case 0: return definitionOfNone(name)
-        case 1:
-            only = rest.pop()
-            return definitionOfOne(name, only)
-        case 2:
-            second = rest.pop()
-            first = rest.pop()
-            return definitionOfTwo(name, first, second)
-        case 3:
-            third = rest.pop()
-            second = rest.pop()
-            first = rest.pop()
-            if name == "range":
-                return Some(Range(first, second, third))
-            return None
-        case _: return None
-
-impl pathsWhere(move body: Filter) -> Filter:
-    isDeep = Binary(Greater, Unary(Length, Identity), numberConstant(0.0))
-    return Pipe(PathsOf(body), select(isDeep))
-
-impl select(move body: Filter) -> Filter:
-    return If(body, Identity, Nothing)
-
-impl definitionOfOne(name: string, move argument: Filter) -> Option[Filter]:
-    function = binaryNamed(name)
-    if function is Some:
-        return Some(Binary(function.value, Identity, argument))
-    match name:
-        case "map": return Some(map(argument))
-        case "select": return Some(select(argument))
-        case "error": return Some(Unary(Fail, argument))
-        case "path": return Some(PathsOf(argument))
-        case "paths": return Some(pathsWhere(Pipe(Descendants, select(argument))))
-        case "del": return Some(Binary(DeletePaths, Identity, Collect(PathsOf(argument))))
-        case "map_values": return Some(Update(Iterate(Identity), argument))
-        case "pick": return Some(picked(argument))
-        case "add": return Some(Unary(Add, Collect(argument)))
-        case "first": return Some(First(argument))
-        case "nth": return Some(Binary(Index, Identity, argument))
-        case "isempty": return Some(isEmpty(argument))
-        case "any" | "all": return definitionOfTwo(name, Iterate(Identity), argument)
-        case "range": return Some(Range(numberConstant(0.0), argument, numberConstant(1.0)))
-        case "with_entries":
-            return Some(Pipe(Unary(ToEntries, Identity), Unary(FromEntries, map(argument))))
-        case "in": return Some(asArgument(Has, argument))
-        case "inside": return Some(asArgument(Contains, argument))
-        case "sort_by": return Some(Binary(SortBy, Identity, map(Collect(argument))))
-        case "group_by": return Some(Binary(GroupBy, Identity, map(Collect(argument))))
-        case "unique_by": return Some(Binary(UniqueBy, Identity, map(Collect(argument))))
-        case "min_by": return Some(Binary(MinBy, Identity, map(Collect(argument))))
-        case "max_by": return Some(Binary(MaxBy, Identity, map(Collect(argument))))
-        case _: return None
-
-impl picked(move body: Filter) -> Filter:
-    part = Pipe(Variable("*input"), Binary(GetPath, Identity, Variable("*path")))
-    update = SetPath(Variable("*path"), part)
-    return Bind(Identity, "*input", Reduce(PathsOf(body), "*path", Constant(value.Null), update))
-
-impl map(move body: Filter) -> Filter:
-    return Collect(Pipe(Iterate(Identity), body))
-
-impl isEmpty(move body: Filter) -> Filter:
-    return First(Comma(Pipe(body, Constant(value.Bool(false))), Constant(value.Bool(true))))
-
-impl asArgument(function: Binary, move body: Filter) -> Filter:
-    return Bind(Identity, "*input", Pipe(body, Binary(function, Identity, Variable("*input"))))
-
-impl definitionOfTwo(name: string, move first: Filter, move second: Filter) -> Option[Filter]:
-    yes = Constant(value.Bool(true))
-    no = Constant(value.Bool(false))
-    match name:
-        case "range": return Some(Range(first, second, numberConstant(1.0)))
-        case "limit": return Some(Limit(first, second))
-        case "setpath": return Some(SetPath(first, second))
-        case "any": return Some(First(Comma(Pipe(first, If(second, yes, Nothing)), no)))
-        case "all": return Some(First(Comma(Pipe(first, If(second, Nothing, no)), yes)))
-        case _: return None
-
 impl signAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 4
     if depth <= 0:
@@ -455,6 +374,11 @@ impl keyAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
                 name = textOf(source.text, token.start + 1, token.end)
             return Ok(Parsed(textConstant(name), token.end))
         case Quote: return textFrom(source, token.end, textConstant(""), "text", depth - 1)
+        case Format:
+            text = tokenAt(source.text, token.end)
+            return formatAt(source, token, depth - 1)
+                if text.kind is Quote
+                else Err(Unexpected(text.start))
         case _:
             if not isSign(source, token, "("):
                 return Err(Unexpected(token.start))
@@ -469,7 +393,7 @@ impl valueOfKey(source: Source, token: Token, key: Parsed, depth: int) -> Result
         return pairValueAt(source, tokenAt(source.text, key.end).end, depth)
     if token.kind is Binding:
         return variableAt(source, token)
-    if token.kind is Word or token.kind is Quote:
+    if token.kind is Word or token.kind is Quote or token.kind is Format:
         return Ok(Parsed(Binary(Index, Identity, key.filter.clone()), key.end))
     return Err(Unexpected(tokenAt(source.text, key.end).start))
 

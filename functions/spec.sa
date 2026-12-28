@@ -160,13 +160,6 @@ law entriesComeBack():
     entries = toEntries(pair)
     ensure entries is Ok and fromEntries(entries.value) == Ok(pair)
 
-fn toBoolean(given: value.Value) -> Result[value.Value, value.Value]:
-    match given:
-        case value.Bool(_): return Ok(given)
-        case value.String("true"): return Ok(value.Bool(true))
-        case value.String("false"): return Ok(value.Bool(false))
-        case _: return failure(described(given) + " cannot be parsed as a boolean")
-
 fn isFloat(given: value.Value, condition: fn(f64) -> bool) -> bool:
     size = toFloat(given)
     return size is Some and condition(size.value)
@@ -184,13 +177,6 @@ fn row(
                 return failure(described(wrong.value) + " is not valid in a csv row")
             return Ok(value.String(string.join([field(item) for item in items], by)))
         case _: return failure(described(given) + " cannot be " + name + "-formatted, only array")
-
-fn firstNested(items: List[value.Value], i: int) -> Option[value.Value]:
-    decreases len(items) - i
-    if i < 0 or i >= len(items):
-        return None
-    isNested = items[i] is value.Array or items[i] is value.Object
-    return Some(items[i]) if isNested else firstNested(items, i + 1)
 
 fn csvField(given: value.Value) -> string:
     match given:
@@ -212,6 +198,20 @@ fn tsvField(given: value.Value) -> string:
 fn html(text: string) -> string:
     tags = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     return tags.replace("'", "&apos;").replace("\"", "&quot;")
+
+fn toBoolean(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Bool(_): return Ok(given)
+        case value.String("true"): return Ok(value.Bool(true))
+        case value.String("false"): return Ok(value.Bool(false))
+        case _: return failure(described(given) + " cannot be parsed as a boolean")
+
+fn firstNested(items: List[value.Value], i: int) -> Option[value.Value]:
+    decreases len(items) - i
+    if i < 0 or i >= len(items):
+        return None
+    isNested = items[i] is value.Array or items[i] is value.Object
+    return Some(items[i]) if isNested else firstNested(items, i + 1)
 
 fn uri(text: string) -> string:
     return string.join([uriByte(byte) for byte in text.bytes], "")
@@ -266,12 +266,6 @@ fn fromBase64(text: string) -> Result[value.Value, value.Value]:
     plain: bytes = [plainByte(content, i) for i in range(len(content) * 3 // 4)]
     return Ok(value.String(string.fromValid(plain.toUtf8())))
 
-fn beforePadding(s: bytes, at: int) -> bytes:
-    decreases len(s) - at
-    if at < 0 or at >= len(s):
-        return s
-    return s[:at] if s[at] == '=' else beforePadding(s, at + 1)
-
 fn sixBits(byte: int) -> Option[int]:
     if 'A' <= byte <= 'Z':
         return Some(byte - 'A')
@@ -282,6 +276,12 @@ fn sixBits(byte: int) -> Option[int]:
     if byte == '+':
         return Some(62)
     return Some(63) if byte == '/' else None
+
+fn beforePadding(s: bytes, at: int) -> bytes:
+    decreases len(s) - at
+    if at < 0 or at >= len(s):
+        return s
+    return s[:at] if s[at] == '=' else beforePadding(s, at + 1)
 
 fn plainByte(content: bytes, i: int) -> byte: int:
     ensure 0 <= byte < 256
@@ -641,22 +641,6 @@ fn flatten(given: value.Value, depth: value.Value) -> Result[value.Value, value.
     items = try valuesOf(given)
     return Ok(value.Array(flat(items, len(items), wholeOf(depth))))
 
-fn indices(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
-    match (given, sought):
-        case(value.Null, _): return Ok(value.Null)
-        case(value.String(text), value.String(part)):
-            return Ok(value.Array(textPlaces(text.chars(), part.chars())))
-        case(value.Array(items), value.Array(part)): return Ok(value.Array(startsOf(items, part)))
-        case(value.Array(items), _): return Ok(value.Array(startsOf(items, [sought])))
-        case _: return index(given, sought)
-
-fn textPlaces(text: List[char], part: List[char]) -> List[value.Value]:
-    return [
-        value.Number(f64(i))
-        for i in range(len(text))
-        if 0 < len(part) <= len(text) - i and text[i:i + len(part)] == part
-    ]
-
 fn search(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
     match given:
         case value.Array(items):
@@ -684,6 +668,22 @@ fn ofNumbers(
     if y is None:
         return failure(described(b) + " number required")
     return Ok(value.Number(of(x.value, y.value)))
+
+fn indices(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
+    match (given, sought):
+        case(value.Null, _): return Ok(value.Null)
+        case(value.String(text), value.String(part)):
+            return Ok(value.Array(textPlaces(text.chars(), part.chars())))
+        case(value.Array(items), value.Array(part)): return Ok(value.Array(startsOf(items, part)))
+        case(value.Array(items), _): return Ok(value.Array(startsOf(items, [sought])))
+        case _: return index(given, sought)
+
+fn textPlaces(text: List[char], part: List[char]) -> List[value.Value]:
+    return [
+        value.Number(f64(i))
+        for i in range(len(text))
+        if 0 < len(part) <= len(text) - i and text[i:i + len(part)] == part
+    ]
 
 fn getPath(given: value.Value, path: value.Value) -> Result[value.Value, value.Value]:
     match path:

@@ -1,0 +1,149 @@
+use std::encoding::hex
+use value
+
+impl firstNested(items: List[value.Value], i: int) -> Option[value.Value]:
+    if i < 0 or i >= len(items):
+        return None
+    mut at = i
+    while at < len(items):
+        invariant i <= at and at <= len(items)
+        invariant firstNested(items, i) == firstNested(items, at)
+        decreases len(items) - at
+        if items[at] is value.Array or items[at] is value.Object:
+            return Some(items[at].clone())
+        at += 1
+    return None
+
+impl uri(text: string) -> string:
+    proof:
+        assert all(0 <= byte < 256 for byte in text.bytes)
+    return string.join([uriByteAt(byte) for byte in text.bytes], "")
+
+fn uriByteAt(byte: int) -> piece: string:
+    require 0 <= byte < 256
+    ensure piece == uriByte(byte)
+    isPlain = isPlainUriByte(byte)
+    if isPlain:
+        return textOf([byte])
+    return "%" + textOf([hexValue(byte // 16), hexValue(byte % 16)])
+
+fn isPlainUriByte(byte: int) -> bool:
+    return 'a' <= byte <= 'z' or 'A' <= byte <= 'Z' or '0' <= byte <= '9' or byte in "-_.~".bytes
+
+fn hexValue(n: int) -> d: int:
+    require 0 <= n < 16
+    ensure d == hexDigit(n)
+    if n < 10:
+        return '0' + n
+    return 'A' + n - 10
+
+impl fromUri(text: string) -> Result[value.Value, value.Value]:
+    plain = uriBytes(text.bytes, 0)
+    if plain is None or not string.isText(plain.value):
+        return failure(described(value.String(text.clone())) + " is not a valid uri encoding")
+    return Ok(value.String(string.fromValid(plain.value.clone())))
+
+impl uriBytes(s: bytes, at: int) -> Option[bytes]:
+    mut out: bytes = ""
+    mut i = at
+    proof:
+        appendedEmpty(uriBytes(s, at))
+    while true:
+        invariant uriBytes(s, at) == appended(out, uriBytes(s, i))
+        decreases len(s) - i
+        if i < 0 or i >= len(s):
+            proof:
+                appendedEnds(out)
+            return Some(out)
+        if s[i] != '%':
+            proof:
+                assert uriBytes(s, i) == appended(s[i:i + 1], uriBytes(s, i + 1))
+                appendedOneMore(out, s[i:i + 1], uriBytes(s, i + 1))
+            out.append(s[i:i + 1])
+            i += 1
+            continue
+        if i + 2 >= len(s):
+            proof:
+                assert uriBytes(s, i) is None
+            return None
+        high = hex.value(s[i + 1])
+        low = hex.value(s[i + 2])
+        if high is None or low is None:
+            proof:
+                assert uriBytes(s, i) is None
+            return None
+        whole = 16 * high.value + low.value
+        proof:
+            assert uriBytes(s, i) == appended([whole], uriBytes(s, i + 3))
+            appendedOneMore(out, [whole], uriBytes(s, i + 3))
+        out.push(whole)
+        i += 3
+
+lemma appendedEmpty(after: Option[bytes]):
+    ensure appended("", after) == after
+    pass
+
+fn appended(before: bytes, after: Option[bytes]) -> Option[bytes]:
+    ensure result == (None if after is None else Some(before + after.value))
+    if after is None:
+        return None
+    return Some(before + after.value)
+
+lemma appendedEnds(before: bytes):
+    ensure appended(before, Some("")) == Some(before)
+    pass
+
+lemma appendedOneMore(before: bytes, unit: bytes, after: Option[bytes]):
+    ensure appended(before, appended(unit, after)) == appended(before + unit, after)
+    pass
+
+impl shell(given: value.Value) -> Result[value.Value, value.Value]:
+    mut items: List[value.Value] = []
+    match given:
+        case value.Array(found): items = found.clone()
+        case _: items = [given.clone()]
+    wrong = firstNested(items, 0)
+    if wrong is Some:
+        return failure(described(wrong.value) + " can not be escaped for shell")
+    return Ok(value.String(string.join([shellWord(item) for item in items], " ")))
+
+impl fromBase64(text: string) -> Result[value.Value, value.Value]:
+    content = beforePadding(text.bytes, 0)
+    if not all(sixBits(byte) is Some for byte in content):
+        return failure(described(value.String(text.clone())) + " is not valid base64 data")
+    if len(content) % 4 == 1:
+        return failure(described(value.String(text.clone())) + " trailing base64 byte found")
+    plain: bytes = [plainByte(content, i) for i in range(len(content) * 3 // 4)]
+    return Ok(value.String(string.fromValid(plain.toUtf8())))
+
+impl beforePadding(s: bytes, at: int) -> bytes:
+    if at < 0 or at >= len(s):
+        return s.clone()
+    mut i = at
+    while i < len(s) and s[i] != '=':
+        invariant at <= i and i <= len(s)
+        invariant beforePadding(s, at) == beforePadding(s, i)
+        decreases len(s) - i
+        i += 1
+    return s[:i].clone()
+
+impl plainByte(content: bytes, i: int) -> b: int:
+    group = i // 3
+    if group < 0 or group >= len(content):
+        return 0
+    at = group * 4
+    match i % 3:
+        case 0: return bitsAt(content, at) * 4 + bitsAt(content, at + 1) // 16
+        case 1: return bitsAt(content, at + 1) % 16 * 16 + bitsAt(content, at + 2) // 4
+        case _: return bitsAt(content, at + 2) % 4 * 64 + bitsAt(content, at + 3)
+
+proof formatsAreWritten():
+    pass
+
+lemma uriByteWritten(byte: int):
+    ensure uriByte(byte)
+        == (
+            textOf([byte])
+                if isPlainUriByte(byte)
+                else "%" + textOf([hexDigit(byte // 16), hexDigit(byte % 16)])
+        )
