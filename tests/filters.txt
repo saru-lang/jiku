@@ -518,3 +518,26 @@ reduce range(6) as $i ({};.["\($i%2)"]+=[$i])
 {"a":1,"b":2}|.[]+=10|(.a,.b)|=.*2
 {"a":[3,1]}|.a|=sort|.a[-1]+=1
 {"a":null}|.a+=1|.a|=error("x")?
+.[]?|strings|test("a"),test("A";"i"),test(["B","i"])
+[.[]?|strings|match("[a-z]+";"g")]
+[.[]?|strings|match("(a)|(?<x>[b-z])|()";"g")]
+.[]?|strings|[scan("[a-c]")],[scan("(.)(.)?")],[scan(".";"i")]
+.[]?|strings|capture("(?<first>.)(?<second>[0-9])?")
+.[]?|strings|[splits("[, ]+")],split("a";null),split("B";"i")
+.[]?|strings|sub("(?<x>.)";"<\(.x)>"),gsub("(?<x>[a-z])";"\(.x)\(.x)"),gsub("";"-")
+.[]?|strings|[gsub("[a-z]";"1","2")],[sub("a","b";"x","y";"g","i")]
+test("a")
+try test("a") catch .
+"aé日b"|[match(".";"g")|.offset,.length],[match("日(b)?").captures[]]
+"abcb"|[gsub("(?<x>b)|c";if .x then "1","2" else "3" end)],sub("b";empty),sub("(?<x>z)?b";.x)
+"abc"|[match("a","b";"g",null).string],[test("a","z";"x","i")],[scan("a","b";"g","i")]
+"abc"|[splits("a","b";"g","i")],[split("a","b";"g","i")],[capture("(?<n>.)";"g")]
+"abc"|try test("a";"q") catch .,try test(1) catch .,try test({}) catch .,try test([]) catch .
+"abc"|try test(["a",1]) catch .,try test([1]) catch .,try scan(["a"]) catch .,try split("a";1) catch .
+"abc"|try sub("b";1) catch .,try sub(1;"b") catch .,try gsub("b";"c";1) catch .
+"a b\nc"|[match("a b # x\n";"x").string],[match("a\\ b[ \n]c";"x").string],[match("a.b.c";"p").string]
+"aaa"|[match("";"gn")],[match("a";"gn").offset],[match("x*")],[match("(x)?")]
+""|[splits("a")],[match("";"g")],[scan("")],sub("^";"x")
+"test","Test","te-st"|test("^[[:alpha:]]+$"),test("(?i)^TEST$"),[match("(?<a>t)(?<b>e)").captures[].name]
+[test("a"),test("b")]?
+. as $x|"a1b22"|[match("[0-9]+";"g")|.string|tonumber]|add
