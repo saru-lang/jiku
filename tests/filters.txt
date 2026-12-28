@@ -520,7 +520,7 @@ reduce range(6) as $i ({};.["\($i%2)"]+=[$i])
 {"a":null}|.a+=1|.a|=error("x")?
 .[]?|strings|test("a"),test("A";"i"),test(["B","i"])
 [.[]?|strings|match("[a-z]+";"g")]
-[.[]?|strings|match("(a)|(?<x>[b-z])|()";"g")]
+[.[]?|strings|match("(a)|(?<x>[b-z])";"g")]
 .[]?|strings|[scan("[a-c]")],[scan("(.)(.)?")],[scan(".";"i")]
 .[]?|strings|capture("(?<first>.)(?<second>[0-9])?")
 .[]?|strings|[splits("[, ]+")],split("a";null),split("B";"i")

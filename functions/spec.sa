@@ -766,6 +766,9 @@ fn lineEnd(s: bytes, at: int) -> end: int:
     return at if at >= len(s) or s[at] == '\n' else lineEnd(s, at + 1)
 
 fn matchesOf(search: Search) -> List[regex.Match]:
+    if not 'g' in search.flags.bytes and not 'n' in search.flags.bytes:
+        first = search.pattern.find(search.text)
+        return [first.value] if first is Some else []
     skipsEmpty = 'n' in search.flags.bytes
     found = [
         m
@@ -796,21 +799,6 @@ fn matchShown(text: string, found: regex.Match, names: List[string]) -> value.Va
         ]
     )
 
-fn charactersTo(s: bytes, end: int) -> n: int:
-    decreases end
-    ensure 0 <= n and (0 <= end implies n <= end)
-    if end <= 0 or end > len(s):
-        return 0
-    return charactersTo(s, end - 1) + (0 if 0x80 <= s[end - 1] < 0xc0 else 1)
-
-fn charactersIn(s: bytes, span: regex.Span) -> int:
-    return charactersTo(s, span.end) - charactersTo(s, span.start)
-
-fn partOf(text: string, span: regex.Span) -> string:
-    if not 0 <= span.start <= span.end <= len(text.bytes):
-        return ""
-    return textOf(text.bytes[span.start:span.end])
-
 fn captureShown(text: string, found: regex.Match, names: List[string], group: int) -> value.Value:
     name = Map.Entry("name", nameShown(names, group))
     if group < 0 or group >= len(found.groups) or found.groups[group] is None:
@@ -829,6 +817,21 @@ fn captureShown(text: string, found: regex.Match, names: List[string], group: in
     if span.start >= span.end:
         return value.Object([offset, part, length, name])
     return value.Object([offset, length, part, name])
+
+fn charactersIn(s: bytes, span: regex.Span) -> int:
+    return charactersTo(s, span.end) - charactersTo(s, span.start)
+
+fn partOf(text: string, span: regex.Span) -> string:
+    if not 0 <= span.start <= span.end <= len(text.bytes):
+        return ""
+    return textOf(text.bytes[span.start:span.end])
+
+fn charactersTo(s: bytes, end: int) -> n: int:
+    decreases end
+    ensure 0 <= n and (0 <= end implies n <= end)
+    if end <= 0 or end > len(s):
+        return 0
+    return charactersTo(s, end - 1) + (0 if 0x80 <= s[end - 1] < 0xc0 else 1)
 
 fn nameShown(names: List[string], group: int) -> value.Value:
     if group < 0 or group >= len(names) or names[group] == "":

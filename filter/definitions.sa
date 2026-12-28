@@ -66,8 +66,8 @@ impl definitionOfOne(name: string, move argument: Filter) -> Option[Filter]:
         case "add": return Some(Unary(Add, Collect(argument)))
         case "match": return Some(Iterate(Binary(Matches, Identity, argument)))
         case "capture": return Some(Iterate(Binary(Captures, Identity, argument)))
-        case "scan": return Some(everywhere(Scan, argument, Constant(value.Null)))
-        case "splits": return Some(everywhere(Pieces, argument, Constant(value.Null)))
+        case "scan": return Some(everywhere(Scan, argument, textConstant("g")))
+        case "splits": return Some(everywhere(Pieces, argument, textConstant("g")))
         case "first": return Some(First(argument))
         case "nth": return Some(Binary(Index, Identity, argument))
         case "isempty": return Some(isEmpty(argument))
@@ -98,6 +98,12 @@ impl withFlags(expression: Filter, flags: Filter) -> Filter:
     both = Collect(Comma(Variable("*expression"), Part.of(Variable("*flags"))))
     return Bind(
         flags.clone(), "*flags", Part.of(Bind(expression.clone(), "*expression", Part.of(both)))
+    )
+
+impl thenFlags(expression: Filter, flags: Filter) -> Filter:
+    both = Collect(Comma(Variable("*expression"), Part.of(Variable("*flags"))))
+    return Bind(
+        expression.clone(), "*expression", Part.of(Bind(flags.clone(), "*flags", Part.of(both)))
     )
 
 impl globally(flags: Filter) -> Filter:
@@ -172,10 +178,10 @@ impl definitionOfTwo(name: string, move first: Filter, move second: Filter) -> O
         case "match": return Some(Iterate(Binary(Matches, Identity, withFlags(first, second))))
         case "capture":
             return Some(Iterate(Binary(Captures, Identity, withFlags(first, second))))
-        case "scan": return Some(everywhere(Scan, first, second))
-        case "splits": return Some(everywhere(Pieces, first, second))
+        case "scan": return Some(everywhere(Scan, first, globally(second)))
+        case "splits": return Some(everywhere(Pieces, first, globally(second)))
         case "split":
-            return Some(Binary(Pieces, Identity, withFlags(first, globally(second))))
+            return Some(Binary(Pieces, Identity, thenFlags(first, globally(second))))
         case "pow": return Some(Binary(Power, first, second))
         case "atan2": return Some(Binary(AngleOf, first, second))
         case "fmin": return Some(Binary(Smaller, first, second))

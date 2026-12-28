@@ -46,8 +46,9 @@
 2000	-	[range(N) | "user\(.)@example.com" | select(test("^[a-z]+[0-9]+@"))] | length
 2000	-	[range(N) | "user\(.)@example.com" | capture("(?<name>[a-z]+)(?<id>[0-9]+)@")] | length
 2000	-	[range(N) | "a-\(.)" | sub("(?<x>[0-9]+)"; "<\(.x)>")] | length
-1000	[range(N) | "é\(.)"] | join(",")	[scan("[0-9]+")] | length
-1000	[range(N) | "é\(.)"] | join(",")	[match("[0-9]+"; "g").offset] | length
-1000	[range(N) | "é\(.)"] | join(",")	gsub(","; "; ") | length
-1000	[range(N) | "é\(.)"] | join(",")	[splits(", *")] | length
-1000	[range(N) | "é\(.)"] | join(",")	[capture("(?<n>[0-9])"; "g")] | length
+2000	[range(N) | "é\(.)"] | join(",")	[scan("[0-9]+")] | length
+2000	[range(N) | "é\(.)"] | join(",")	[match("[0-9]+"; "g").offset] | length
+2000	[range(N) | "é\(.)"] | join(",")	gsub(","; "; ") | length
+2000	[range(N) | "é\(.)"] | join(",")	[splits(", *")] | length
+2000	[range(N) | "é\(.)"] | join(",")	[capture("(?<n>[0-9])"; "g")] | length
+2000	[range(N) | "é\(.)"] | join(",")	[match("(?<n>[0-9]+)(,|$)"; "g").captures[0].offset] | length
