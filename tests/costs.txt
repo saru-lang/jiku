@@ -1,0 +1,36 @@
+2000	-	reduce range(N) as $i ([]; . + [$i])
+2000	-	reduce range(N) as $i ([]; .[$i] = $i)
+2000	-	reduce range(N) as $i ({}; .["\($i)"] = $i)
+2000	-	reduce range(N) as $i ({}; . + {"\($i)": $i})
+2000	-	reduce range(N) as $i ({}; .["\($i)"] += 1)
+2000	-	reduce range(N) as $i ({}; setpath(["\($i)"]; $i))
+2000	-	reduce range(N) as $i ([range(N)]; .[$i] |= . + 1)
+2000	-	reduce range(N) as $i ({a: []}; .a[$i] = $i)
+2000	-	reduce range(N) as $i ({a: {}}; .a["\($i)"] = $i)
+2000	-	reduce range(N) as $i ({a: []}; .a += [$i])	#21
+2000	-	reduce range(N) as $i ({a: []}; .a |= . + [$i])	#21
+2000	-	reduce range(N) as $i (""; . + "abc")
+10000	-	reduce range(N) as $i (0; . + $i)
+2000	-	foreach range(N) as $i ([]; .[$i] = $i; length)
+10000	-	[range(N) | select(. % 2 == 0)] | add
+10000	-	[range(N) | tostring] | join(",") | length
+10000	-	[range(N) | tostring] | sort | length
+10000	-	[range(N) | . * 7919 % 10007] | sort | length
+10000	-	[range(N) | . * 7919 % 10007] | unique | length
+5000	-	[range(N)] | group_by(. % 100) | length
+5000	-	[range(N) | {key: tostring, value: .}] | from_entries | to_entries | length
+5000	-	[range(N)] | walk(.) | length
+10000	-	[1 | until(. > N; . + 1)]
+10000	-	def f: if . >= N then . else . + 1 | f end; 0 | f
+5000	-	def f($n): if $n < 2 then $n else f($n - 1) end; [range(N / 100) | f(100)] | length
+10000	-	first(1 | recurse(. + 1) | select(. > N))
+10000	-	[limit(N; repeat(1))] | length
+50000	-	last(range(N))
+2000	range(N) | {a: ., b: "text"}	.a
+2000	[range(N) | {id: ., name: "n\(.)", tags: ["a", "b"]}]	.
+2000	[range(N) | {id: ., name: "n\(.)", tags: ["a", "b"]}]	map(.id) | add
+2000	[range(N) | {id: ., name: "n\(.)", tags: ["a", "b"]}]	map(del(.tags)) | length
+20000	"abcdefghij" * N	length
+20000	"abcdefghij" * N	ascii_upcase | length
+20000	"abcdefghij" * N	split("e") | length
+20000	"abcdefghij" * N	explode | implode | length

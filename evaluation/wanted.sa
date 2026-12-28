@@ -1229,7 +1229,7 @@ fn wantingForeachState(
     decreases scope.calls, size(program), 5, 0
     ensure result == cut(traced(program, run(source, input, inner), state, inner), left)
     if left >= mostResults - 1:
-        return cut(traced(program, run(source, input.clone(), inner), state, inner), left)
+        return cut(traced(program, run(source, input.clone(), inner), state.clone(), inner), left)
     mut most = left + 1
     mut here = firstResults(source, input.clone(), inner, most)
     while true:
@@ -1238,7 +1238,7 @@ fn wantingForeachState(
         decreases mostResults - most
         proof:
             cutIsPrefix(run(source, input, inner), here, most)
-        piece = cut(traced(program, here, state, inner), left)
+        piece = cut(traced(program, here, state.clone(), inner), left)
         if len(here.values) < most:
             proof:
                 cutLengthSmall(run(source, input, inner), here, most)
@@ -1249,7 +1249,9 @@ fn wantingForeachState(
             return piece
         most = 2 * most
         if most >= mostResults:
-            return cut(traced(program, run(source, input.clone(), inner), state, inner), left)
+            return cut(
+                traced(program, run(source, input.clone(), inner), state.clone(), inner), left
+            )
         here = firstResults(source, input.clone(), inner, most)
 
 lemma cutOfTracedPrefix(

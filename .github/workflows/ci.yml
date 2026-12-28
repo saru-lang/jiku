@@ -34,3 +34,25 @@ jobs:
           chmod +x "$RUNNER_TEMP/jq"
       - run: saru build --check-memory -o "$RUNNER_TEMP/jiku" .
       - run: python3 tests/compare.py --jq "$RUNNER_TEMP/jq" --jiku "$RUNNER_TEMP/jiku" --suite "$RUNNER_TEMP/jq.test"
+
+  # Instructions are counted, so other work on the machine changes nothing.
+  cost:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/saru
+      - name: Install jq, jaq and valgrind
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/jq" https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64
+          curl -fsSL -o "$RUNNER_TEMP/jaq" https://github.com/01mf02/jaq/releases/download/v3.2.0/jaq-x86_64-unknown-linux-musl
+          sha256sum -c <<EOF
+          b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f  $RUNNER_TEMP/jq
+          3ae029d4af2f7392aa48fa87670651efc960250c9421acda8933c3661945925f  $RUNNER_TEMP/jaq
+          EOF
+          chmod +x "$RUNNER_TEMP/jq" "$RUNNER_TEMP/jaq"
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends valgrind
+      - run: saru build -o "$RUNNER_TEMP/jiku" .
+      - run: python3 tests/cost.py --jiku "$RUNNER_TEMP/jiku" --jq "$RUNNER_TEMP/jq" --jaq "$RUNNER_TEMP/jaq" | tee "$GITHUB_STEP_SUMMARY"
+        shell: bash

@@ -497,3 +497,13 @@ any(repeat(1);.==1),isempty(repeat(1)),(2|IN(repeat(1,2)))
 [{"key":"b","value":1},{"key":"a","value":2},{"key":"b","value":3}]|from_entries
 reduce range(200) as $i ({};.["k\($i*7%50)"]+=$i)
 [range(100)|{"k\(.)":.}]|add|keys_unsorted,(to_entries|length)
+reduce range(20) as $i ({a:{b:1}};.a["k\($i)"]=$i)|.a|keys_unsorted
+reduce range(5) as $i ({a:[1,{b:[2]}]};.a[1].b[$i]=$i)
+{"b":1,"a":{"x":1,"y":2}}|.a.x=5|.a.z.w=6|.b.c?=1
+{"a":{"b":1}}|try (.a.b.c=1) catch .
+[{"a":1},{"a":2}]|.[1].a|=.+1|.[0].a+=5
+{"a":null}|.a.b.c=1|.a["b"]["d"]=2
+("a","b")|.+"c",(.+null),(null+.)
+[1,"a",null,true]|join("-"),join(null)?
+["a","b",1]|join(",","")
+reduce range(5) as $i ("";.+"ab")

@@ -409,6 +409,11 @@ impl withValueAt(
             proof:
                 assert whole == original
             return withPartChanged(whole, keys, i, new)
+        case value.Object(members):
+            named = members.taken()
+            proof:
+                assert value.Object(named) == original
+            return withMemberChanged(named, keys, i, new)
         case other:
             proof:
                 assert other == original
@@ -431,6 +436,36 @@ fn withPartChanged(
     require 0 <= i < len(keys)
     ensure result == withValueAt(given, keys, i, new)
     decreases len(keys) - i, 0
+    part = try index(given, keys[i])
+    inner = try withValueAt(part, keys, i + 1, new)
+    return withPart(given, keys[i], inner)
+
+fn withMemberChanged(
+    move members: Map[string, value.Value], keys: List[value.Value], i: int, move new: value.Value
+) -> Result[value.Value, value.Value]:
+    require 0 <= i < len(keys)
+    ensure result == withValueAt(value.Object(members), keys, i, new)
+    decreases len(keys) - i, 0
+    match keys[i]:
+        case value.String(name):
+            place = members.index(name)
+            if place is Some:
+                proof:
+                    was = members
+                at = place.value
+                mut out = members
+                part = out.entries()[at].value.clone()
+                out.setValue(at, value.Null)
+                inner = try withValueAt(part, keys, i + 1, new)
+                proof:
+                    kept = inner
+                out.setValue(at, inner)
+                proof:
+                    assert index(value.Object(was), keys[i]) == Ok(was[at].value)
+                    assert out == was.put(name, kept)
+                return Ok(value.Object(value.Members.of(out)))
+        case _: pass
+    given = value.Object(value.Members.of(members))
     part = try index(given, keys[i])
     inner = try withValueAt(part, keys, i + 1, new)
     return withPart(given, keys[i], inner)
