@@ -77,8 +77,7 @@ fn turn(program: filter.Filter, input: value.Value, scope: Scope) -> next: Turn:
 fn passedOn(
     program: filter.Filter, given: value.Value, input: value.Value, scope: Scope
 ) -> next: Turn:
-    ensure next is Next
-        implies next.here.calls == scope.calls and size(next.now) < size(program)
+    ensure next is Next implies next.here.calls == scope.calls and size(next.now) < size(program)
     match program:
         case filter.Pipe(_, second): return Next([], second, given, scope)
         case filter.If(_, then, otherwise):

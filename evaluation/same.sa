@@ -1,4 +1,41 @@
+use filter
 use value
+
+lemma followedIsAssociative(a: Outcome, b: Outcome, c: Outcome):
+    ensure followed(followed(a, b), c) == followed(a, followed(b, c))
+    pass
+
+lemma restFirstIgnoresInputForPipe(
+    program: filter.Filter,
+    values: List[value.Value],
+    n: int,
+    input: value.Value,
+    other: value.Value,
+    scope: Scope
+):
+    require program is filter.Pipe
+    require 0 <= n and n <= len(values)
+    ensure restFirst(program, values, n, input, scope)
+        == restFirst(program, values, n, other, scope)
+    decreases n
+    pass
+
+lemma turnOfConstant(given: value.Value, input: value.Value, scope: Scope):
+    ensure turn(filter.Constant(given), input, scope) == Done(one(given))
+    pass
+
+lemma runOfConstant(given: value.Value, input: value.Value, scope: Scope):
+    ensure run(filter.Constant(given), input, scope) == one(given)
+    pass
+
+lemma turnIsSmaller(program: filter.Filter, input: value.Value, scope: Scope):
+    ensure turn(program, input, scope) is Next
+        implies (
+            0 <= turn(program, input, scope).here.calls < scope.calls
+                or turn(program, input, scope).here.calls == scope.calls
+                    and size(turn(program, input, scope).now) < size(program)
+        )
+    pass
 
 lemma eachFirstSame(
     values: List[value.Value], n: int, f: fn(value.Value) -> Outcome, g: fn(value.Value) -> Outcome
@@ -63,7 +100,7 @@ lemma runCloneScope(program: filter.Filter, input: value.Value, scope: Scope):
 
 lemma placesClone(program: filter.Filter, at: Place, scope: Scope):
     ensure places(program, at.clone(), scope.clone()) == places(program, at, scope)
-    decreases scope.calls, size(program), 3, 0
+    decreases scope.calls, size(program), 5, 0
     pass
 
 lemma reducedClone(program: filter.Filter, found: Outcome, start: value.Value, scope: Scope):
@@ -78,5 +115,5 @@ lemma tracedClone(program: filter.Filter, found: Outcome, start: value.Value, sc
 
 lemma placesProgramClone(program: filter.Filter, at: Place, scope: Scope):
     ensure places(program.clone(), at, scope) == places(program, at, scope)
-    decreases scope.calls, size(program), 3, 0
+    decreases scope.calls, size(program), 5, 0
     pass

@@ -24,7 +24,7 @@ impl firstWithoutPath(found: List[Place], i: int) -> int:
     return at
 
 impl places(program: filter.Filter, at: Place, scope: Scope) -> Places:
-    decreases scope.calls, size(program), 3, 0
+    decreases scope.calls, size(program), 5, 0
     inner = deeper(scope)
     match program:
         case filter.Identity: return Places([at.clone()], None)
@@ -82,7 +82,9 @@ impl places(program: filter.Filter, at: Place, scope: Scope) -> Places:
             failure = placeOf(at, found.failure.value.clone())
             return placesFollowed(Places(found.found, None), places(handler, failure, inner))
         case filter.Define(name, parameters, defined, rest):
-            added = Function(name.clone(), parameters.clone(), defined.clone(), inner.clone())
+            added = Function(
+                name.clone(), parameters.clone(), defined.clone(), inner.clone(), false
+            )
             mut functions = inner.functions.clone()
             functions.add(added)
             return places(rest, at, inner.with(functions = functions))
