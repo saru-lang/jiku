@@ -138,6 +138,8 @@ fn wanting(program: filter.Filter, input: value.Value, scope: Scope, wanted: int
             return Done(
                 wantingForeach(program, source, name, start, update, extract, input, scope, wanted)
             )
+        case filter.Binary(function, left, right):
+            return Done(wantingBinary(program, function, left, right, input, scope, wanted))
         case _:
             return Done(cut(run(program, input.clone(), scope.clone()), wanted))
 
@@ -1338,6 +1340,332 @@ lemma cutEnough(found: Outcome, n: int):
     require n >= 0
     require cut(found, n).failure is Some or len(cut(found, n).values) >= n
     ensure len(found.values) >= n or found.failure is Some
+    pass
+
+fn wantingBinary(
+    program: filter.Filter,
+    function: filter.Binary,
+    left: filter.Filter,
+    right: filter.Filter,
+    input: value.Value,
+    scope: Scope,
+    wanted: int
+) -> Outcome:
+    require wanted >= 1
+    require program == filter.Binary(function, left, right)
+    decreases scope.calls, size(program), 6, 0
+    ensure result == cut(run(program, input, scope), wanted)
+    inner = deeper(scope)
+    if wanted >= mostResults - 1:
+        return cut(run(program, input.clone(), scope), wanted)
+    mut most = wanted + 1
+    mut here = firstResults(right, input.clone(), inner, most)
+    mut done = Outcome([], None)
+    mut at = 0
+    proof:
+        lefts = run(left, input, inner)
+        rights = run(right, input, inner)
+        runOfBinary(program, function, left, right, input, inner, scope, lefts, rights)
+        assert here == cut(rights, most)
+        assert done
+            == cut(
+                eachFirst(
+                    rights.values,
+                    at,
+                    fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
+                ),
+                wanted
+            )
+    while true:
+        invariant done
+            == cut(
+                eachFirst(
+                    rights.values,
+                    at,
+                    fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
+                ),
+                wanted
+            )
+        invariant done.failure is None
+        invariant len(done.values) < wanted
+        invariant 0 <= at and at <= len(rights.values)
+        invariant here == cut(rights, most)
+        invariant at <= len(here.values)
+        invariant 2 <= most and most < mostResults
+        decreases mostResults - most
+        proof:
+            cutIsPrefix(rights, here, most)
+            eachFirstDependsOnValues(
+                rights.values,
+                here.values,
+                at,
+                fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
+            )
+        done = wantingBinaryValues(
+            function, left, here, at, input, inner, scope, wanted, done, lefts
+        )
+        at = len(here.values)
+        proof:
+            eachFirstDependsOnValues(
+                rights.values,
+                here.values,
+                at,
+                fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
+            )
+        if done.failure is Some or len(done.values) >= wanted:
+            proof:
+                eachFirstMoreIsSame(
+                    rights.values,
+                    at,
+                    len(rights.values),
+                    fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b))),
+                    wanted
+                )
+                runOfBinary(program, function, left, right, input, inner, scope, lefts, rights)
+            return done
+        if len(here.values) < most:
+            proof:
+                cutLengthSmall(rights, here, most)
+                runOfBinary(program, function, left, right, input, inner, scope, lefts, rights)
+            return followed(done, Outcome([], here.failure))
+        most = 2 * most
+        if most >= mostResults:
+            return cut(run(program, input.clone(), scope), wanted)
+        here = firstResults(right, input.clone(), inner, most)
+
+lemma runOfBinary(
+    program: filter.Filter,
+    function: filter.Binary,
+    left: filter.Filter,
+    right: filter.Filter,
+    input: value.Value,
+    inner: Scope,
+    scope: Scope,
+    lefts: Outcome,
+    rights: Outcome
+):
+    require program == filter.Binary(function, left, right)
+    require inner == deeper(scope)
+    require lefts == run(left, input, inner)
+    require rights == run(right, input, inner)
+    ensure run(program, input, scope)
+        == each(rights, fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b))))
+    assert run(program, input, scope) == nested(program, input, inner)
+    pass
+
+fn wantingBinaryValues(
+    function: filter.Binary,
+    left: filter.Filter,
+    here: Outcome,
+    at: int,
+    input: value.Value,
+    inner: Scope,
+    scope: Scope,
+    wanted: int,
+    done: Outcome,
+    ghost lefts: Outcome
+) -> Outcome:
+    require wanted >= 1
+    require inner == deeper(scope)
+    require lefts == run(left, input, inner)
+    require 0 <= at and at <= len(here.values)
+    require done
+        == cut(
+            eachFirst(
+                here.values,
+                at,
+                fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
+            ),
+            wanted
+        )
+    require done.failure is None
+    require len(done.values) < wanted
+    decreases scope.calls, size(left), 10, 0
+    ensure result
+        == cut(
+            eachFirst(
+                here.values,
+                len(here.values),
+                fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
+            ),
+            wanted
+        )
+    mut acc = done.clone()
+    mut i = at
+    while i < len(here.values):
+        invariant at <= i and i <= len(here.values)
+        invariant acc
+            == cut(
+                eachFirst(
+                    here.values,
+                    i,
+                    fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
+                ),
+                wanted
+            )
+        invariant acc.failure is None
+        invariant len(acc.values) < wanted
+        decreases len(here.values) - i
+        proof:
+            cutLengthSmall(
+                eachFirst(
+                    here.values,
+                    i,
+                    fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
+                ),
+                acc,
+                wanted
+            )
+        leftCount = wanted - len(acc.values)
+        acc = followed(
+            acc,
+            wantingBinaryLeft(
+                function, left, here.values[i].clone(), input, inner, scope, leftCount
+            )
+        )
+        proof:
+            eachFirstStep(
+                here.values,
+                i + 1,
+                fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
+            )
+            cutOfFollowedShort(
+                eachFirst(
+                    here.values,
+                    i,
+                    fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
+                ),
+                each(lefts, fn(a) = outcome(functions.binary(function, a, here.values[i]))),
+                wanted
+            )
+            assert acc
+                == cut(
+                    eachFirst(
+                        here.values,
+                        i + 1,
+                        fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
+                    ),
+                    wanted
+                )
+        i += 1
+        if acc.failure is Some or len(acc.values) >= wanted:
+            proof:
+                eachFirstMoreIsSame(
+                    here.values,
+                    i,
+                    len(here.values),
+                    fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b))),
+                    wanted
+                )
+            return acc
+    return acc
+
+fn wantingBinaryLeft(
+    function: filter.Binary,
+    left: filter.Filter,
+    rightValue: value.Value,
+    input: value.Value,
+    inner: Scope,
+    scope: Scope,
+    leftCount: int
+) -> Outcome:
+    require leftCount >= 1
+    require inner == deeper(scope)
+    decreases scope.calls, size(left), 9, 0
+    ensure result
+        == cut(
+            each(
+                run(left, input, inner), fn(a) = outcome(functions.binary(function, a, rightValue))
+            ),
+            leftCount
+        )
+    if leftCount >= mostResults - 1:
+        return cut(
+            each(
+                run(left, input.clone(), inner),
+                fn(a) = outcome(functions.binary(function, a, rightValue))
+            ),
+            leftCount
+        )
+    mut most = leftCount + 1
+    mut here = firstResults(left, input.clone(), inner, most)
+    proof:
+        lefts = run(left, input, inner)
+        assert here == cut(lefts, most)
+    while true:
+        invariant here == cut(lefts, most)
+        invariant 2 <= most and most < mostResults
+        decreases mostResults - most
+        proof:
+            cutIsPrefix(lefts, here, most)
+        piece = cut(
+            followed(
+                eachFirst(
+                    here.values,
+                    len(here.values),
+                    fn(a) = outcome(functions.binary(function, a, rightValue))
+                ),
+                Outcome([], here.failure)
+            ),
+            leftCount
+        )
+        if len(here.values) < most:
+            proof:
+                cutLengthSmall(lefts, here, most)
+            return piece
+        if piece.failure is Some or len(piece.values) >= leftCount:
+            proof:
+                assert here.failure is None
+                assert piece
+                    == cut(
+                        eachFirst(
+                            here.values,
+                            len(here.values),
+                            fn(a) = outcome(functions.binary(function, a, rightValue))
+                        ),
+                        leftCount
+                    )
+                cutOfEachPrefix(
+                    lefts,
+                    here,
+                    fn(a) = outcome(functions.binary(function, a, rightValue)),
+                    leftCount
+                )
+            return piece
+        most = 2 * most
+        if most >= mostResults:
+            return cut(
+                each(
+                    run(left, input.clone(), inner),
+                    fn(a) = outcome(functions.binary(function, a, rightValue))
+                ),
+                leftCount
+            )
+        here = firstResults(left, input.clone(), inner, most)
+
+lemma cutOfEachPrefix(lefts: Outcome, here: Outcome, step: fn(value.Value) -> Outcome, wanted: int):
+    require here.values == lefts.values[:len(here.values)]
+    require wanted >= 0
+    require cut(eachFirst(here.values, len(here.values), step), wanted).failure is Some
+        or len(cut(eachFirst(here.values, len(here.values), step), wanted).values) >= wanted
+    ensure cut(each(lefts, step), wanted)
+        == cut(eachFirst(here.values, len(here.values), step), wanted)
+    assert each(lefts, step)
+        == followed(eachFirst(lefts.values, len(lefts.values), step), Outcome([], lefts.failure))
+    eachFirstDependsOnValues(lefts.values, here.values, len(here.values), step)
+    eachFirstMoreIsSame(lefts.values, len(here.values), len(lefts.values), step, wanted)
+    cutEnough(eachFirst(here.values, len(here.values), step), wanted)
+    assert cut(eachFirst(lefts.values, len(lefts.values), step), wanted).failure is Some
+        or len(cut(eachFirst(lefts.values, len(lefts.values), step), wanted).values) >= wanted
+    cutOfFollowedEnough(
+        eachFirst(lefts.values, len(lefts.values), step), Outcome([], lefts.failure), wanted
+    )
+    pass
+
+lemma eachFirstStep(values: List[value.Value], n: int, step: fn(value.Value) -> Outcome):
+    require 1 <= n and n <= len(values)
+    ensure eachFirst(values, n, step)
+        == followed(eachFirst(values, n - 1, step), step(values[n - 1]))
     pass
 
 lemma cutPrefixOfCut(found: Outcome, small: Outcome, big: Outcome, most: int, twice: int):
