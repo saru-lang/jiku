@@ -330,6 +330,8 @@ pub impl binary(
         case filter.UniqueBy: return uniqueBy(a, b)
         case filter.MinBy: return leastBy(a, b)
         case filter.MaxBy: return mostBy(a, b)
+        case filter.GetPath: return getPath(a, b)
+        case filter.DeletePaths: return deletePaths(a, b)
 
 pub impl isTrue(given: value.Value) -> bool:
     match given:
@@ -347,7 +349,7 @@ pub impl failure(message: string) -> Result[value.Value, value.Value]:
     return Err(value.String(message.clone()))
 
 pub impl described(given: value.Value) -> string:
-    return typeName(given) + " (" + shortened(json(given)) + ")"
+    return typeName(given) + " (" + shown(given) + ")"
 
 pub impl shown(given: value.Value) -> string
 
@@ -387,8 +389,3 @@ impl within(i: int, count: int) -> int:
     if i <= -count:
         return 0
     return i + count
-
-pub impl setPath(
-    given: value.Value, path: value.Value, new: value.Value
-) -> Result[value.Value, value.Value]:
-    return Ok(value.Null)

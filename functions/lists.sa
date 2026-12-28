@@ -33,15 +33,27 @@ impl index(given: value.Value, key: value.Value) -> Result[value.Value, value.Va
         case value.Null:
             match key:
                 case value.String(_) | value.Number(_) | value.Literal(_): return Ok(value.Null)
+                case value.Object(_): return Ok(value.Null)
                 case _: return indexFailure(given, key)
         case value.Array(items):
             match key:
                 case value.Number(_) | value.Literal(_): return Ok(itemAt(items, wholeOf(key)))
+                case value.Object(bounds): return sliced(given, bounds)
+                case _: return indexFailure(given, key)
+        case value.String(_):
+            match key:
+                case value.Object(bounds): return sliced(given, bounds)
                 case _: return indexFailure(given, key)
         case _: return indexFailure(given, key)
 
 fn indexFailure(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
     return failure("Cannot index " + typeName(given) + " with " + described(key))
+
+fn sliced(given: value.Value, bounds: List[value.Member]) -> Result[value.Value, value.Value]:
+    if not hasBounds(bounds):
+        return failure("Array/string slice indices must be integers")
+    start = memberOr(bounds, "start", value.Null)
+    return slice(given, start, memberOr(bounds, "end", value.Null))
 
 impl memberOr(members: List[value.Member], name: string, missing: value.Value) -> value.Value:
     found = value.member(members, name)
