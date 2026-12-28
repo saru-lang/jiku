@@ -1,0 +1,209 @@
+fn readChoices(source: Source, at: int, depth: int) -> Result[Patterns, Problem]:
+    ensure result == patternsAt(source, at, depth)
+    decreases depth, 12
+    if depth <= 0:
+        return Err(TooDeep(at))
+    first = try readOne(source, at, Variable("*value"), depth - 1)
+    if not isNext(source, first.end, "?//"):
+        return Ok(Patterns([first.pattern], first.end))
+    next = tokenAt(source.text, first.end).end
+    rest = try readChoices(source, next, depth - 1)
+    mut choices = [first.pattern]
+    choices.append(rest.choices)
+    return Ok(Patterns(choices, rest.end))
+
+fn readOne(source: Source, at: int, from: Filter, depth: int) -> Result[Matched, Problem]:
+    ensure result == patternAt(source, at, from, depth)
+    decreases depth, 12
+    token = tokenAt(source.text, at)
+    if depth <= 0:
+        return Err(TooDeep(token.start))
+    part = hidden(token.start)
+    before = Pattern([Step(part.clone(), from.clone())], [])
+    if token.kind is Binding:
+        name = textOf(source.text, token.start + 1, token.end)
+        return Ok(Matched(Pattern(before.steps, [Step(name, Variable(part))]), token.end))
+    if isSign(source, token, "["):
+        return readItems(source, token.end, Variable(part), before, depth - 1)
+    if isSign(source, token, "{"):
+        return readFields(source, token.end, Variable(part), before, depth - 1)
+    return Err(Unexpected(token.start))
+
+fn readItems(
+    source: Source, at: int, from: Filter, before: Pattern, depth: int
+) -> Result[Matched, Problem]:
+    ensure result == itemsFrom(source, at, from, 0, before, depth)
+    decreases depth, 12
+    if depth <= 0:
+        return Err(TooDeep(at))
+    mut index = 0
+    mut position = at
+    mut whole = before.clone()
+    mut left = depth
+    while left > 0:
+        invariant index == depth - left
+        invariant left >= 0
+        invariant itemsFrom(source, position, from, index, whole, left)
+            == itemsFrom(source, at, from, 0, before, depth)
+        decreases left
+        item = try readOne(
+            source, position, Binary(Index, from.clone(), numberConstant(f64(index))), left - 1
+        )
+        whole = joinedPatterns(whole, item.pattern)
+        if not isNext(source, item.end, ","):
+            return Ok(Matched(whole, try expect(source, item.end, "]")))
+        position = tokenAt(source.text, item.end).end
+        index += 1
+        left -= 1
+    return Err(TooDeep(position))
+
+fn joinedPatterns(first: Pattern, second: Pattern) -> Pattern:
+    ensure result == patternsJoined(first, second)
+    mut steps = first.steps.clone()
+    steps.append(second.steps)
+    mut names = first.names.clone()
+    names.append(second.names)
+    return Pattern(steps, names)
+
+fn readFields(
+    source: Source, at: int, from: Filter, before: Pattern, depth: int
+) -> Result[Matched, Problem]:
+    ensure result == fieldsFrom(source, at, from, before, depth)
+    decreases depth, 12
+    if depth <= 0:
+        return Err(TooDeep(at))
+    field = try readField(source, tokenAt(source.text, at), from, depth - 1)
+    whole = joinedPatterns(before, field.pattern)
+    if isNext(source, field.end, ","):
+        next = tokenAt(source.text, field.end).end
+        return readFields(source, next, from, whole, depth - 1)
+    return Ok(Matched(whole, try expect(source, field.end, "}")))
+
+fn readField(source: Source, token: Token, from: Filter, depth: int) -> Result[Matched, Problem]:
+    ensure result == fieldAt(source, token, from, depth)
+    decreases depth, 12
+    if depth <= 0:
+        return Err(TooDeep(token.start))
+    part = hidden(token.start)
+    if token.kind is Binding:
+        name = afterSign(source.text, token.start, token.end)
+        value = Step(part.clone(), Binary(Index, from.clone(), textConstant(name.clone())))
+        before = Pattern([value], [Step(name, Variable(part.clone()))])
+        if not isNext(source, token.end, ":"):
+            return Ok(Matched(before, token.end))
+        next = tokenAt(source.text, token.end).end
+        rest = try readOne(source, next, Variable(part), depth - 1)
+        return Ok(Matched(joinedPatterns(before, rest.pattern), rest.end))
+    key = try keyAt(source, token, depth - 1)
+    before = Pattern([Step(part.clone(), Pipe(from.clone(), key.filter.clone()))], [])
+    next = try expect(source, key.end, ":")
+    rest = try readOne(source, next, Binary(Index, from.clone(), Variable(part)), depth - 1)
+    return Ok(Matched(joinedPatterns(before, rest.pattern), rest.end))
+
+fn afterSign(s: bytes, at: int, end: int) -> string:
+    ensure result == textOf(s, at + 1, end)
+    if at < 0:
+        return textOf(s, 0, end)
+    if at >= len(s):
+        return textOf(s, len(s), end)
+    return textOf(s, at + 1, end)
+
+fn withNames(source: Source, choices: List[Pattern]) -> Source:
+    ensure result == knowing(source, choices)
+    names = namesIn(choices)
+    mut variables = source.variables.clone()
+    for i, step in names:
+        invariant variables == source.variables + [s.name for s in names[:i]]
+        variables.push(step.name.clone())
+    return Source(source.text.clone(), variables)
+
+fn namesIn(choices: List[Pattern]) -> List[Step]:
+    ensure result == namesOf(choices)
+    mut out: List[Step] = []
+    for i, pattern in choices:
+        invariant out == namesOf(choices[:i])
+        out.append(pattern.names)
+    return out
+
+fn reduceWith(source: Filter, choices: List[Pattern], start: Filter, update: Filter) -> Filter:
+    ensure result == reduceOf(source, choices, start, update)
+    simple = onlyName(choices)
+    if simple is Some:
+        return Reduce(source.clone(), simple.value.clone(), start.clone(), update.clone())
+    names = namesIn(choices)
+    rows = boundTo(source, choices, Collect(rowNames(names)))
+    return Reduce(rows, "*row", start.clone(), unrow(names, update))
+
+fn onlyName(choices: List[Pattern]) -> Option[string]:
+    ensure result == simpleName(choices)
+    if len(choices) != 1 or len(choices[0].steps) != 1 or len(choices[0].names) != 1:
+        return None
+    return Some(choices[0].names[0].name.clone())
+
+fn boundTo(source: Filter, choices: List[Pattern], body: Filter) -> Filter:
+    ensure result == matched(source, choices, body)
+    simple = onlyName(choices)
+    if simple is Some:
+        return Bind(source.clone(), simple.value.clone(), body.clone())
+    chosen = firstOf(choices, 0, body)
+    if len(choices) == 1:
+        return Bind(source.clone(), "*value", chosen)
+    return Bind(source.clone(), "*value", Bind(Identity, "*input", chosen))
+
+fn firstOf(choices: List[Pattern], i: int, body: Filter) -> Filter:
+    ensure result == firstMatching(choices, i, body)
+    decreases len(choices) - i
+    if i < 0 or i >= len(choices):
+        return Nothing
+    pattern = choices[i].clone()
+    mut parts = pattern.steps
+    parts.append(pattern.names)
+    inner = boundSteps(parts, body)
+    if len(choices) == 1:
+        return inner
+    names = namesIn(choices)
+    absent = [Step(step.name.clone(), Constant(value.Null)) for step in names]
+    whole = boundSteps(absent, inner)
+    if i == len(choices) - 1:
+        return whole
+    return Try(whole, Pipe(Variable("*input"), firstOf(choices, i + 1, body)))
+
+fn boundSteps(steps: List[Step], body: Filter) -> Filter:
+    ensure result == stepsThen(steps, body)
+    decreases len(steps)
+    if len(steps) == 0:
+        return body.clone()
+    last = steps[len(steps) - 1].clone()
+    inner = Bind(last.from.clone(), last.name.clone(), body.clone())
+    return boundSteps(steps[:len(steps) - 1], inner)
+
+fn rowNames(names: List[Step]) -> Filter:
+    ensure result == rowOf(names)
+    decreases len(names)
+    if len(names) == 0:
+        return Nothing
+    last = Variable(names[len(names) - 1].name.clone())
+    if len(names) == 1:
+        return last
+    return Comma(rowNames(names[:len(names) - 1]), last)
+
+fn unrow(names: List[Step], body: Filter) -> Filter:
+    ensure result == fromRow(names, body)
+    steps = [
+        Step(names[i].name.clone(), Binary(Index, Variable("*row"), numberConstant(f64(i))))
+        for i in range(len(names))
+    ]
+    return boundSteps(steps, body)
+
+fn eachWith(
+    source: Filter, choices: List[Pattern], start: Filter, update: Filter, extract: Filter
+) -> Filter:
+    ensure result == eachOf(source, choices, start, update, extract)
+    simple = onlyName(choices)
+    if simple is Some:
+        return Foreach(
+            source.clone(), simple.value.clone(), start.clone(), update.clone(), extract.clone()
+        )
+    names = namesIn(choices)
+    rows = boundTo(source, choices, Collect(rowNames(names)))
+    return Foreach(rows, "*row", start.clone(), unrow(names, update), unrow(names, extract))
