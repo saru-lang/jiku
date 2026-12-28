@@ -1,0 +1,79 @@
+use std::os::process
+use std::test
+use std::time
+
+fn filtersGiveWhatJqGives():
+    jq = pathOfJq()
+    for filter in embed("filters.txt").split("\n"):
+        if filter != "":
+            compare(jq, ["-c", filter.clone()], filter)
+
+fn pathOfJq() -> bytes:
+    found = process.find("jq")
+    if found is None:
+        test.skip("jq")
+    return found.value.clone()
+
+fn compare(jq: bytes, args: List[bytes], name: bytes):
+    input = embed("inputs.json")
+    theirs = answerOf(jq, args, input, name)
+    ours = test.run(args, input)
+    test.equal(ours.status, theirs.status, name)
+    test.equal(ours.output, theirs.output, name)
+    if theirs.status != 2 and theirs.status != 3:
+        test.equal(messages(ours.errors), messages(theirs.errors), name)
+
+fn answerOf(jq: bytes, args: List[bytes], input: bytes, name: bytes) -> test.Ended:
+    done = process.command(jq, args).run(input, Some(10 * time.second))
+    if done is Err:
+        test.check(false, f"jq has no answer to {name}: {done.why.text()}")
+    status = match done.value.status:
+        case Code(code): code
+        case Signal(number): 128 + number
+    return test.Ended(done.value.stdout.clone(), done.value.stderr.clone(), status)
+
+fn messages(errors: bytes) -> bytes:
+    mut out: bytes = ""
+    for line in errors.split("\n"):
+        said = line.trimPrefix("jq: ").trimPrefix("jiku: ")
+        out.append(f"{withoutPlace(said)}\n")
+    return out
+
+fn optionsDoWhatJqDoes():
+    jq = pathOfJq()
+    for line in embed("commands.txt").split("\n"):
+        if line != "":
+            args = [word.clone() for word in line.split(" ")]
+            compare(jq, args, line)
+
+fn casesOfJqGiveWhatTheySay():
+    jq = pathOfJq()
+    known = embed("differences.txt").split("\n")
+    for block in embed("jq.test").split("\n\n"):
+        lines = [
+            line.clone() for line in block.split("\n") if line != "" and not line.startsWith("#")
+        ]
+        if len(lines) < 2 or lines[0].startsWith("%%") or lines[0] in known:
+            continue
+        done = test.run(["-c", "--", lines[0].clone()], lines[1])
+        if done.status != 3:
+            mut wanted: bytes = ""
+            for line in lines[2:]:
+                wanted.append(f"{line}\n")
+            test.equal(plain(jq, done.output), plain(jq, wanted), lines[0])
+
+fn plain(jq: bytes, output: bytes) -> bytes:
+    program: bytes = "walk(if type == \"number\" then . + 0 end)"
+    done = answerOf(jq, ["-cS", program], output, output)
+    return done.output
+
+fn withoutPlace(said: bytes) -> bytes:
+    if said.startsWith("parse error"):
+        return "parse error"
+    if said.startsWith("error") and said.contains(" (while parsing "):
+        return "error: not JSON"
+    if said.startsWith("error (at "):
+        place = said.cut(")")
+        if place is Some:
+            return f"error{place.value.after}"
+    return said.clone()
