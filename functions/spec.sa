@@ -3,11 +3,14 @@ use std::encoding::base64
 use std::encoding::hex
 use std::math
 use std::regex
+use std::time
 use value
 
 const longestText = 1_000_000_000
 const largestPlace = 536_870_911
 const largestInt = 0x7fffffffffffffff
+const secondsOfDay = 86_400
+const mostPart = 0x7fffffff
 const mostShown = 29
 const knownFlags: bytes = "gixnsp"
 const blanks: bytes = " \t\n\r\x0b\x0c"
@@ -18,6 +21,14 @@ type Entry(key: value.Value, item: value.Value) implements Clone
 
 type Search(text: string, pattern: regex.Pattern, flags: string):
     invariant len(self.text.bytes) <= longestText
+
+type Clock(
+    year: int, month: int, day: int, yearDay: int, hour: int, minute: int, second: int, isLate: bool
+) implements Clone
+
+type Reading(clock: Clock, at: int) implements Clone
+
+type Number(size: int, end: int)
 
 type Trimmed(whole: value.Value, dropped: List[value.Value])
 
@@ -92,6 +103,8 @@ fn unary(function: filter.Unary, given: value.Value) -> Result[value.Value, valu
         case filter.Base64:
             return Ok(value.String(base64.encode(toText(given).bytes, base64.Standard, true)))
         case filter.FromBase64: return fromBase64(toText(given))
+        case filter.GmTime: return gmTime(given)
+        case filter.MakeTime: return makeTime(given)
         case filter.Fail: return Err(given)
 
 fn typeName(given: value.Value) -> string:
@@ -684,6 +697,8 @@ fn binary(
         case filter.Scan: return scan(a, b)
         case filter.Pieces: return pieces(a, b)
         case filter.Edits: return edits(a, b)
+        case filter.FormatTime: return formatTime(a, b)
+        case filter.ParseTime: return parseTime(a, b)
         case filter.Power: return ofNumbers(a, b, fn(x, y) = math.pow(x, y))
         case filter.AngleOf: return ofNumbers(a, b, fn(x, y) = math.atan2(x, y))
         case filter.Smaller: return ofNumbers(a, b, fn(x, y) = y if f64.isNan(x) or y < x else x)
@@ -1444,3 +1459,376 @@ fn keysAt(given: value.Value) -> List[value.Value]:
     match given:
         case value.Array(keys): return keys
         case _: return []
+
+fn gmTime(given: value.Value) -> Result[value.Value, value.Value]:
+    size = toFloat(given)
+    if size is None:
+        return failure("gmtime() requires numeric inputs")
+    moment = momentOf(size.value)
+    if moment is None:
+        return failure("error converting number of seconds since epoch to datetime")
+    date = moment.value.date
+    second = f64(moment.value.second) + (size.value - f64.floor(size.value))
+    return Ok(
+        value.Array(
+            [
+                numberOf(date.year),
+                numberOf(date.month - 1),
+                numberOf(date.day),
+                numberOf(moment.value.hour),
+                numberOf(moment.value.minute),
+                value.Number(second),
+                numberOf(date.weekday()),
+                numberOf(date.yearDay() - 1)
+            ]
+        )
+    )
+
+fn momentOf(seconds: f64) -> found: Option[time.Moment]:
+    ensure found is None or found.value.isValid()
+    if not f64(time.first.seconds) <= seconds <= f64(time.last.seconds):
+        return None
+    return momentAt(f64.trunc(seconds))
+
+fn momentAt(seconds: int) -> found: Option[time.Moment]:
+    ensure found is None or found.value.isValid()
+    if not time.first.seconds <= seconds <= time.last.seconds:
+        return None
+    return Some(time.Time(seconds, 0).toMoment(time.zero))
+
+fn makeTime(given: value.Value) -> Result[value.Value, value.Value]:
+    if given is not value.Array:
+        return failure("mktime requires array inputs")
+    if not areParts(given.items):
+        return failure("mktime requires parsed datetime inputs")
+    seconds = secondsOf(given.items)
+    return failure("invalid gmtime representation") if seconds is None else Ok(
+        numberOf(seconds.value)
+    )
+
+fn areParts(items: List[value.Value]) -> bool:
+    return all(
+        toFloat(items[i]) is Some and not isFloat(items[i], fn(x) = f64.isNan(x))
+        for i in range(min(len(items), 8))
+    )
+
+fn secondsOf(items: List[value.Value]) -> Option[int]:
+    month = partAt(items, 0) * 12 + partAt(items, 1)
+    if not 12 <= month < 120_000:
+        return None
+    first = time.Date(month // 12, month % 12 + 1, 1).toDayNumber()
+    days = first + partAt(items, 2) - 1
+    seconds = partAt(items, 3) * 3600 + partAt(items, 4) * 60 + partAt(items, 5)
+    whole = days * secondsOfDay + seconds
+    return Some(whole) if time.first.seconds <= whole <= time.last.seconds else None
+
+fn partAt(items: List[value.Value], i: int) -> n: int:
+    ensure -mostPart <= n <= mostPart
+    if i < 0 or i >= len(items):
+        return 0
+    size = toFloat(items[i])
+    if size is None or f64.isNan(size.value):
+        return 0
+    if size.value <= -f64(mostPart):
+        return -mostPart
+    return mostPart if size.value >= f64(mostPart) else f64.trunc(size.value)
+
+fn formatTime(given: value.Value, layout: value.Value) -> Result[value.Value, value.Value]:
+    if given is not value.Array and toFloat(given) is None:
+        return failure("strftime/1 requires parsed datetime inputs")
+    if layout is not value.String:
+        return failure("strftime/1 requires a string format")
+    if given is value.Array:
+        if not areParts(given.items):
+            return failure("strftime/1 requires parsed datetime inputs")
+        seconds = secondsOf(given.items)
+        return shownMoment(None if seconds is None else momentAt(seconds.value), layout.text)
+    return shownMoment(momentOf(toFloat(given).value), layout.text)
+
+fn shownMoment(moment: Option[time.Moment], layout: string) -> Result[value.Value, value.Value]:
+    require moment is None or moment.value.isValid()
+    if moment is None:
+        return failure("error converting number of seconds since epoch to datetime")
+    return Ok(value.String(textOf(shownFrom(moment.value, layout.bytes, 0))))
+
+fn shownFrom(moment: time.Moment, layout: bytes, at: int) -> bytes:
+    decreases len(layout) - at
+    require moment.isValid()
+    if at < 0 or at >= len(layout):
+        return ""
+    if layout[at] != '%' or at + 1 >= len(layout):
+        return [layout[at]] + shownFrom(moment, layout, at + 1)
+    if layout[at + 1] == '-' and at + 2 < len(layout):
+        return unpadded(piece(moment, layout[at + 2])).bytes + shownFrom(moment, layout, at + 3)
+    return piece(moment, layout[at + 1]).bytes + shownFrom(moment, layout, at + 2)
+
+fn unpadded(text: string) -> string:
+    decreases len(text.bytes)
+    if len(text.bytes) <= 1 or text.bytes[0] != '0' and text.bytes[0] != ' ':
+        return text
+    return unpadded(textOf(text.bytes[1:]))
+
+fn piece(moment: time.Moment, letter: int) -> string:
+    require moment.isValid()
+    match letter:
+        case 'a': return moment.format("%a")
+        case 'A': return moment.format("%A")
+        case 'b' | 'h': return moment.format("%b")
+        case 'B': return moment.format("%B")
+        case 'c': return moment.format("%a %b %e %H:%M:%S %Y")
+        case 'C': return padded(moment.date.year // 100, "0")
+        case 'd': return moment.format("%d")
+        case 'D' | 'x': return moment.format("%m/%d/%y")
+        case 'e': return moment.format("%e")
+        case 'F': return moment.format("%Y-%m-%d")
+        case 'g': return padded(weekOf(moment.date).year % 100, "0")
+        case 'G': return f"{weekOf(moment.date).year}"
+        case 'H': return moment.format("%H")
+        case 'I': return moment.format("%I")
+        case 'j': return moment.format("%j")
+        case 'k': return padded(moment.hour, " ")
+        case 'l': return padded((moment.hour + 11) % 12 + 1, " ")
+        case 'm': return moment.format("%m")
+        case 'M': return moment.format("%M")
+        case 'n': return "\n"
+        case 'p': return moment.format("%p")
+        case 'r': return moment.format("%I:%M:%S %p")
+        case 'R': return moment.format("%H:%M")
+        case 's': return f"{moment.toTime().seconds}"
+        case 'S': return moment.format("%S")
+        case 't': return "\t"
+        case 'T' | 'X': return moment.format("%H:%M:%S")
+        case 'u': return f"{(moment.date.weekday() + 6) % 7 + 1}"
+        case 'U': return padded((moment.date.yearDay() + 6 - moment.date.weekday()) // 7, "0")
+        case 'V': return padded(weekOf(moment.date).number, "0")
+        case 'w': return f"{moment.date.weekday()}"
+        case 'W':
+            return padded((moment.date.yearDay() + 6 - (moment.date.weekday() + 6) % 7) // 7, "0")
+        case 'y': return moment.format("%y")
+        case 'Y': return moment.format("%Y")
+        case 'z': return "+0000"
+        case 'Z': return "UTC"
+        case '%': return "%"
+        case _: return "%" + textOf([letter])
+
+fn padded(n: int, by: string) -> string:
+    return by + f"{n}" if 0 <= n < 10 else f"{n}"
+
+fn weekOf(date: time.Date) -> time.Week:
+    require date.isValid()
+    return date.isoWeek() if 1 < date.year < 9999 else time.Week(date.year, 1)
+
+law momentsAreShown():
+    moment = time.Moment(time.Date(2015, 3, 5), 23, 51, 47, 0, time.zero)
+    ensure shownFrom(moment, "%A, %-d %B %Y", 0) == "Thursday, 5 March 2015"
+    ensure shownFrom(moment, "%j %U %V %l%%", 0) == "064 09 10 11%"
+
+fn parseTime(given: value.Value, layout: value.Value) -> Result[value.Value, value.Value]:
+    if given is not value.String or layout is not value.String:
+        return failure("strptime/1 requires string inputs and arguments")
+    start = Reading(Clock(1900, 1, 0, 0, 0, 0, 0, false), 0)
+    found = readFrom(given.text.bytes, layout.text.bytes, 0, start)
+    parts = None if found is None else partsOf(found.value.clock)
+    if parts is None or found.value.at < len(given.text.bytes) and not isBlank(
+        given.text.bytes[found.value.at]
+    ):
+        return failure(
+            "date \"" + given.text + "\" does not match format \"" + layout.text + "\""
+        )
+    left = given.text.bytes[found.value.at:]
+    return Ok(
+        value.Array(parts.value + ([value.String(textOf(left))] if len(left) > 0 else []))
+    )
+
+fn partsOf(clock: Clock) -> Option[List[value.Value]]:
+    if not 1 <= clock.year <= 9999 or not 1 <= clock.month <= 12:
+        return None
+    whole = dated(clock)
+    if not 1 <= whole.month <= 12:
+        return None
+    first = time.Date(whole.year, whole.month, 1)
+    return Some(
+        [
+            numberOf(whole.year),
+            numberOf(whole.month - 1),
+            numberOf(whole.day),
+            numberOf(whole.hour % 12 + 12 if whole.isLate else whole.hour),
+            numberOf(whole.minute),
+            numberOf(whole.second),
+            numberOf((first.weekday() + whole.day + 6) % 7),
+            numberOf(first.yearDay() + whole.day - 2)
+        ]
+    )
+
+fn dated(clock: Clock) -> Clock:
+    require 1 <= clock.year <= 9999
+    if clock.day > 0 or clock.yearDay <= 0:
+        return clock
+    number = time.Date(clock.year, 1, 1).toDayNumber() + clock.yearDay - 1
+    if number > time.last.seconds // secondsOfDay:
+        return clock
+    date = time.Date.fromDayNumber(number)
+    return clock.with(year = date.year, month = date.month, day = date.day)
+
+fn readFrom(s: bytes, layout: bytes, at: int, before: Reading) -> Option[Reading]:
+    decreases len(layout) - at
+    if at < 0 or at >= len(layout):
+        return Some(before)
+    if isBlank(layout[at]):
+        return readFrom(s, layout, at + 1, before.with(at = afterBlanks(s, before.at)))
+    if layout[at] != '%' or at + 1 >= len(layout):
+        if before.at < 0 or before.at >= len(s) or s[before.at] != layout[at]:
+            return None
+        return readFrom(s, layout, at + 1, before.with(at = before.at + 1))
+    return readFrom(s, layout, at + 2, try readPiece(s, layout[at + 1], before))
+
+fn isBlank(byte: int) -> bool:
+    return byte == ' ' or 9 <= byte <= 13
+
+fn afterBlanks(s: bytes, at: int) -> end: int:
+    decreases len(s) - at
+    ensure at <= end and (at <= len(s) implies end <= len(s))
+    if at < 0 or at >= len(s) or not isBlank(s[at]):
+        return at
+    return afterBlanks(s, at + 1)
+
+fn readPiece(s: bytes, letter: int, before: Reading) -> Option[Reading]:
+    match letter:
+        case 'D':
+            month = try readSign(s, '/', try readPart(s, 'm', before))
+            day = try readSign(s, '/', try readPart(s, 'd', month))
+            return readPart(s, 'y', day)
+        case 'F':
+            year = try readSign(s, '-', try readPart(s, 'Y', before))
+            month = try readSign(s, '-', try readPart(s, 'm', year))
+            return readPart(s, 'd', month)
+        case 'R': return readPart(s, 'M', try readSign(s, ':', try readPart(s, 'H', before)))
+        case 'T':
+            hour = try readSign(s, ':', try readPart(s, 'H', before))
+            minute = try readSign(s, ':', try readPart(s, 'M', hour))
+            return readPart(s, 'S', minute)
+        case _: return readPart(s, letter, before)
+
+fn readSign(s: bytes, sign: int, before: Reading) -> Option[Reading]:
+    if before.at < 0 or before.at >= len(s) or s[before.at] != sign:
+        return None
+    return Some(before.with(at = before.at + 1))
+
+fn readPart(s: bytes, letter: int, before: Reading) -> Option[Reading]:
+    clock = before.clock
+    match letter:
+        case 'Y':
+            found = try numberAt(s, before.at, 4, 0, 9999)
+            return Some(Reading(clock.with(year = found.size), found.end))
+        case 'y':
+            found = try numberAt(s, before.at, 2, 0, 99)
+            century = 1900 if found.size >= 69 else 2000
+            return Some(Reading(clock.with(year = century + found.size), found.end))
+        case 'm':
+            found = try numberAt(s, before.at, 2, 1, 12)
+            return Some(Reading(clock.with(month = found.size), found.end))
+        case 'd' | 'e':
+            found = try numberAt(s, before.at, 2, 1, 31)
+            return Some(Reading(clock.with(day = found.size), found.end))
+        case 'j':
+            found = try numberAt(s, before.at, 3, 1, 366)
+            return Some(Reading(clock.with(yearDay = found.size), found.end))
+        case 'H' | 'k':
+            found = try numberAt(s, before.at, 2, 0, 23)
+            return Some(Reading(clock.with(hour = found.size), found.end))
+        case 'I' | 'l':
+            found = try numberAt(s, before.at, 2, 1, 12)
+            return Some(Reading(clock.with(hour = found.size % 12), found.end))
+        case 'M':
+            found = try numberAt(s, before.at, 2, 0, 59)
+            return Some(Reading(clock.with(minute = found.size), found.end))
+        case 'S':
+            found = try numberAt(s, before.at, 2, 0, 60)
+            return Some(Reading(clock.with(second = found.size), found.end))
+        case 'b' | 'B' | 'h':
+            found = try nameAt(s, before.at, 1, 12, fn(n) = time.monthName(within(n, 1, 12)))
+            return Some(Reading(clock.with(month = found.size), found.end))
+        case 'a' | 'A':
+            found = try nameAt(s, before.at, 0, 6, fn(n) = time.weekdayName(within(n, 0, 6)))
+            return Some(before.with(at = found.end))
+        case 'p':
+            if hasWord(s, before.at, "AM"):
+                return Some(Reading(clock.with(isLate = false), before.at + 2))
+            if hasWord(s, before.at, "PM"):
+                return Some(Reading(clock.with(isLate = true), before.at + 2))
+            return None
+        case 'Z':
+            end = wordEnd(s, before.at)
+            return Some(before.with(at = end)) if end > before.at else None
+        case 'z': return Some(before.with(at = try offsetEnd(s, before.at)))
+        case 'n' | 't': return Some(before.with(at = afterBlanks(s, before.at)))
+        case '%': return readSign(s, '%', before)
+        case _: return None
+
+fn within(n: int, least: int, most: int) -> int:
+    return max(least, min(n, most))
+
+fn numberAt(s: bytes, at: int, width: int, least: int, most: int) -> Option[Number]:
+    start = afterBlanks(s, at)
+    end = digitsEnd(s, start, width)
+    if start < 0 or end <= start:
+        return None
+    size = decimal(s[start:end])
+    return Some(Number(size, end)) if least <= size <= most else None
+
+fn digitsEnd(s: bytes, at: int, width: int) -> end: int:
+    decreases width
+    ensure at <= end and (at <= len(s) implies end <= len(s))
+    if width <= 0 or at < 0 or at >= len(s) or not '0' <= s[at] <= '9':
+        return at
+    return digitsEnd(s, at + 1, width - 1)
+
+fn decimal(digits: bytes) -> int:
+    decreases len(digits)
+    if len(digits) == 0:
+        return 0
+    return decimal(digits[:len(digits) - 1]) * 10 + digits[len(digits) - 1] - '0'
+
+fn nameAt(s: bytes, at: int, n: int, most: int, nameOf: fn(int) -> string) -> Option[Number]:
+    decreases most - n
+    if n > most:
+        return None
+    if hasWord(s, at, nameOf(n)):
+        return Some(Number(n, at + len(nameOf(n).bytes)))
+    if hasWord(s, at, textOf(nameOf(n).bytes[:3])):
+        return Some(Number(n, at + 3))
+    return nameAt(s, at, n + 1, most, nameOf)
+
+fn hasWord(s: bytes, at: int, word: string) -> bool:
+    if at < 0 or at + len(word.bytes) > len(s):
+        return false
+    return s[at:at + len(word.bytes)].toLowerAscii() == word.bytes.toLowerAscii()
+
+fn wordEnd(s: bytes, at: int) -> end: int:
+    decreases len(s) - at
+    ensure at <= end
+    if at < 0 or at >= len(s) or isBlank(s[at]):
+        return at
+    return wordEnd(s, at + 1)
+
+fn offsetEnd(s: bytes, at: int) -> Option[int]:
+    start = afterBlanks(s, at)
+    if start < 0 or start >= len(s):
+        return None
+    if s[start] == 'Z':
+        return Some(start + 1)
+    if s[start] != '+' and s[start] != '-':
+        return None
+    hours = digitsEnd(s, start + 1, 2)
+    if hours != start + 3:
+        return None
+    minutes = hours + 1 if hours < len(s) and s[hours] == ':' else hours
+    end = digitsEnd(s, minutes, 2)
+    if end == minutes + 2:
+        return Some(end)
+    return Some(hours) if end == hours else None
+
+law timesAreRead():
+    start = Reading(Clock(1900, 1, 0, 0, 0, 0, 0, false), 0)
+    read = readFrom("5 Mar 2015 11 pm", "%d %b %Y %I %p", 0, start)
+    ensure read == Some(Reading(Clock(2015, 3, 5, 0, 11, 0, 0, true), 16))

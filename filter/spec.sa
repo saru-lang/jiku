@@ -6,6 +6,7 @@ pub const deepest = 1000
 const mostParameters = 100
 
 const levels = 7
+const isoTime = "%Y-%m-%dT%H:%M:%SZ"
 
 const operators = [
     Operator("//", 0, None),
@@ -158,6 +159,8 @@ pub type Unary = Negate
     | Shell
     | Base64
     | FromBase64
+    | GmTime
+    | MakeTime
     | Fail
 
 pub type Binary = Plus
@@ -196,6 +199,8 @@ pub type Binary = Plus
     | Scan
     | Pieces
     | Edits
+    | FormatTime
+    | ParseTime
     | Power
     | AngleOf
     | Smaller
@@ -828,6 +833,11 @@ fn definitionOfNone(name: string) -> Option[Filter]:
         return Some(Unary(function.value, Identity))
     match name:
         case "empty": return Some(Nothing)
+        case "now": return Some(Variable("*now"))
+        case "todate" | "todateiso8601":
+            return Some(Binary(FormatTime, Identity, textConstant(isoTime)))
+        case "fromdate" | "fromdateiso8601":
+            return Some(Unary(MakeTime, Binary(ParseTime, Identity, textConstant(isoTime))))
         case "recurse": return Some(Descendants)
         case "paths": return Some(pathsWhere(Descendants))
         case "first": return Some(Binary(Index, Identity, numberConstant(0.0)))
@@ -861,6 +871,8 @@ fn unaryNamed(name: string) -> Option[Unary]:
         case "tostring": return Some(ToString)
         case "tojson": return Some(ToJson)
         case "fromjson": return Some(FromJson)
+        case "gmtime": return Some(GmTime)
+        case "mktime": return Some(MakeTime)
         case "tonumber": return Some(ToNumber)
         case "sort": return Some(Sort)
         case "unique": return Some(Unique)
@@ -987,6 +999,8 @@ fn binaryNamed(name: string) -> Option[Binary]:
         case "indices": return Some(Indices)
         case "bsearch": return Some(Search)
         case "test": return Some(IsMatch)
+        case "strftime": return Some(FormatTime)
+        case "strptime": return Some(ParseTime)
         case "_edits": return Some(Edits)
         case _: return None
 

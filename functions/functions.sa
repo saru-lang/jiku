@@ -70,6 +70,8 @@ pub impl unary(function: filter.Unary, given: value.Value) -> Result[value.Value
         case filter.Base64:
             return Ok(value.String(base64.encode(toText(given).bytes, base64.Standard, true)))
         case filter.FromBase64: return fromBase64(toText(given))
+        case filter.GmTime: return gmTime(given)
+        case filter.MakeTime: return makeTime(given)
         case filter.Fail: return Err(given.clone())
 
 impl textOf(s: bytes) -> string:
@@ -341,6 +343,8 @@ pub impl binary(
         case filter.Scan: return scan(a, b)
         case filter.Pieces: return pieces(a, b)
         case filter.Edits: return edits(a, b)
+        case filter.FormatTime: return formatTime(a, b)
+        case filter.ParseTime: return parseTime(a, b)
         case filter.Power: return ofNumbers(a, b, fn(x, y) = math.pow(x, y))
         case filter.AngleOf: return ofNumbers(a, b, fn(x, y) = math.atan2(x, y))
         case filter.Smaller: return ofNumbers(a, b, fn(x, y) = y if f64.isNan(x) or y < x else x)
