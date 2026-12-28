@@ -55,6 +55,7 @@ salt, tea
 - `path(. as [$a] | .b)` and an assignment to such a filter work. jq refuses them.
 - A whole number of more than 15 digits is compared by all its digits, as in jq, but one that was computed is not.
 - `gamma` is the logarithm of the gamma function on every system, as in jq on Linux, and there is no `fma`.
+- `ldexp(1; infinite)` and `ldexp(1; nan)` give on every system what jq gives on ARM. With jq on Intel both are 0.
 - `--seq` takes each mark RS in the input as a space. `--stream` reads a whole value before its first event. So a key that an object has twice comes once, and a value that ends too soon gives nothing. There is no `--stream-errors`.
 - The last digit of `sin`, `exp`, `hypot` and the like can be another one, as it can between two builds of jq.
 - A range has at most 100,000,000 numbers, and all are made before the first is used: `limit(3; range(1; infinite))` gives the right answer and takes 6 GB. Inputs nest at most 1000 levels deep, and brackets in a filter about 500.

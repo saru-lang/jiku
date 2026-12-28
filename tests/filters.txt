@@ -573,7 +573,7 @@ infinite|try todate catch .,try gmtime catch .
 [copysign(3;-0),copysign(-3;1),copysign(infinite;-1)]
 [drem(5,-5,6,10,0.3;3,4,0.1)],[remainder(5;3),remainder(7;2),drem(5;0),drem(1;infinite)]
 [fdim(3,5;4,5)],fdim(nan;1),[hypot(3,5;4,12)],hypot(infinite;1)
-[ldexp(3,0.5;2,-3)],ldexp(1;1.9),ldexp(1;-1100),ldexp(1;2000),ldexp(1;infinite),ldexp(1;nan),scalb(3;2),scalbln(3;2)
+[ldexp(3,0.5;2,-3)],ldexp(1;1.9),ldexp(1;-1100),ldexp(1;2000),scalb(3;2),scalbln(3;2)
 nextafter(1;2),nexttoward(1;0),nextafter(0;1),nextafter(1;1)
 .[]?|try frexp catch .,try (hypot(.;1)*1e9|round) catch .,try (hypot(1;.)*1e9|round) catch .,isfinite
 (0,1,infinite,nan,"a",null)|isfinite
