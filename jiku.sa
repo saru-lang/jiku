@@ -17,33 +17,57 @@ proof restIsNoOption():
     pass
 
 impl commandFrom(
-    args: List[bytes], options: Options, before: List[bytes]
+    args: List[bytes], options: Options, move before: List[bytes]
 ) -> Result[Command, Misuse]:
     decreases len(args)
-    mut items = before.clone()
-    if len(args) == 0:
-        return Ok(Run(options.clone(), items))
-    if args[0] == "--":
-        items.append(args[1:])
-        return Ok(Run(options.clone(), items))
-    if args[0] == "--help" or args[0] == "-h":
-        return Ok(Help)
-    if args[0] == "--version" or args[0] == "-V":
-        return Ok(Version)
-    if args[0] == "--arg" or args[0] == "--argjson":
-        if len(args) < 3:
-            return Err(MissingName(args[0].clone()))
-        given = try variable(args[0], args[1], args[2])
-        known = withFirst(options.variables, given)
-        return commandFrom(args[3:], keepVariables(options, known), items)
-    if args[0] == "--indent":
-        if len(args) < 2:
-            return Err(BadIndent)
-        return commandFrom(args[2:], withIndent(options, Some(try spaces(args[1]))), items)
-    if isOption(args[0]):
-        return commandFrom(args[1:], try withOption(options, args[0]), items)
-    items.push(args[0].clone())
-    return commandFrom(args[1:], options, items)
+    proof:
+        first = before
+    mut items = before
+    mut chosen = options.clone()
+    mut at = 0
+    while at < len(args):
+        invariant 0 <= at <= len(args)
+        invariant commandFrom(args, options, first) == commandFrom(args[at:], chosen, items)
+        decreases len(args) - at
+        arg: view bytes = args[at]
+        if arg == "--":
+            items.append(args[at + 1:])
+            return Ok(Run(chosen, items))
+        if arg == "--help" or arg == "-h":
+            return Ok(Help)
+        if arg == "--version" or arg == "-V":
+            return Ok(Version)
+        if arg == "--arg" or arg == "--argjson":
+            if len(args) - at < 3:
+                return Err(MissingName(arg.clone()))
+            given = try variable(arg, args[at + 1], args[at + 2])
+            proof:
+                variableIsTaken(args[at:], chosen, items, given)
+            chosen = keepVariables(chosen, withFirst(chosen.variables, given))
+            at += 3
+        elif arg == "--indent":
+            if len(args) - at < 2:
+                return Err(BadIndent)
+            chosen = withIndent(chosen, Some(try spaces(args[at + 1])))
+            at += 2
+        elif isOption(arg):
+            chosen = try withOption(chosen, arg)
+            at += 1
+        else:
+            items.push(arg.clone())
+            at += 1
+    return Ok(Run(chosen, items))
+
+lemma variableIsTaken(
+    args: List[bytes], options: Options, before: List[bytes], given: value.Member
+):
+    require len(args) >= 3 and (args[0] == "--arg" or args[0] == "--argjson")
+    require variable(args[0], args[1], args[2]) == Ok(given)
+    ensure commandFrom(args, options, before)
+        == commandFrom(
+            args[3:], options.with(variables = withFirst(options.variables, given)), before
+        )
+    pass
 
 fn keepVariables(options: Options, move variables: List[value.Member]) -> Options:
     ensure result
