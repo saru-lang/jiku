@@ -9,11 +9,14 @@ impl Value:
     impl fromString(move s: string) -> Value:
         return String(s)
 
+    impl newArray() -> Value:
+        return Array(Items.of([]))
+
     impl withItem(move self, move item: Value) -> Value:
         match move self:
             case Array(items):
                 mut more = items
-                more.push(item)
+                more.add(item)
                 return Array(more)
             case other: return other
 

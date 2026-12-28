@@ -20,7 +20,7 @@ impl length(given: value.Value) -> Result[value.Value, value.Value]:
                 return negate(given)
             return Ok(given.clone())
         case value.String(text): return Ok(numberOf(text.countChars()))
-        case value.Array(items): return Ok(numberOf(len(items)))
+        case value.Array(items): return Ok(numberOf(len(items.list())))
         case value.Object(members): return Ok(numberOf(len(members)))
 
 impl absolute(given: value.Value) -> Result[value.Value, value.Value]:

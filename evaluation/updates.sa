@@ -112,7 +112,7 @@ fn updatedAt(
     ensure result.why is None
         implies updatedFirst(program, found, i + 1, input, variables)
             == Ok(Changed(result.whole, result.dropped))
-    path = value.Array(found[i].path.clone())
+    path = value.Array(value.Items.of(found[i].path.clone()))
     match functions.binary(filter.GetPath, whole, path.clone()):
         case Err(why): return Step(value.Null, dropped, Some(why), false)
         case Ok(part):

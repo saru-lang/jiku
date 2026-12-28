@@ -26,12 +26,12 @@ fn appendWritten(mut out: bytes, given: Value, style: Style, start: bytes):
         case String(text):
             appendQuoted(mut out, text, style.isAscii)
         case Array(items):
-            if len(items) == 0:
+            if len(items.list()) == 0:
                 out.append("[]")
             else:
                 out.append("[")
                 inner = deeper(start, style)
-                appendItems(mut out, items, len(items), style, inner)
+                appendItems(mut out, items.list(), len(items.list()), style, inner)
                 out.append(start)
                 out.append("]")
         case Object(members):

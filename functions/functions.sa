@@ -86,7 +86,7 @@ fn sumArraysFrom(items: List[value.Value], n: int, start: int) -> Result[value.V
     mut collected: List[value.Value] = []
     match items[start]:
         case value.Array(more):
-            collected.append(more)
+            collected.append(more.list())
             assert sumOfFirst(items, start + 1) == Ok(value.Array(collected))
         case _: pass
     mut i = start + 1
@@ -95,7 +95,7 @@ fn sumArraysFrom(items: List[value.Value], n: int, start: int) -> Result[value.V
         invariant i <= n
         decreases n - i
         match items[i]:
-            case value.Array(more): collected.append(more)
+            case value.Array(more): collected.append(more.list())
             case value.Null: pass
             case _:
                 proof:
@@ -103,9 +103,9 @@ fn sumArraysFrom(items: List[value.Value], n: int, start: int) -> Result[value.V
                 if i + 1 < n:
                     proof:
                         sumOfFirstPropagates(items, n, i + 1)
-                return plus(value.Array(collected.clone()), items[i])
+                return plus(value.Array(value.Items.of(collected.clone())), items[i])
         i += 1
-    return Ok(value.Array(collected))
+    return Ok(value.Array(value.Items.of(collected)))
 
 lemma plusOfArrayAndOther(a: value.Value, b: value.Value):
     require a is value.Array and not b is value.Array and not b is value.Null
@@ -287,9 +287,9 @@ impl plus(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
                         case value.Array(xs):
                             match b:
                                 case value.Array(ys):
-                                    mut out = xs.clone()
-                                    out.append(ys)
-                                    return Ok(value.Array(out))
+                                    mut out = xs.list().clone()
+                                    out.append(ys.list())
+                                    return Ok(value.Array(value.Items.of(out)))
                                 case _: return calculated(a, b, "added", fn(x, y) = x + y)
                         case value.Object(ms):
                             match b:
@@ -367,8 +367,14 @@ pub impl slice(
         case value.Array(items):
             if not (isBound(start) and isBound(end)):
                 return failure("Array/string slice indices must be integers")
-            from = startOf(start, len(items))
-            return Ok(value.Array(items[from:max(from, endOf(end, len(items)))].clone()))
+            from = startOf(start, len(items.list()))
+            return Ok(
+                value.Array(
+                    value.Items.of(
+                        items.list()[from:max(from, endOf(end, len(items.list())))].clone()
+                    )
+                )
+            )
         case value.String(text):
             if not (isBound(start) and isBound(end)):
                 return failure("Array/string slice indices must be integers")

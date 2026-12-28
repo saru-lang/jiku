@@ -67,11 +67,6 @@ fn fromJson(given: value.Value) -> Result[value.Value, value.Value]:
         case value.String(text): return parsed(text)
         case _: return failure(described(given) + " only strings can be parsed")
 
-fn sort(given: value.Value) -> Result[value.Value, value.Value]:
-    match given:
-        case value.Array(items): return Ok(value.Array(inOrder(items)))
-        case _: return failure(described(given) + " cannot be sorted, as it is not an array")
-
 fn least(given: value.Value) -> Result[value.Value, value.Value]:
     return leastBy(given, given)
 
@@ -95,6 +90,15 @@ fn changedText(
         case value.String(text): return Ok(value.String(change(text)))
         case _: return failure(message)
 
+fn fromEntries(given: value.Value) -> Result[value.Value, value.Value]:
+    items = try valuesOf(given)
+    return Ok(value.Object(value.joined(try membersOfFirst(items, len(items)))))
+
+fn sort(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Array(items): return Ok(value.Array(inOrder(items)))
+        case _: return failure(described(given) + " cannot be sorted, as it is not an array")
+
 fn explode(given: value.Value) -> Result[value.Value, value.Value]:
     match given:
         case value.String(text): return Ok(value.Array([numberOf(c.code) for c in text.chars()]))
@@ -115,10 +119,6 @@ fn toEntries(given: value.Value) -> Result[value.Value, value.Value]:
         case value.Array(found):
             return Ok(value.Array([entry(found[i], items[i]) for i in range(len(items))]))
         case _: return Ok(value.Null)
-
-fn fromEntries(given: value.Value) -> Result[value.Value, value.Value]:
-    items = try valuesOf(given)
-    return Ok(value.Object(value.joined(try membersOfFirst(items, len(items)))))
 
 law entriesComeBack():
     pair = value.Object([value.Member("a", value.Null), value.Member("b", value.Bool(true))])
@@ -900,3 +900,8 @@ fn withValueAt(
         return Ok(new)
     part = try index(given, keys[i])
     return withPart(given, keys[i], try withValueAt(part, keys, i + 1, new))
+
+fn keysAt(given: value.Value) -> List[value.Value]:
+    match given:
+        case value.Array(keys): return keys
+        case _: return []

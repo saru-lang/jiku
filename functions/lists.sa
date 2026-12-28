@@ -3,25 +3,28 @@ use value
 impl keys(given: value.Value, areSorted: bool) -> Result[value.Value, value.Value]:
     match given:
         case value.Array(items):
-            return Ok(value.Array([numberOf(i) for i in range(len(items))]))
+            return Ok(value.Array(value.Items.of([numberOf(i) for i in range(len(items.list()))])))
         case value.Object(members):
             if areSorted:
                 return Ok(
                     value.Array(
-                        [value.String(m.name.clone()) for m in value.sorted(members.clone())]
+                        value.Items.of(
+                            [value.String(m.name.clone()) for m in value.sorted(members.clone())]
+                        )
                     )
                 )
-            return Ok(value.Array([value.String(m.name.clone()) for m in members]))
+            return Ok(value.Array(value.Items.of([value.String(m.name.clone()) for m in members])))
         case _: return failure(described(given) + " has no keys")
 
 impl reverse(given: value.Value) -> Result[value.Value, value.Value]:
     match given:
-        case value.Null: return Ok(value.Array([]))
-        case value.Array(items): return Ok(value.Array(items.clone().reverse()))
+        case value.Null: return Ok(value.Array(value.Items.of([])))
+        case value.Array(items):
+            return Ok(value.Array(value.Items.of(items.list().clone().reverse())))
         case _:
             count = try length(given)
             if count == value.Number(0.0):
-                return Ok(value.Array([]))
+                return Ok(value.Array(value.Items.of([])))
             return index(given, try minus(count, value.Number(1.0)))
 
 impl index(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
@@ -37,9 +40,11 @@ impl index(given: value.Value, key: value.Value) -> Result[value.Value, value.Va
                 case _: return indexFailure(given, key)
         case value.Array(items):
             match key:
-                case value.Number(_) | value.Literal(_): return Ok(itemAt(items, wholeOf(key)))
+                case value.Number(_) | value.Literal(_):
+                    return Ok(itemAt(items.list(), wholeOf(key)))
                 case value.Object(bounds): return sliced(given, bounds)
-                case value.Array(part): return Ok(value.Array(startsOf(items, part)))
+                case value.Array(part):
+                    return Ok(value.Array(value.Items.of(startsOf(items.list(), part.list()))))
                 case _: return indexFailure(given, key)
         case value.String(_):
             match key:
@@ -73,13 +78,17 @@ impl minus(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
         case value.Array(xs):
             match b:
                 case value.Array(ys):
-                    return Ok(value.Array([x.clone() for x in xs if not has(ys, x)]))
+                    return Ok(
+                        value.Array(
+                            value.Items.of([x.clone() for x in xs.list() if not has(ys.list(), x)])
+                        )
+                    )
                 case _: return calculated(a, b, "subtracted", fn(x, y) = x - y)
         case _: return calculated(a, b, "subtracted", fn(x, y) = x - y)
 
 impl valuesOf(given: value.Value) -> Result[List[value.Value], value.Value]:
     match given:
-        case value.Array(items): return Ok(items.clone())
+        case value.Array(items): return Ok(items.list().clone())
         case value.Object(members): return Ok([m.value.clone() for m in members])
         case _: return Err(value.String("Cannot iterate over " + described(given)))
 
@@ -93,7 +102,7 @@ impl hasKey(given: value.Value, key: value.Value) -> Result[value.Value, value.V
         case value.Array(items):
             match key:
                 case value.Number(_) | value.Literal(_):
-                    return Ok(value.Bool(0 <= wholeOf(key) < len(items)))
+                    return Ok(value.Bool(0 <= wholeOf(key) < len(items.list())))
                 case _: return keyFailure(given, key)
         case value.Null:
             match key:
@@ -122,7 +131,7 @@ impl isIn(b: value.Value, a: value.Value) -> bool:
         case value.Array(xs):
             match b:
                 case value.Array(ys):
-                    return all(any(isIn(y, x) for x in xs) for y in ys)
+                    return all(any(isIn(y, x) for x in xs.list()) for y in ys.list())
                 case _: return value.order(a, b) is value.Same
         case value.Object(ms):
             match b:
@@ -155,9 +164,9 @@ fn flattenInto(mut out: List[value.Value], item: value.Value, depth: int):
     match item:
         case value.Array(inner):
             if depth > 0:
-                for j in range(len(inner)):
+                for j in range(len(inner.list())):
                     invariant out == old(out) + flat(inner, j, depth - 1)
-                    flattenInto(mut out, inner[j], depth - 1)
+                    flattenInto(mut out, inner.list()[j], depth - 1)
                 return
             out.push(item.clone())
         case _: out.push(item.clone())

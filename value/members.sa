@@ -19,7 +19,8 @@ fn joinedSmall(move members: List[Member]) -> List[Member]:
             assert members[:i + 1] == members[:i] + [members[i]]
             assert rest[i] == members[i]
             joinedStep(members[:i], members[i])
-        match move rest[i].replace(Member("", Null)):
+        empty = Member("", Null)
+        match move rest[i].replace(empty):
             case Member(name, value):
                 out = put(out, name, value)
         i += 1
@@ -54,7 +55,8 @@ fn joinedLarge(move members: List[Member]) -> List[Member]:
             assert members[:i + 1] == members[:i] + [members[i]]
             assert rest[i] == members[i]
             joinedStep(members[:i], members[i])
-        match move rest[i].replace(Member("", Null)):
+        empty = Member("", Null)
+        match move rest[i].replace(empty):
             case Member(name, value):
                 found = places.get(name)
                 if found is Some:

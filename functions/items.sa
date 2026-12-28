@@ -1,0 +1,34 @@
+use value
+
+impl sort(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Array(items): return Ok(value.Array(value.Items.of(inOrder(items.list()))))
+        case _: return failure(described(given) + " cannot be sorted, as it is not an array")
+
+impl explode(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.String(text):
+            return Ok(value.Array(value.Items.of([numberOf(c.code) for c in text.chars()])))
+        case _: return failure("explode input must be a string")
+
+impl implode(given: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Array(items): return implodedFirst(items.list(), len(items.list()))
+        case _: return failure("implode input must be an array")
+
+impl toEntries(given: value.Value) -> Result[value.Value, value.Value]:
+    names = try keys(given, false)
+    items = try valuesOf(given)
+    match names:
+        case value.Array(found):
+            list = found.list()
+            return Ok(
+                value.Array(value.Items.of([entry(list[i], items[i]) for i in range(len(items))]))
+            )
+        case _: return Ok(value.Null)
+
+impl flatten(given: value.Value, depth: value.Value) -> Result[value.Value, value.Value]:
+    if value.order(depth, value.Number(0.0)) is value.Before:
+        return failure("flatten depth must not be negative")
+    items = try valuesOf(given)
+    return Ok(value.Array(value.Items.of(flat(items, len(items), wholeOf(depth)))))

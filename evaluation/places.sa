@@ -173,7 +173,7 @@ impl placesWithin(path: List[value.Value], given: value.Value) -> List[Place]:
     match given:
         case value.Array(items):
             mut i = 0
-            while i < len(items):
+            while i < len(items.list()):
                 invariant 0 <= i and i <= len(items)
                 invariant out == [Place(path, given, true)] + placesOfItems(path, items, i)
                 decreases len(items) - i
@@ -181,7 +181,7 @@ impl placesWithin(path: List[value.Value], given: value.Value) -> List[Place]:
                     placesOfItemsStep(path, items, i + 1)
                 mut next = path.clone()
                 next.push(value.Number(f64(i)))
-                out.append(placesWithin(next, items[i]))
+                out.append(placesWithin(next, items.list()[i]))
                 i += 1
         case value.Object(members):
             mut i = 0
@@ -270,10 +270,13 @@ impl partsOf(at: Place) -> Places:
         case value.Array(items):
             mut out: List[Place] = []
             mut i = 0
-            while i < len(items):
+            while i < len(items.list()):
                 invariant 0 <= i and i <= len(items)
                 invariant out
-                    == [Place(at.path + [value.Number(f64(j))], items[j], true) for j in range(i)]
+                    == [
+                        Place(at.path + [value.Number(f64(j))], items.list()[j], true)
+                        for j in range(i)
+                    ]
                 decreases len(items) - i
                 proof:
                     assert [
@@ -287,7 +290,7 @@ impl partsOf(at: Place) -> Places:
                             + [Place(at.path + [value.Number(f64(i))], items[i], true)]
                 mut next = at.path.clone()
                 next.push(value.Number(f64(i)))
-                out.push(Place(next, items[i].clone(), true))
+                out.push(Place(next, items.list()[i].clone(), true))
                 i += 1
             return Places(out, None)
         case value.Object(members):
@@ -326,7 +329,7 @@ impl partsOf(at: Place) -> Places:
 
 impl partAt(at: Place, key: value.Value) -> Places:
     if at.isPath:
-        return placeAlong(at, value.Array([key.clone()]))
+        return placeAlong(at, value.Array(value.Items.of([key.clone()])))
     text = "Invalid path expression near attempt to access element " + functions.shown(key)
     return Places([], Some(value.String(text + " of " + functions.shown(at.given))))
 
@@ -337,7 +340,7 @@ impl placeAlong(at: Place, path: value.Value) -> Places:
             if part is Err:
                 return Places([], Some(part.why.clone()))
             mut next = at.path.clone()
-            next.append(keys.clone())
+            next.append(keys.list().clone())
             return Places([Place(next, part.value.clone(), at.isPath)], None)
         case _: return Places([], Some(value.String("Path must be specified as an array")))
 

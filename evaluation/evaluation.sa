@@ -75,7 +75,9 @@ pub impl run(program: filter.Filter, move input: value.Value, variables: Variabl
             )
         case filter.PathsOf(body):
             found = pathsOnly(places(body, Place([], input, true), variables))
-            return Outcome([value.Array(p.path.clone()) for p in found.found], found.failure)
+            return Outcome(
+                [value.Array(value.Items.of(p.path.clone())) for p in found.found], found.failure
+            )
         case filter.SetPath(path, new):
             paths = run(path, input.clone(), variables)
             news = run(new, input.clone(), variables)
@@ -130,7 +132,7 @@ impl trimmedOf(move updated: Result[Changed, value.Value]) -> Outcome:
     match move updated:
         case Err(why): return Outcome([], Some(why))
         case Ok(Changed(whole, dropped)):
-            return outcome(functions.deletePaths(whole, value.Array(dropped)))
+            return outcome(functions.deletePaths(whole, value.Array(value.Items.of(dropped))))
 
 pub impl built(
     members: List[filter.Pair], n: int, move input: value.Value, variables: Variables
@@ -166,7 +168,7 @@ pub impl descendants(given: value.Value) -> List[value.Value]:
     decreases size(given), 1, 0
     mut out: List[value.Value] = [given.clone()]
     match given:
-        case value.Array(items): out.append(descendantsOfItems(items, len(items)))
+        case value.Array(items): out.append(descendantsOfItems(items.list(), len(items.list())))
         case value.Object(members): out.append(descendantsOfMembers(members, len(members)))
         case _: pass
     return out
@@ -216,7 +218,7 @@ pub impl followed(move first: Outcome, move second: Outcome) -> Outcome:
 pub impl collected(move found: Outcome) -> Outcome:
     match move found:
         case Outcome(_, Some(why)): return Outcome([], Some(why))
-        case Outcome(values, None): return Outcome([value.Array(values)], None)
+        case Outcome(values, None): return Outcome([value.Array(value.Items.of(values))], None)
 
 pub impl extended(objects: Outcome, keys: Outcome, values: Outcome) -> Outcome:
     return each(
@@ -257,7 +259,7 @@ pub impl each(from: Outcome, step: fn(value.Value) -> Outcome) -> Outcome:
 
 pub impl itemsOf(given: value.Value) -> Outcome:
     match given:
-        case value.Array(items): return Outcome(items.clone(), None)
+        case value.Array(items): return Outcome(items.list().clone(), None)
         case value.Object(members): return Outcome([m.value.clone() for m in members], None)
         case _:
             return outcome(functions.failure("Cannot iterate over " + functions.described(given)))
