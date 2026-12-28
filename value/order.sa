@@ -1,5 +1,9 @@
 pub impl order(a: Value, b: Value) -> Order:
     decreases size(a) + size(b), 1, 0
+    if a is Number and b is Number:
+        return orderOfFloats(a.size, b.size)
+    if a is String and b is String:
+        return orderOfBytes(a.text, b.text)
     if rank(a) != rank(b):
         return orderOfKinds(a, b)
     match (a, b):
