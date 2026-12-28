@@ -2,42 +2,6 @@ lemma followedKeepsLeft(first: Outcome, second: Outcome):
     require first.failure is Some
     ensure followed(first, second) == first
 
-lemma joinedIsAssociative(first: Told, second: Told, third: Told):
-    ensure joined(joined(first, second), third) == joined(first, joined(second, third))
-    if first.outcome.failure is Some:
-        pass
-    elif second.outcome.failure is Some:
-        assert joined(first, second)
-            == Told(followed(first.outcome, second.outcome), first.steps + second.steps)
-        assert followed(first.outcome, second.outcome).failure is Some
-    else:
-        followedIsAssociative(first.outcome, second.outcome, third.outcome)
-        assert joined(first, second)
-            == Told(followed(first.outcome, second.outcome), first.steps + second.steps)
-        assert followed(first.outcome, second.outcome).failure is None
-
-lemma followedIsAssociative(first: Outcome, second: Outcome, third: Outcome):
-    ensure followed(followed(first, second), third) == followed(first, followed(second, third))
-    if first.failure is Some:
-        pass
-    elif second.failure is Some:
-        pass
-    else:
-        assert (first.values + second.values) + third.values
-            == first.values + (second.values + third.values)
-
-lemma failingIsNeutral(first: Told):
-    ensure joined(failing(None), first) == first
-    ensure joined(first, failing(None)) == first
-    followedEmptyLeft(first.outcome)
-    followedEmptyRight(first.outcome)
-
-lemma followedEmptyLeft(first: Outcome):
-    ensure followed(Outcome([], None), first) == first
-
-lemma followedEmptyRight(first: Outcome):
-    ensure followed(first, Outcome([], None)) == first
-
 lemma tickMovesOut(first: Told, second: Told):
     ensure joined(tick(first), second) == tick(joined(first, second))
     tickIsAfterOne(first)
@@ -231,6 +195,150 @@ lemma joinedStepsAreNotNegative(first: Told, second: Told):
     if first.outcome.failure is Some:
         assert joined(first, second) == first
 
+lemma forwardCoversJoined(next: Next, first: Told, second: Told):
+    require second.steps >= 0
+    ensure covers(
+        forward(next, joined(first, second)), joined(forward(next, first), forward(next, second))
+    )
+    if first.outcome.failure is Some:
+        joinedKeepsFailingLeft(first, second)
+        forwardFails(next, first)
+        joinedKeepsFailingLeft(forward(next, first), forward(next, second))
+    else:
+        lefts = first.outcome.values
+        rights = second.outcome.values
+        leftOnward = onwardAll(next, lefts, len(lefts))
+        rightOnward = onwardAll(next, rights, len(rights))
+        onwardAllJoins(next, lefts, rights, len(rights))
+        assert onwardAll(next, lefts + rights, len(lefts) + len(rights))
+            == joined(leftOnward, rightOnward)
+        joinedIsAssociative(leftOnward, rightOnward, failing(second.outcome.failure))
+        assert joined(joined(leftOnward, rightOnward), failing(second.outcome.failure))
+            == joined(leftOnward, joined(rightOnward, failing(second.outcome.failure)))
+        joinedOfNoFailure(first, second)
+        assert joined(first, second)
+            == Told(followed(first.outcome, second.outcome), first.steps + second.steps)
+        assert followed(first.outcome, second.outcome)
+            == Outcome(lefts + rights, second.outcome.failure)
+        forwardOfNoFailure(next, first)
+        assert forward(next, first) == after(first.steps, leftOnward)
+        assert forward(next, second)
+            == after(second.steps, joined(rightOnward, failing(second.outcome.failure)))
+        if leftOnward.outcome.failure is Some:
+            joinedKeepsFailingLeft(leftOnward, joined(rightOnward, failing(second.outcome.failure)))
+            afterStepsCovers(first.steps + second.steps, first.steps, leftOnward)
+        else:
+            joinedOfNoFailure(leftOnward, joined(rightOnward, failing(second.outcome.failure)))
+            pass
+
+lemma joinedKeepsFailingLeft(first: Told, second: Told):
+    require first.outcome.failure is Some
+    ensure joined(first, second) == first
+
+lemma forwardFails(next: Next, told: Told):
+    require told.outcome.failure is Some
+    ensure forward(next, told).outcome.failure is Some
+    joinedWithFailureFails(
+        onwardAll(next, told.outcome.values, len(told.outcome.values)), told.outcome.failure
+    )
+    afterOutcome(
+        told.steps,
+        joined(
+            onwardAll(next, told.outcome.values, len(told.outcome.values)),
+            failing(told.outcome.failure)
+        )
+    )
+
+lemma joinedWithFailureFails(first: Told, why: Option[int]):
+    require why is Some
+    ensure joined(first, failing(why)).outcome.failure is Some
+    if first.outcome.failure is Some:
+        assert joined(first, failing(why)) == first
+    else:
+        assert joined(first, failing(why))
+            == Told(followed(first.outcome, failing(why).outcome), first.steps + failing(why).steps)
+        assert failing(why).outcome.failure is Some
+
+lemma afterOutcome(n: int, first: Told):
+    ensure after(n, first).outcome == first.outcome
+
+lemma onwardAllJoins(next: Next, first: List[int], second: List[int], n: int):
+    require 0 <= n <= len(second)
+    ensure onwardAll(next, first + second, len(first) + n)
+        == joined(onwardAll(next, first, len(first)), onwardAll(next, second, n))
+    decreases n
+    if n == 0:
+        onwardAllPrefix(next, first + second, first, len(first))
+    else:
+        onwardAllJoins(next, first, second, n - 1)
+        assert (first + second)[len(first) + n - 1] == second[n - 1]
+        joinedIsAssociative(
+            onwardAll(next, first, len(first)),
+            onwardAll(next, second, n - 1),
+            tick(onward(next, second[n - 1]))
+        )
+
+lemma onwardAllPrefix(next: Next, first: List[int], second: List[int], n: int):
+    require 0 <= n <= len(first) and n <= len(second)
+    require first[:n] == second[:n]
+    ensure onwardAll(next, first, n) == onwardAll(next, second, n)
+    decreases n
+    if n > 0:
+        assert first[:n][n - 1] == second[:n][n - 1]
+        assert first[:n - 1] == first[:n][:n - 1] and second[:n - 1] == second[:n][:n - 1]
+        onwardAllPrefix(next, first, second, n - 1)
+
+lemma joinedIsAssociative(first: Told, second: Told, third: Told):
+    ensure joined(joined(first, second), third) == joined(first, joined(second, third))
+    if first.outcome.failure is Some:
+        pass
+    elif second.outcome.failure is Some:
+        assert joined(first, second)
+            == Told(followed(first.outcome, second.outcome), first.steps + second.steps)
+        assert followed(first.outcome, second.outcome).failure is Some
+    else:
+        followedIsAssociative(first.outcome, second.outcome, third.outcome)
+        assert joined(first, second)
+            == Told(followed(first.outcome, second.outcome), first.steps + second.steps)
+        assert followed(first.outcome, second.outcome).failure is None
+
+lemma followedIsAssociative(first: Outcome, second: Outcome, third: Outcome):
+    ensure followed(followed(first, second), third) == followed(first, followed(second, third))
+    if first.failure is Some:
+        pass
+    elif second.failure is Some:
+        pass
+    else:
+        assert (first.values + second.values) + third.values
+            == first.values + (second.values + third.values)
+
+lemma joinedOfNoFailure(first: Told, second: Told):
+    require first.outcome.failure is None
+    ensure joined(first, second)
+        == Told(followed(first.outcome, second.outcome), first.steps + second.steps)
+
+lemma forwardOfNoFailure(next: Next, told: Told):
+    require told.outcome.failure is None
+    ensure forward(next, told)
+        == after(told.steps, onwardAll(next, told.outcome.values, len(told.outcome.values)))
+    failingIsNeutral(onwardAll(next, told.outcome.values, len(told.outcome.values)))
+
+lemma failingIsNeutral(first: Told):
+    ensure joined(failing(None), first) == first
+    ensure joined(first, failing(None)) == first
+    followedEmptyLeft(first.outcome)
+    followedEmptyRight(first.outcome)
+
+lemma followedEmptyLeft(first: Outcome):
+    ensure followed(Outcome([], None), first) == first
+
+lemma followedEmptyRight(first: Outcome):
+    ensure followed(first, Outcome([], None)) == first
+
+lemma afterStepsCovers(n: int, m: int, first: Told):
+    require n >= m
+    ensure covers(after(n, first), after(m, first))
+
 lemma joinedOutcome(first: Told, second: Told):
     ensure joined(first, second).outcome == followed(first.outcome, second.outcome)
     if first.outcome.failure is Some:
@@ -241,9 +349,6 @@ lemma joinedOutcome(first: Told, second: Told):
 
 lemma tickOutcome(first: Told):
     ensure tick(first).outcome == first.outcome
-
-lemma afterOutcome(n: int, first: Told):
-    ensure after(n, first).outcome == first.outcome
 
 lemma countedOutcome(program: Filter, input: int):
     ensure counted(program, input).outcome == run(program, input)
