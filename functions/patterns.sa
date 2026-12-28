@@ -94,9 +94,56 @@ impl matchesOf(search: Search) -> List[regex.Match]:
 impl matches(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
     search = try searchOf(given, sought)
     names = search.pattern.names()
-    return Ok(
-        value.Array(value.Items.of([matchShown(search.text, m, names) for m in matchesOf(search)]))
-    )
+    found = matchesOf(search)
+    mut out: List[value.Value] = []
+    mut cut = 0
+    mut base = 0
+    for i, one in found:
+        invariant out == [matchShown(search.text, found[j], names) for j in range(i)]
+        invariant 0 <= cut and cut <= len(search.text.bytes)
+        invariant base == charactersTo(search.text.bytes, cut)
+        span = spanOf(one, 0)
+        mut startAt = 0
+        mut endAt = 0
+        if cut <= span.start and span.start <= span.end and span.end <= len(search.text.bytes):
+            proof:
+                charactersToSplits(search.text.bytes, cut, span.start)
+                charactersToSplits(search.text.bytes, cut, span.end)
+            startAt = base + charactersTo(search.text.bytes[cut:], span.start - cut)
+            endAt = base + charactersTo(search.text.bytes[cut:], span.end - cut)
+        else:
+            startAt = charactersTo(search.text.bytes, span.start)
+            endAt = charactersTo(search.text.bytes, span.end)
+        out.push(matchShownAt(search.text, one, names, startAt, endAt))
+        if cut < span.end and span.end <= len(search.text.bytes):
+            cut = span.end
+            base = endAt
+    return Ok(value.Array(value.Items.of(out)))
+
+lemma charactersToSplits(s: bytes, middle: int, end: int):
+    require 0 <= middle <= end <= len(s)
+    ensure charactersTo(s, end) == charactersTo(s, middle) + charactersTo(s[middle:], end - middle)
+    decreases end - middle
+    if end > middle:
+        charactersToSplits(s, middle, end - 1)
+    pass
+
+fn matchShownAt(
+    text: string, found: regex.Match, names: List[string], startAt: int, endAt: int
+) -> value.Value:
+    require startAt == charactersTo(text.bytes, spanOf(found, 0).start)
+    require endAt == charactersTo(text.bytes, spanOf(found, 0).end)
+    ensure result == matchShown(text, found, names)
+    span = spanOf(found, 0)
+    groups = [captureShown(text, found, names, i) for i in range(1, len(found.groups))]
+    mut members: Map[string, value.Value] = Map.new()
+    members.put("offset", numberOf(startAt))
+    members.put("length", numberOf(endAt - startAt))
+    members.put("string", value.String(partOf(text, span)))
+    members.put("captures", value.Array(value.Items.of(groups)))
+    proof:
+        assert endAt - startAt == charactersIn(text.bytes, span)
+    return value.Object(value.Members.of(members))
 
 impl matchShown(text: string, found: regex.Match, names: List[string]) -> value.Value:
     span = spanOf(found, 0)
