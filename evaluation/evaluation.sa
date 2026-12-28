@@ -254,7 +254,13 @@ impl nested(program: filter.Filter, move input: value.Value, inner: Scope) -> Ou
             found = pathsOnly(places(target, Place([], input.clone(), true), inner))
             if found.failure is Some:
                 return Outcome([], found.failure)
-            return trimmedOf(updatedFirst(program, found.found, len(found.found), input, inner))
+            count = len(found.found)
+            proof:
+                marked = found.found
+            alone = pathsAlone(found.found)
+            proof:
+                updatedByPaths(program, alone, marked, count, input, inner)
+            return trimmedOf(updatedFirst(program, alone, count, input, inner))
         case filter.And(first, _) | filter.Or(first, _):
             proof:
                 runCloneInput(first, input, inner)

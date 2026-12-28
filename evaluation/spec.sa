@@ -381,7 +381,12 @@ fn updatedFirst(
     if n <= 0 or n > len(found):
         return Ok(Changed(input, []))
     before = try updatedFirst(program, found, n - 1, input, scope)
-    path = value.Array(found[n - 1].path)
+    return updatedOnce(program, before, value.Array(found[n - 1].path), scope)
+
+fn updatedOnce(
+    program: filter.Filter, before: Changed, path: value.Value, scope: Scope
+) -> Result[Changed, value.Value]:
+    decreases scope.calls, size(program), 0, 0
     match program:
         case filter.Update(_, change):
             part = try functions.binary(filter.GetPath, before.whole, path)
@@ -393,6 +398,16 @@ fn updatedFirst(
                 return Err(new.failure.value)
             return Ok(Changed(before.whole, before.dropped + [path]))
         case _: return Ok(before)
+
+fn givesOne(program: filter.Filter) -> bool:
+    decreases size(program)
+    match program:
+        case filter.Identity | filter.Constant(_) | filter.Variable(_) | filter.Collect(_):
+            return true
+        case filter.Unary(_, from): return givesOne(from)
+        case filter.Binary(_, left, right): return givesOne(left) and givesOne(right)
+        case filter.Alternative(_, right): return givesOne(right)
+        case _: return false
 
 fn deeper(scope: Scope) -> Scope:
     return scope.with(depth = scope.depth - 1 if scope.depth > 0 else 0)

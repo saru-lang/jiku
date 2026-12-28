@@ -15,6 +15,8 @@ type Entry(key: value.Value, item: value.Value)
 
 type Trimmed(whole: value.Value, dropped: List[value.Value])
 
+pub type Opened(whole: value.Value, part: value.Value)
+
 fn unary(function: filter.Unary, given: value.Value) -> Result[value.Value, value.Value]:
     match function:
         case filter.Negate: return negate(given)
@@ -1167,6 +1169,53 @@ fn setPath(
 law partsAreReplaced():
     made = setPath(value.Null, value.Array([value.String("a"), value.String("b")]), value.Null)
     ensure made == Ok(value.Object([Map.Entry("a", value.Object([Map.Entry("b", value.Null)]))]))
+
+fn opened(given: value.Value, path: value.Value) -> Opened:
+    require canOpen(given, path)
+    keys = path.items if path is value.Array else []
+    found = valueAt(given, keys, 0)
+    return Opened(withHole(given, keys, 0), found.value if found is Ok else value.Null)
+
+fn withHole(given: value.Value, keys: List[value.Value], i: int) -> value.Value:
+    decreases len(keys) - i
+    if i < 0 or i >= len(keys):
+        return value.Null
+    match (given, keys[i]):
+        case(value.Object(members), value.String(name)):
+            inner = withHole(members.getOr(name, value.Null), keys, i + 1)
+            return value.Object(members.put(name, inner))
+        case(value.Array(items), value.Number(_) | value.Literal(_)):
+            at = placeOf(items, keys[i])
+            if not 0 <= at < len(items):
+                return given
+            return value.Array(items[:at] + [withHole(items[at], keys, i + 1)] + items[at + 1:])
+        case _: return given
+
+fn placeOf(items: List[value.Value], key: value.Value) -> int:
+    return wholeOf(key) + len(items) if wholeOf(key) < 0 else wholeOf(key)
+
+fn canOpen(given: value.Value, path: value.Value) -> bool:
+    return path is value.Array and isThere(given, path.items, 0)
+
+pub law theHoleTakesWhatComes(given: value.Value, path: value.Value, new: value.Value):
+    require canOpen(given, path)
+    ensure setPath(opened(given, path).whole, path, new) == setPath(given, path, new)
+
+pub law whatWasThereIsTheOpenedPart(given: value.Value, path: value.Value):
+    require canOpen(given, path)
+    ensure getPath(given, path) == Ok(opened(given, path).part)
+
+fn isThere(given: value.Value, keys: List[value.Value], i: int) -> bool:
+    decreases len(keys) - i
+    if i < 0 or i >= len(keys):
+        return true
+    match (given, keys[i]):
+        case(value.Object(members), value.String(name)):
+            return members.has(name) and isThere(members.getOr(name, value.Null), keys, i + 1)
+        case(value.Array(items), value.Number(_) | value.Literal(_)):
+            at = placeOf(items, keys[i])
+            return 0 <= at < len(items) and at <= largestPlace and isThere(items[at], keys, i + 1)
+        case _: return false
 
 fn withValueAt(
     given: value.Value, keys: List[value.Value], i: int, new: value.Value
