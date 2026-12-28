@@ -183,21 +183,12 @@ impl nested(program: filter.Filter, move input: value.Value, inner: Scope) -> Ou
                 run(from, once.clone(), inner), run(to, once.clone(), inner), run(step, once, inner)
             )
         case filter.Limit(count, body):
-            counts = run(count, input.clone(), inner)
             proof:
                 runCloneInput(count, input, inner)
-                assert all(
-                    limited(n, run(body, input.clone(), inner))
-                        == limited(n, run(body, input, inner))
-                    for n in counts.values
-                ):
-                    runCloneInput(body, input, inner)
-                eachSame(
-                    counts,
-                    fn(n) = limited(n, run(body, input.clone(), inner)),
-                    fn(n) = limited(n, run(body, input, inner))
-                )
-            return each(counts, fn(n) = limited(n, run(body, input.clone(), inner)))
+            counts = run(count, input.clone(), inner)
+            return followed(
+                limitedForEach(counts.values, body, input, inner), Outcome([], counts.failure)
+            )
         case filter.Reduce(source, _, start, _):
             proof:
                 runCloneInput(source, input, inner)

@@ -437,15 +437,22 @@ fn trimmedOf(updated: Result[Changed, value.Value]) -> Outcome:
             return outcome(functions.deletePaths(whole, value.Array(dropped)))
 
 fn limited(count: value.Value, found: Outcome) -> Outcome:
+    match countWanted(count):
+        case Ok(wanted): return cut(found, wanted)
+        case Err(why): return Outcome([], Some(why))
+
+fn countWanted(count: value.Value) -> wanted: Result[int, value.Value]:
+    ensure wanted is Ok implies wanted.value >= 0
     size = functions.toFloat(count)
     if size is None:
-        return outcome(functions.failure("Invalid arguments to limit"))
+        return Err(value.String("Invalid arguments to limit"))
     if not size.value >= 0.0:
-        return outcome(functions.failure("limit doesn't support negative count"))
-    wanted = f64.ceil(size.value)
-    if wanted > f64(len(found.values)):
-        return found
-    return Outcome(found.values[:functions.whole(wanted)], None)
+        return Err(value.String("limit doesn't support negative count"))
+    return Ok(max(0, functions.whole(f64.ceil(size.value))))
+
+fn cut(found: Outcome, wanted: int) -> Outcome:
+    require wanted >= 0
+    return found if len(found.values) < wanted else Outcome(found.values[:wanted], None)
 
 fn withValue(scope: Scope, name: string, given: value.Value) -> Scope:
     return scope.with(values = scope.values.put(name, given))
