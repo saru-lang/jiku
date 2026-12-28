@@ -98,7 +98,7 @@ impl places(program: filter.Filter, at: Place, scope: Scope) -> Places:
             match move found:
                 case Some(function):
                     body = function.body.clone()
-                    return places(body.whole(), at, called(function, filtersOf(arguments), inner))
+                    return places(body.whole(), at, called(function, arguments, inner))
                 case None: return Places([], Some(value.String("Too many nested calls")))
         case _:
             found = run(program, at.given.clone(), inner)

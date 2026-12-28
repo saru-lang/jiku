@@ -1,22 +1,11 @@
-use functions
 use value
 
 impl limited(count: value.Value, move found: Outcome) -> Outcome:
-    size = functions.toFloat(count)
-    if size is None:
-        return outcome(functions.failure("Invalid arguments to limit"))
-    if not size.value >= 0.0:
-        return outcome(functions.failure("limit doesn't support negative count"))
-    wanted = f64.ceil(size.value)
-    if wanted > f64(len(found.values)):
+    match countWanted(count):
+        case Ok(wanted): return cut(found, wanted)
+        case Err(why): return Outcome([], Some(why))
+
+impl cut(move found: Outcome, wanted: int) -> Outcome:
+    if len(found.values) < wanted:
         return found
-    at = functions.whole(wanted)
-    if at < 0:
-        proof:
-            assert found.values[:functions.whole(wanted)] == []
-        return Outcome([], None)
-    if at > len(found.values):
-        proof:
-            assert found.values[:functions.whole(wanted)] == found.values
-        return Outcome(found.values.clone(), None)
-    return Outcome(found.values[:functions.whole(wanted)].clone(), None)
+    return Outcome(found.values[:wanted].clone(), None)
