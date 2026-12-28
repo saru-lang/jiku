@@ -6,7 +6,7 @@ jq, written again in [Saru](https://github.com/saru-lang/saru). Saru looks like 
 
 The `spec.sa` files say what jiku does, and the compiler proves that the code does it. A mistake in behaviour is repaired in the spec first, and then in the code. There are no tests of what a promise can say.
 
-What no promise can say is that jq does the same. `tests/compare.py` runs both on `tests/inputs.json` and names each difference. A filter or option that is new gets a line in `tests/filters.txt` or `tests/commands.txt`. `tests/differences.txt` has the filters of jq's own suite where jiku differs on purpose.
+What no promise can say is that jq does the same. `tests/jq.sa` runs both on `tests/inputs.json`, and `saru test .` names each difference. A run of either that takes too long is a failure and never the same as another. A filter or option that is new gets a line in `tests/filters.txt` or `tests/commands.txt`. `tests/jq.test` is jq's own suite, as jq 1.8.2 has it, and `tests/differences.txt` has the filters there where jiku differs on purpose.
 
 ## What is easily broken
 

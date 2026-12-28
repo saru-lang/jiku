@@ -1,10 +1,10 @@
 pub impl Items:
-    shared: Share[List[Value]]
+    shared: Shared[List[Value]]
 
     represents self.shared.value
 
     pub impl of(move items: List[Value]) -> Items:
-        return Items(Share(items))
+        return Items(Shared.new(items))
 
     pub impl list(self) -> view List[Value]:
         return self.shared.value
@@ -17,12 +17,12 @@ pub impl Items:
         self.shared.value.push(item)
 
 pub impl Members:
-    shared: Share[List[Member]]
+    shared: Shared[List[Member]]
 
     represents self.shared.value
 
     pub impl of(move items: List[Member]) -> Members:
-        return Members(Share(items))
+        return Members(Shared.new(items))
 
     pub impl list(self) -> view List[Member]:
         return self.shared.value

@@ -8,7 +8,7 @@ It is written in [Saru](https://github.com/saru-lang/saru), whose compiler prove
 - each filter ends,
 - nothing outside of the data is read, and no number overflows unnoticed.
 
-That jq gives the same is no proof but [a comparison](tests/compare.py), of 482 commands on 73 inputs each and of jq's own tests.
+That jq gives the same is no proof but [a comparison](tests/jq.sa), of 482 commands on 73 inputs each and of jq's own tests.
 
 ## Install
 
@@ -78,7 +78,7 @@ jiku loses where an object serves as a table with thousands of members, since [i
 git config core.hooksPath .githooks
 saru check --strict .
 saru build -o jiku .
-python3 tests/compare.py --jiku ./jiku
+saru test .
 tests/measure.sh ./jiku
 ```
 

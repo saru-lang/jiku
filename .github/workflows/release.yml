@@ -41,13 +41,14 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/saru
       - run: |
           gh release download "$GITHUB_REF_NAME" --pattern "*-${{ matrix.system }}.tar.gz" --output jiku.tar.gz
           tar -xzf jiku.tar.gz jiku
           ./jiku --version | grep -q "^jiku ${GITHUB_REF_NAME#v} ("
           curl -fsSL -o jq https://github.com/jqlang/jq/releases/download/jq-1.8.2/${{ matrix.jq }}
           chmod +x jq
-          python3 tests/compare.py --jq ./jq --jiku ./jiku
+          PATH="$PWD:$PATH" saru test --strict .
 
   publish:
     needs: try
