@@ -216,3 +216,130 @@ fn taskOf(plan: Plan) -> Task:
 
 fn tasksOf(plans: List[Plan]) -> List[Task]:
     return [taskOf(plan) for plan in plans]
+
+type Told(values: List[int], steps: int)
+
+fn joined(first: Told, second: Told) -> Told:
+    return Told(first.values + second.values, first.steps + second.steps)
+
+fn after(steps: int, given: Told) -> Told:
+    return Told(given.values, steps + given.steps)
+
+fn told(plan: Plan) -> Told:
+    match plan:
+        case Run(program, input, scope, calls, next):
+            found = run(program, input, scope, calls)
+            return after(
+                stepsOfRun(program, input, scope, calls), onwardAll(next, found, len(found))
+            )
+        case Give(given, next): return after(1, onward(next, given))
+
+fn toldOf(plans: List[Plan], n: int) -> Told:
+    decreases n
+    if n <= 0 or n > len(plans):
+        return Told([], 0)
+    return joined(told(plans[n - 1]), toldOf(plans, n - 1))
+
+fn onward(next: Next, given: int) -> Told:
+    decreases size(next), 0, 0
+    match next:
+        case End: return Told([given], 0)
+        case PipeTo(second, scope, calls, more):
+            found = run(second, given, scope, calls)
+            return after(stepsOfRun(second, given, scope, calls), onwardAll(more, found, len(found)))
+        case BindTo(name, body, input, scope, calls, more):
+            found = run(body, input, scope + [Held(name, given)], calls)
+            return after(
+                stepsOfRun(body, input, scope + [Held(name, given)], calls),
+                onwardAll(more, found, len(found))
+            )
+
+fn onwardAll(next: Next, values: List[int], n: int) -> Told:
+    decreases size(next), 1, n
+    if n <= 0 or n > len(values):
+        return Told([], 0)
+    return joined(onwardAll(next, values, n - 1), after(1, onward(next, values[n - 1])))
+
+fn stepsOfRun(program: Filter, input: int, scope: List[Entry], calls: int) -> int:
+    decreases calls, size(program), 0, 0
+    match program:
+        case Identity | Constant(_) | Variable(_): return 1
+        case Comma(first, second):
+            return 1 + stepsOfRun(first, input, scope, calls) + stepsOfRun(
+                second, input, scope, calls
+            )
+        case Pipe(first, second):
+            found = run(first, input, scope, calls)
+            return 1 + stepsOfRun(first, input, scope, calls) + stepsThrough(
+                second, found, len(found), scope, calls
+            )
+        case Bind(source, name, body):
+            found = run(source, input, scope, calls)
+            return 1 + stepsOfRun(source, input, scope, calls) + stepsBound(
+                name, body, input, found, len(found), scope, calls
+            )
+        case Define(name, parameters, body, rest):
+            return 1 + stepsOfRun(rest, input, scope + [Defined(name, parameters, body)], calls)
+        case Call(name, arguments):
+            at = lastNamed(scope, name, len(scope))
+            return 1 + stepsCalled(scope, at, arguments, input, calls)
+
+fn stepsCalled(
+    scope: List[Entry], at: int, arguments: List[Filter], input: int, calls: int
+) -> int:
+    decreases calls, size(arguments), 2, 0
+    if calls <= 0 or at < 0 or at >= len(scope):
+        return 0
+    match scope[at]:
+        case Held(_, _): return 0
+        case Defined(_, parameters, body):
+            return stepsOfRun(body, input, within(scope, at, parameters, arguments), calls - 1)
+        case Passed(_, body, home): return stepsOfRun(body, input, home, calls - 1)
+
+fn stepsThrough(
+    program: Filter, values: List[int], n: int, scope: List[Entry], calls: int
+) -> int:
+    decreases calls, size(program), 1, n
+    if n <= 0 or n > len(values):
+        return 0
+    return stepsThrough(program, values, n - 1, scope, calls) + 1 + stepsOfRun(
+        program, values[n - 1], scope, calls
+    )
+
+fn stepsBound(
+    name: string,
+    body: Filter,
+    input: int,
+    values: List[int],
+    n: int,
+    scope: List[Entry],
+    calls: int
+) -> int:
+    decreases calls, size(body), 1, n
+    if n <= 0 or n > len(values):
+        return 0
+    return stepsBound(name, body, input, values, n - 1, scope, calls) + 1 + stepsOfRun(
+        body, input, scope + [Held(name, values[n - 1])], calls
+    )
+
+fn advanced(plan: Plan) -> List[Plan]:
+    match plan:
+        case Run(program, input, scope, calls, next):
+            return begun(program, input, scope, calls, next)
+        case Give(given, next): return delivered(given, next)
+
+fn stepped(plans: List[Plan]) -> List[Plan]:
+    if len(plans) <= 0:
+        return []
+    return plans[:len(plans) - 1] + advanced(plans[len(plans) - 1])
+
+fn released(plan: Plan) -> List[int]:
+    match plan:
+        case Run(_, _, _, _, _): return []
+        case Give(given, End): return [given]
+        case Give(_, _): return []
+
+fn begunToldOf(program: Filter, input: int, scope: List[Entry], calls: int, next: Next) -> Told:
+    return toldOf(
+        begun(program, input, scope, calls, next), len(begun(program, input, scope, calls, next))
+    )
