@@ -69,11 +69,15 @@ fn joinedLarge(move members: List[Member]) -> List[Member]:
                         assert all(out[k].name != name for k in range(len(out)))
                         putAppends(out, name, value)
                         assert out + [Member(name, value)] == joined(members[:i + 1])
+                        known = places
+                        was = out
                     places.add(name.clone(), len(out))
                     out.push(Member(name, value))
                     proof:
                         assert places.has(name)
-                        assert all(places.has(out[j].name) for j in range(len(out) - 1))
+                        assert all(places.has(out[j].name) for j in range(len(out) - 1)):
+                            assert out[j] == was[j] and known.has(was[j].name)
+                            Map.hasWithMore(known, Map.Entry(name, len(was)), was[j].name)
                         assert all(out[j].name in places for j in range(len(out)))
                         assert all(
                             0 <= e.value
