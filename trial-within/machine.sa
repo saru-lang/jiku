@@ -1,0 +1,107 @@
+lemma stepsOfEachFirst(values: List[int], n: int, step: fn(int) -> Told):
+    require all(step(v).steps >= 0 for v in values)
+    ensure eachToldFirst(values, n, step).steps >= 0
+    decreases n
+    if 0 < n <= len(values):
+        stepsOfEachFirst(values, n - 1, step)
+        assert values[n - 1] in values
+    pass
+
+lemma eachOfEach(from: Told, inner: fn(int) -> Told, step: fn(int) -> Told):
+    require all(inner(v).steps >= 0 for v in from.outcome.values)
+    ensure covers(
+        eachTold(eachTold(from, inner), step), eachTold(from, fn(v) = eachTold(inner(v), step))
+    )
+    values = from.outcome.values
+    ended = Told(Outcome([], from.outcome.failure), 0)
+    found = eachToldFirst(values, len(values), inner)
+    eachOfEachFirst(values, len(values), inner, step)
+    eachOfJoined(found, ended, step)
+
+lemma eachOfEachFirst(values: List[int], n: int, inner: fn(int) -> Told, step: fn(int) -> Told):
+    require 0 <= n <= len(values)
+    require all(inner(v).steps >= 0 for v in values)
+    ensure covers(
+        eachTold(eachToldFirst(values, n, inner), step),
+        eachToldFirst(values, n, fn(v) = eachTold(inner(v), step))
+    )
+    decreases n
+    if n > 0:
+        last = values[n - 1]
+        eachOfEachFirst(values, n - 1, inner, step)
+        eachOfJoined(eachToldFirst(values, n - 1, inner), after(1, inner(last)), step)
+        coversJoined(
+            eachTold(eachToldFirst(values, n - 1, inner), step),
+            eachToldFirst(values, n - 1, fn(v) = eachTold(inner(v), step)),
+            eachTold(after(1, inner(last)), step),
+            after(1, eachTold(inner(last), step))
+        )
+        coversIsTransitive(
+            eachTold(eachToldFirst(values, n, inner), step),
+            joined(
+                eachTold(eachToldFirst(values, n - 1, inner), step),
+                eachTold(after(1, inner(last)), step)
+            ),
+            eachToldFirst(values, n, fn(v) = eachTold(inner(v), step))
+        )
+
+lemma coversJoined(a: Told, a2: Told, b: Told, b2: Told):
+    require covers(a, a2) and covers(b, b2)
+    ensure covers(joined(a, b), joined(a2, b2))
+    pass
+
+lemma coversIsTransitive(a: Told, b: Told, c: Told):
+    require covers(a, b) and covers(b, c)
+    ensure covers(a, c)
+    pass
+
+lemma eachOfJoined(a: Told, b: Told, step: fn(int) -> Told):
+    require b.steps >= 0
+    ensure covers(eachTold(joined(a, b), step), joined(eachTold(a, step), eachTold(b, step)))
+    xs = a.outcome.values
+    ys = b.outcome.values
+    if a.outcome.failure is None:
+        eachToldJoined(xs, ys, len(ys), step)
+        joinedInTheMiddle(
+            eachToldFirst(xs, len(xs), step),
+            eachToldFirst(ys, len(ys), step),
+            Told(Outcome([], b.outcome.failure), 0),
+            a.steps,
+            b.steps
+        )
+
+lemma eachToldJoined(a: List[int], b: List[int], n: int, step: fn(int) -> Told):
+    require 0 <= n <= len(b)
+    ensure eachToldFirst(a + b, len(a) + n, step)
+        == joined(eachToldFirst(a, len(a), step), eachToldFirst(b, n, step))
+    decreases n
+    if n == 0:
+        eachToldPrefix(a + b, a, len(a), step)
+    else:
+        eachToldJoined(a, b, n - 1, step)
+        joinedIsAssociative(
+            eachToldFirst(a, len(a), step), eachToldFirst(b, n - 1, step), after(1, step(b[n - 1]))
+        )
+        assert (a + b)[len(a) + n - 1] == b[n - 1]
+
+lemma eachToldPrefix(a: List[int], b: List[int], n: int, step: fn(int) -> Told):
+    require 0 <= n <= len(a) and n <= len(b) and a[:n] == b[:n]
+    ensure eachToldFirst(a, n, step) == eachToldFirst(b, n, step)
+    decreases n
+    if n > 0:
+        assert a[:n][n - 1] == b[:n][n - 1]
+        assert a[:n][:n - 1] == a[:n - 1] and b[:n][:n - 1] == b[:n - 1]
+        eachToldPrefix(a, b, n - 1, step)
+
+lemma joinedIsAssociative(a: Told, b: Told, c: Told):
+    ensure joined(joined(a, b), c) == joined(a, joined(b, c))
+    pass
+
+lemma joinedInTheMiddle(a: Told, b: Told, ended: Told, first: int, second: int):
+    require second >= 0
+    ensure covers(
+        after(first + second, joined(joined(a, b), ended)),
+        joined(after(first, joined(a, Told(Outcome([], None), 0))), after(second, joined(b, ended)))
+    )
+    joinedIsAssociative(a, b, ended)
+    pass

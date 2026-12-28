@@ -1,0 +1,159 @@
+type Filter = Identity
+    | Constant(value: int)
+    | Fail
+    | Pipe(first: Filter, second: Filter)
+    | Comma(first: Filter, second: Filter)
+    | Divide(left: Filter, right: Filter)
+    | First(body: Filter)
+    | Sum(body: Filter)
+    | Try(body: Filter, handler: Filter)
+
+type Outcome(values: List[int], failure: Option[int])
+
+type Told(outcome: Outcome, steps: int)
+
+type Next = End
+    | PipeTo(second: Filter, next: Share[Next])
+    | LeftOf(left: Filter, input: int, next: Share[Next])
+    | RightIs(right: int, next: Share[Next])
+
+type Kind = Only | Adding(before: int) | Guarded(handler: Filter)
+
+type Task = Run(program: Filter, input: int, next: Share[Next])
+    | Give(value: int, next: Share[Next])
+    | Break(why: int)
+    | Within(kind: Kind, work: List[Task], next: Share[Next])
+
+fn run(program: Filter, input: int) -> Outcome:
+    decreases size(program)
+    match program:
+        case Identity: return Outcome([input], None)
+        case Constant(given): return Outcome([given], None)
+        case Fail: return Outcome([], Some(input))
+        case Comma(first, second): return followed(run(first, input), run(second, input))
+        case Pipe(first, second): return each(run(first, input), fn(given) = run(second, given))
+        case Divide(left, right):
+            lefts = run(left, input)
+            return each(run(right, input), fn(b) = each(lefts, fn(a) = quotient(a, b)))
+        case First(body): return firstOf(run(body, input))
+        case Sum(body): return sumOf(run(body, input), 0)
+        case Try(body, handler):
+            found = run(body, input)
+            if found.failure is None:
+                return found
+            return followed(Outcome(found.values, None), run(handler, found.failure.value))
+
+fn followed(first: Outcome, second: Outcome) -> Outcome:
+    if first.failure is Some:
+        return first
+    return Outcome(first.values + second.values, second.failure)
+
+fn each(from: Outcome, step: fn(int) -> Outcome) -> Outcome:
+    return followed(eachFirst(from.values, len(from.values), step), Outcome([], from.failure))
+
+fn eachFirst(values: List[int], n: int, step: fn(int) -> Outcome) -> Outcome:
+    decreases n
+    if n <= 0 or n > len(values):
+        return Outcome([], None)
+    return followed(eachFirst(values, n - 1, step), step(values[n - 1]))
+
+fn quotient(left: int, right: int) -> Outcome:
+    return Outcome([], Some(left)) if right <= 0 else Outcome([left // right], None)
+
+fn firstOf(found: Outcome) -> Outcome:
+    return found if len(found.values) == 0 else Outcome([found.values[0]], None)
+
+fn sumOf(found: Outcome, before: int) -> Outcome:
+    if found.failure is Some:
+        return Outcome([], found.failure)
+    return Outcome([before + sum(value for value in found.values)], None)
+
+fn after(steps: int, done: Told) -> Told:
+    return Told(done.outcome, steps + done.steps)
+
+fn joined(first: Told, second: Told) -> Told:
+    if first.outcome.failure is Some:
+        return first
+    return Told(followed(first.outcome, second.outcome), first.steps + second.steps)
+
+fn eachTold(from: Told, step: fn(int) -> Told) -> Told:
+    values = from.outcome.values
+    ended = Told(Outcome([], from.outcome.failure), 0)
+    return after(from.steps, joined(eachToldFirst(values, len(values), step), ended))
+
+fn eachToldFirst(values: List[int], n: int, step: fn(int) -> Told) -> Told:
+    decreases n
+    if n <= 0 or n > len(values):
+        return Told(Outcome([], None), 0)
+    return joined(eachToldFirst(values, n - 1, step), after(1, step(values[n - 1])))
+
+fn counted(program: Filter, input: int) -> Told:
+    decreases size(program), 0
+    match program:
+        case Identity | Constant(_) | Fail: return Told(run(program, input), 2)
+        case Comma(first, second):
+            return after(1, joined(counted(first, input), counted(second, input)))
+        case Pipe(first, second):
+            return after(1, eachTold(counted(first, input), fn(given) = counted(second, given)))
+        case Divide(left, right):
+            lefts = counted(left, input)
+            return after(1, eachTold(counted(right, input), fn(b) = quotients(lefts, b)))
+        case First(body): return after(2, firstTold(counted(body, input)))
+        case Sum(body): return after(2, sumTold(counted(body, input), 0))
+        case Try(body, handler): return after(2, triedTold(counted(body, input), handler))
+
+fn quotients(lefts: Told, right: int) -> Told:
+    return eachTold(lefts, fn(a) = Told(quotient(a, right), 2))
+
+fn firstTold(found: Told) -> Told:
+    return Told(firstOf(found.outcome), found.steps + 2 * len(found.outcome.values))
+
+fn sumTold(found: Told, before: int) -> Told:
+    return Told(sumOf(found.outcome, before), found.steps + 2 * len(found.outcome.values))
+
+fn triedTold(found: Told, handler: Filter) -> Told:
+    decreases size(handler), 1
+    values = found.outcome.values
+    steps = found.steps + 2 * len(values)
+    if found.outcome.failure is None:
+        return Told(found.outcome, steps)
+    return joined(Told(Outcome(values, None), steps), counted(handler, found.outcome.failure.value))
+
+fn onward(next: Next, given: int) -> Told:
+    decreases size(next)
+    match next:
+        case End: return Told(Outcome([given], None), 0)
+        case PipeTo(second, more):
+            return eachTold(counted(second, given), fn(v) = onward(more.value, v))
+        case LeftOf(left, input, more):
+            return eachTold(quotients(counted(left, input), given), fn(v) = onward(more.value, v))
+        case RightIs(right, more):
+            return eachTold(Told(quotient(given, right), 1), fn(v) = onward(more.value, v))
+
+fn forward(next: Next, done: Told) -> Told:
+    return eachTold(done, fn(v) = onward(next, v))
+
+fn meaning(task: Task) -> Told:
+    decreases size(task), 0
+    match task:
+        case Run(program, input, next): return forward(next.value, counted(program, input))
+        case Give(given, next): return after(1, onward(next.value, given))
+        case Break(why): return Told(Outcome([], Some(why)), 1)
+        case Within(kind, work, next):
+            inner = meaningOf(work, len(work))
+            return after(1, forward(next.value, kindTold(kind, inner)))
+
+fn kindTold(kind: Kind, inner: Told) -> Told:
+    match kind:
+        case Only: return firstTold(inner)
+        case Adding(before): return sumTold(inner, before)
+        case Guarded(handler): return triedTold(inner, handler)
+
+fn meaningOf(work: List[Task], n: int) -> Told:
+    decreases size(work), n
+    if n <= 0 or n > len(work):
+        return Told(Outcome([], None), 0)
+    return joined(meaning(work[n - 1]), meaningOf(work, n - 1))
+
+fn covers(more: Told, less: Told) -> bool:
+    return more.outcome == less.outcome and more.steps >= less.steps
