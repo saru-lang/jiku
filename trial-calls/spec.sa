@@ -39,6 +39,8 @@ type Link = Last
 type Task = Work(code: Share[Code], input: int, env: Share[Env], calls: int, next: Share[Link])
     | Ready(value: int, next: Share[Link])
 
+type Told(values: List[int], steps: int)
+
 fn run(program: Filter, input: int, scope: List[Entry], calls: int) -> List[int]:
     decreases calls, size(program), 0, 0
     match program:
@@ -78,11 +80,88 @@ fn called(
 fn within(
     scope: List[Entry], at: int, parameters: List[string], arguments: List[Filter]
 ) -> List[Entry]:
-    given = [
-        Passed(parameters[i], arguments[i], scope)
-        for i in range(min(len(parameters), len(arguments)))
+    return scope[:at + 1] + givenOf(scope, parameters, arguments)
+
+fn givenOf(scope: List[Entry], parameters: List[string], arguments: List[Filter]) -> List[Entry]:
+    return [
+        Passed(parameters[i], arguments[i] if i < len(arguments) else Identity, scope)
+        for i in range(len(parameters))
     ]
-    return scope[:at + 1] + given
+
+fn nameOfFilter(program: Filter) -> string:
+    match program:
+        case Variable(name) | Bind(_, name, _) | Define(name, _, _, _) | Call(name, _): return name
+        case _: return ""
+
+fn argumentsOf(program: Filter) -> List[Filter]:
+    match program:
+        case Call(_, arguments): return arguments
+        case _: return []
+
+fn firstOf(program: Filter) -> Filter:
+    match program:
+        case Pipe(first, _) | Comma(first, _): return first
+        case _: return Identity
+
+fn secondOf(program: Filter) -> Filter:
+    match program:
+        case Pipe(_, second) | Comma(_, second): return second
+        case _: return Identity
+
+fn sourceOf(program: Filter) -> Filter:
+    match program:
+        case Bind(source, _, _): return source
+        case _: return Identity
+
+fn bodyFilterOf(program: Filter) -> Filter:
+    match program:
+        case Bind(_, _, body) | Define(_, _, body, _): return body
+        case _: return Identity
+
+fn restOf(program: Filter) -> Filter:
+    match program:
+        case Define(_, _, _, rest): return rest
+        case _: return Identity
+
+fn moreOf(plan: Plan) -> Next:
+    match plan:
+        case Run(_, _, _, _, next) | Give(_, next): return next
+
+fn atOf(scope: List[Entry], place: int) -> int:
+    return len(scope) - 1 - place
+
+fn parametersAt(scope: List[Entry], at: int) -> List[string]:
+    if at < 0 or at >= len(scope):
+        return []
+    match scope[at]:
+        case Defined(_, parameters, _): return parameters
+        case _: return []
+
+fn bodyAt(scope: List[Entry], at: int) -> Filter:
+    if at < 0 or at >= len(scope):
+        return Identity
+    match scope[at]:
+        case Defined(_, _, body): return body
+        case _: return Identity
+
+fn passedBodyAt(scope: List[Entry], at: int) -> Filter:
+    if at < 0 or at >= len(scope):
+        return Identity
+    match scope[at]:
+        case Passed(_, body, _): return body
+        case _: return Identity
+
+fn passedHomeAt(scope: List[Entry], at: int) -> List[Entry]:
+    if at < 0 or at >= len(scope):
+        return []
+    match scope[at]:
+        case Passed(_, _, home): return home
+        case _: return []
+
+fn parametersOf(program: Filter) -> List[string]:
+    match program:
+        case Define(_, parameters, _, _): return parameters
+        case _: return []
 
 fn lastNamed(scope: List[Entry], name: string, n: int) -> at: int:
     decreases n
@@ -134,9 +213,11 @@ fn codeOf(program: Filter, names: List[string]) -> Code:
             codes = [Share(codeOf(argument, names)) for argument in arguments]
             return Invoke(placeOf(names, name, len(names)), codes)
 
-fn placeOf(names: List[string], name: string, n: int) -> int:
+fn placeOf(names: List[string], name: string, n: int) -> at: int:
+    require 0 <= n <= len(names)
     decreases n
-    if n <= 0 or n > len(names) or names[n - 1] == name:
+    ensure 0 <= at <= n
+    if n <= 0 or names[n - 1] == name:
         return 0
     return 1 + placeOf(names, name, n - 1)
 
@@ -217,8 +298,6 @@ fn taskOf(plan: Plan) -> Task:
 fn tasksOf(plans: List[Plan]) -> List[Task]:
     return [taskOf(plan) for plan in plans]
 
-type Told(values: List[int], steps: int)
-
 fn joined(first: Told, second: Told) -> Told:
     return Told(first.values + second.values, first.steps + second.steps)
 
@@ -246,7 +325,9 @@ fn onward(next: Next, given: int) -> Told:
         case End: return Told([given], 0)
         case PipeTo(second, scope, calls, more):
             found = run(second, given, scope, calls)
-            return after(stepsOfRun(second, given, scope, calls), onwardAll(more, found, len(found)))
+            return after(
+                stepsOfRun(second, given, scope, calls), onwardAll(more, found, len(found))
+            )
         case BindTo(name, body, input, scope, calls, more):
             found = run(body, input, scope + [Held(name, given)], calls)
             return after(
@@ -265,28 +346,26 @@ fn stepsOfRun(program: Filter, input: int, scope: List[Entry], calls: int) -> in
     match program:
         case Identity | Constant(_) | Variable(_): return 1
         case Comma(first, second):
-            return 1 + stepsOfRun(first, input, scope, calls) + stepsOfRun(
-                second, input, scope, calls
-            )
+            return 1
+                + stepsOfRun(first, input, scope, calls)
+                + stepsOfRun(second, input, scope, calls)
         case Pipe(first, second):
             found = run(first, input, scope, calls)
-            return 1 + stepsOfRun(first, input, scope, calls) + stepsThrough(
-                second, found, len(found), scope, calls
-            )
+            return 1
+                + stepsOfRun(first, input, scope, calls)
+                + stepsThrough(second, found, len(found), scope, calls)
         case Bind(source, name, body):
             found = run(source, input, scope, calls)
-            return 1 + stepsOfRun(source, input, scope, calls) + stepsBound(
-                name, body, input, found, len(found), scope, calls
-            )
+            return 1
+                + stepsOfRun(source, input, scope, calls)
+                + stepsBound(name, body, input, found, len(found), scope, calls)
         case Define(name, parameters, body, rest):
             return 1 + stepsOfRun(rest, input, scope + [Defined(name, parameters, body)], calls)
         case Call(name, arguments):
             at = lastNamed(scope, name, len(scope))
             return 1 + stepsCalled(scope, at, arguments, input, calls)
 
-fn stepsCalled(
-    scope: List[Entry], at: int, arguments: List[Filter], input: int, calls: int
-) -> int:
+fn stepsCalled(scope: List[Entry], at: int, arguments: List[Filter], input: int, calls: int) -> int:
     decreases calls, size(arguments), 2, 0
     if calls <= 0 or at < 0 or at >= len(scope):
         return 0
@@ -296,15 +375,13 @@ fn stepsCalled(
             return stepsOfRun(body, input, within(scope, at, parameters, arguments), calls - 1)
         case Passed(_, body, home): return stepsOfRun(body, input, home, calls - 1)
 
-fn stepsThrough(
-    program: Filter, values: List[int], n: int, scope: List[Entry], calls: int
-) -> int:
+fn stepsThrough(program: Filter, values: List[int], n: int, scope: List[Entry], calls: int) -> int:
     decreases calls, size(program), 1, n
     if n <= 0 or n > len(values):
         return 0
-    return stepsThrough(program, values, n - 1, scope, calls) + 1 + stepsOfRun(
-        program, values[n - 1], scope, calls
-    )
+    return stepsThrough(program, values, n - 1, scope, calls)
+        + 1
+        + stepsOfRun(program, values[n - 1], scope, calls)
 
 fn stepsBound(
     name: string,
@@ -318,9 +395,9 @@ fn stepsBound(
     decreases calls, size(body), 1, n
     if n <= 0 or n > len(values):
         return 0
-    return stepsBound(name, body, input, values, n - 1, scope, calls) + 1 + stepsOfRun(
-        body, input, scope + [Held(name, values[n - 1])], calls
-    )
+    return stepsBound(name, body, input, values, n - 1, scope, calls)
+        + 1
+        + stepsOfRun(body, input, scope + [Held(name, values[n - 1])], calls)
 
 fn advanced(plan: Plan) -> List[Plan]:
     match plan:
@@ -343,3 +420,9 @@ fn begunToldOf(program: Filter, input: int, scope: List[Entry], calls: int, next
     return toldOf(
         begun(program, input, scope, calls, next), len(begun(program, input, scope, calls, next))
     )
+
+fn compiled(program: Filter, names: List[string]) -> Share[Code]:
+    ensure result.value == codeOf(program, names)
+
+fn answers(program: Filter, input: int, calls: int) -> List[int]:
+    ensure result == run(program, input, [], calls)

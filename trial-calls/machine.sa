@@ -1,0 +1,863 @@
+impl codeOf(move program: Filter, names: List[string]) -> Code:
+    decreases size(program)
+    match move program:
+        case Identity: return Same
+        case Constant(given): return Fixed(given)
+        case Variable(name): return Local(placeOf(names, name, len(names)))
+        case Comma(first, second):
+            return Both(Share(codeOf(first, names.clone())), Share(codeOf(second, names)))
+        case Pipe(first, second):
+            return Then(Share(codeOf(first, names.clone())), Share(codeOf(second, names)))
+        case Bind(source, name, body):
+            mut inner = names.clone()
+            inner.push(name)
+            return Let(Share(codeOf(source, names)), Share(codeOf(body, inner)))
+        case Define(name, parameters, body, rest):
+            mut inner = names.clone()
+            inner.push(name.clone())
+            inner.append(parameters)
+            mut outer = names.clone()
+            outer.push(name)
+            return Function(Share(codeOf(body, inner)), len(parameters), Share(codeOf(rest, outer)))
+        case Call(name, arguments):
+            mut codes: List[Share[Code]] = []
+            mut at = 0
+            while at < len(arguments):
+                invariant 0 <= at and at <= len(arguments)
+                invariant codes == [Share(codeOf(a, names)) for a in arguments[:at]]
+                decreases len(arguments) - at
+                codes.push(Share(codeOf(arguments[at].clone(), names.clone())))
+                at += 1
+            return Invoke(placeOf(names, name, len(names)), codes)
+
+impl compiled(program: Filter, names: List[string]) -> Share[Code]:
+    return Share(codeOf(program.clone(), names))
+
+impl answers(program: Filter, input: int, calls: int) -> List[int]:
+    proof:
+        mut plans: List[Plan] = [Run(program.clone(), input, [], calls, End)]
+    code = compiled(program, [])
+    mut work = [Work(code, input, Share(Bottom), calls, Share(Last))]
+    mut out: List[int] = []
+    proof:
+        assert namesOf([]) == []
+        assert envOf([], 0) == Bottom
+        assert linkOf(End) == Last
+        assert code == Share(codeOf(program, []))
+        assert plans == [Run(program, input, [], calls, End)]
+        assert tasksOf(plans)
+            == [Work(Share(codeOf(program, [])), input, Share(Bottom), calls, Share(Last))]
+        assert work == tasksOf(plans)
+        toldOfOne(Run(program, input, [], calls, End))
+        assert toldOf(plans, len(plans)) == told(Run(program, input, [], calls, End))
+        onwardEnds(run(program, input, [], calls), len(run(program, input, [], calls)))
+        assert toldOf(plans, len(plans)).values == run(program, input, [], calls)
+    while len(work) > 0:
+        invariant work == tasksOf(plans)
+        invariant out + toldOf(plans, len(plans)).values == run(program, input, [], calls)
+        decreases toldOf(plans, len(plans)).steps
+        proof:
+            toldOfIsNotNegative(plans, len(plans))
+            was = plans
+            last = was[len(was) - 1]
+        step(mut work, mut out, last)
+        proof:
+            plans = stepped(was)
+            tasksOfStepped(was)
+            advancedTold(last)
+            toldOfStepped(was)
+            toldOfLast(was)
+            toldOfSamePrefix(was)
+            assert toldOf(plans, len(plans)).values
+                == toldOf(advanced(last), len(advanced(last))).values
+                    + toldOf(was, len(was) - 1).values
+            assert toldOf(was, len(was)).values
+                == told(last).values + toldOf(was, len(was) - 1).values
+            assert released(last) + toldOf(advanced(last), len(advanced(last))).values
+                == told(last).values
+            assert released(last) + toldOf(plans, len(plans)).values == toldOf(was, len(was)).values
+            assert out + toldOf(plans, len(plans)).values == run(program, input, [], calls)
+            assert toldOf(plans, len(plans)).steps == toldOf(was, len(was)).steps - 1
+    return out
+
+fn step(mut work: List[Task], mut out: List[int], ghost plan: Plan):
+    require len(work) > 0
+    require work[len(work) - 1] == taskOf(plan)
+    ensure out == old(out) + released(plan)
+    ensure work == old(work)[:len(old(work)) - 1] + tasksOf(advanced(plan))
+    ensure toldOf(advanced(plan), len(advanced(plan))).steps + 1 == told(plan).steps
+    proof:
+        before = work
+    task = work.pop()
+    proof:
+        assert task == taskOf(plan)
+        assert before[:len(before) - 1] == work
+    match move task:
+        case Ready(value, next): release(mut work, mut out, value, next, plan)
+        case Work(code, input, env, calls, next):
+            start(mut work, code.value, input, env, calls, next, plan)
+
+fn release(
+    mut work: List[Task], mut out: List[int], value: int, next: Share[Link], ghost plan: Plan
+):
+    require plan is Give
+    require plan.value == value
+    require next == Share(linkOf(moreOf(plan)))
+    ensure out == old(out) + released(plan)
+    ensure work == old(work) + tasksOf(delivered(value, moreOf(plan)))
+    ensure toldOf(delivered(value, moreOf(plan)), len(delivered(value, moreOf(plan)))).steps + 1
+        == told(plan).steps
+    proof:
+        advancedTold(plan)
+    if next.value is Last:
+        proof:
+            linkOfEnd(moreOf(plan))
+        out.push(value)
+    else:
+        deliver(mut work, value, next.value, plan)
+
+fn deliver(mut work: List[Task], given: int, link: Link, ghost plan: Plan):
+    require plan is Give
+    require plan.value == given
+    require link == linkOf(moreOf(plan))
+    ensure work == old(work) + tasksOf(delivered(plan.value, moreOf(plan)))
+    match link:
+        case Last:
+            proof:
+                linkOfEnd(moreOf(plan))
+                assert delivered(plan.value, moreOf(plan)) == []
+        case Onto(code, env, calls, next):
+            proof:
+                assert link == Onto(code, env, calls, next)
+                linkOfOntoIsPipeTo(moreOf(plan), code, env, calls, next)
+                match moreOf(plan):
+                    case End: pass
+                    case PipeTo(second, scope, calls2, more):
+                        assert code == Share(codeOf(second, namesOf(scope)))
+                        assert env == Share(envOf(scope, len(scope)))
+                        assert calls == calls2
+                        assert next == Share(linkOf(more))
+                        assert moreOf(plan) == PipeTo(second, scope, calls2, more)
+                        assert link == Onto(code, env, calls, next)
+                        deliveredPipeToTasks(second, scope, calls, more, plan.value)
+                        assert Work(code, given, env, calls, next)
+                            == Work(
+                                Share(codeOf(second, namesOf(scope))),
+                                plan.value,
+                                Share(envOf(scope, len(scope))),
+                                calls,
+                                Share(linkOf(more))
+                            )
+                    case BindTo(_, _, _, _, _, _): pass
+            push(mut work, Work(code.clone(), given, env.clone(), calls, next.clone()))
+        case Binding(code, input, env, calls, next):
+            proof:
+                assert link == Binding(code, input, env, calls, next)
+                linkOfBindingIsBindTo(moreOf(plan), code, input, env, calls, next)
+                match moreOf(plan):
+                    case End: pass
+                    case BindTo(name, body, input2, scope, calls2, more):
+                        assert code == Share(codeOf(body, namesOf(scope) + [name]))
+                        assert input == input2
+                        assert env == Share(envOf(scope, len(scope)))
+                        assert calls == calls2
+                        assert next == Share(linkOf(more))
+                        assert moreOf(plan) == BindTo(name, body, input2, scope, calls2, more)
+                        assert link == Binding(code, input, env, calls, next)
+                        deliveredBindToTasks(name, body, input, scope, calls, more, plan.value)
+                        assert Work(code, input, Share(Value(given, env)), calls, next)
+                            == Work(
+                                Share(codeOf(body, namesOf(scope) + [name])),
+                                input,
+                                Share(Value(plan.value, Share(envOf(scope, len(scope))))),
+                                calls,
+                                Share(linkOf(more))
+                            )
+                    case PipeTo(_, _, _, _): pass
+            push(
+                mut work,
+                Work(code.clone(), input, Share(Value(given, env.clone())), calls, next.clone())
+            )
+
+fn push(mut work: List[Task], move task: Task):
+    ensure work == old(work) + [task]
+    work.push(task)
+
+fn start(
+    mut work: List[Task],
+    code: Code,
+    input: int,
+    env: Share[Env],
+    calls: int,
+    next: Share[Link],
+    ghost plan: Plan
+):
+    require plan is Run
+    require code == codeOf(plan.program, namesOf(plan.scope))
+    require input == plan.input
+    require env == Share(envOf(plan.scope, len(plan.scope)))
+    require calls == plan.calls
+    require next == Share(linkOf(moreOf(plan)))
+    ensure work
+        == old(work)
+            + tasksOf(begun(plan.program, plan.input, plan.scope, plan.calls, moreOf(plan)))
+    match code:
+        case Same:
+            proof:
+                codeOfIsSame(plan.program, namesOf(plan.scope))
+            startSame(mut work, input, next, plan)
+        case Fixed(given):
+            proof:
+                codeOfIsFixed(plan.program, namesOf(plan.scope), given)
+            startFixed(mut work, given, next, plan)
+        case Local(place):
+            proof:
+                codeOfIsLocal(plan.program, namesOf(plan.scope), place)
+            startLocal(mut work, place, env, next, plan)
+        case Then(first, second):
+            proof:
+                codeOfIsThen(plan.program, namesOf(plan.scope), first, second)
+            startThen(mut work, first, second, input, env, calls, next, plan)
+        case Both(first, second):
+            proof:
+                codeOfIsBoth(plan.program, namesOf(plan.scope), first, second)
+            startBoth(mut work, first, second, input, env, calls, next, plan)
+        case Let(source, body):
+            proof:
+                codeOfIsLet(plan.program, namesOf(plan.scope), source, body)
+            startLet(mut work, source, body, input, env, calls, next, plan)
+        case Function(body, count, rest):
+            proof:
+                codeOfIsFunction(plan.program, namesOf(plan.scope), body, count, rest)
+            startFunction(mut work, body, count, rest, input, env, calls, next, plan)
+        case Invoke(place, arguments):
+            proof:
+                codeOfIsInvoke(plan.program, namesOf(plan.scope), place, arguments)
+            startInvoke(mut work, place, arguments, input, env, calls, next, plan)
+
+fn startSame(mut work: List[Task], input: int, next: Share[Link], ghost plan: Plan):
+    require plan is Run and plan.program == Identity and plan.input == input
+    require next == Share(linkOf(moreOf(plan)))
+    ensure work
+        == old(work)
+            + tasksOf(begun(plan.program, plan.input, plan.scope, plan.calls, moreOf(plan)))
+    proof:
+        begunIdentityTasks(plan.input, plan.scope, plan.calls, moreOf(plan))
+        assert Ready(plan.input, Share(linkOf(moreOf(plan)))) == Ready(input, next)
+    push(mut work, Ready(input, next.clone()))
+
+fn startFixed(mut work: List[Task], given: int, next: Share[Link], ghost plan: Plan):
+    require plan is Run and plan.program == Constant(given)
+    require next == Share(linkOf(moreOf(plan)))
+    ensure work
+        == old(work)
+            + tasksOf(begun(plan.program, plan.input, plan.scope, plan.calls, moreOf(plan)))
+    proof:
+        begunConstantTasks(given, plan.input, plan.scope, plan.calls, moreOf(plan))
+        assert Ready(given, Share(linkOf(moreOf(plan)))) == Ready(given, next)
+    push(mut work, Ready(given, next.clone()))
+
+fn startLocal(
+    mut work: List[Task], place: int, env: Share[Env], next: Share[Link], ghost plan: Plan
+):
+    require plan is Run and plan.program is Variable
+    require place == placeOf(namesOf(plan.scope), nameOfFilter(plan.program), len(plan.scope))
+    require env == Share(envOf(plan.scope, len(plan.scope)))
+    require next == Share(linkOf(moreOf(plan)))
+    ensure work
+        == old(work)
+            + tasksOf(begun(plan.program, plan.input, plan.scope, plan.calls, moreOf(plan)))
+    proof:
+        placeIsWhereNamed(plan.scope, nameOfFilter(plan.program), len(plan.scope))
+        assert atOf(plan.scope, place)
+            == lastNamed(plan.scope, nameOfFilter(plan.program), len(plan.scope))
+    entry = entryAt(env, place)
+    proof:
+        placeWithin(plan.scope, len(plan.scope), place)
+    match entry.value:
+        case Value(given, rest):
+            proof:
+                envOfIsValue(plan.scope, atOf(plan.scope, place) + 1, given, rest)
+                begunVariableHeld(
+                    plan.scope,
+                    atOf(plan.scope, place),
+                    nameOfFilter(plan.program),
+                    plan.input,
+                    plan.calls,
+                    moreOf(plan)
+                )
+                assert Ready(plan.scope[atOf(plan.scope, place)].value, Share(linkOf(moreOf(plan))))
+                    == Ready(given, next)
+            push(mut work, Ready(given, next.clone()))
+        case Bottom:
+            proof:
+                assert atOf(plan.scope, place) < 0
+                begunVariableAbsent(
+                    plan.scope, nameOfFilter(plan.program), plan.input, plan.calls, moreOf(plan)
+                )
+        case Body(bodyCode, count, rest):
+            proof:
+                envOfIsBody(plan.scope, atOf(plan.scope, place) + 1, bodyCode, count, rest)
+                begunVariableOther(
+                    plan.scope,
+                    atOf(plan.scope, place),
+                    nameOfFilter(plan.program),
+                    plan.input,
+                    plan.calls,
+                    moreOf(plan)
+                )
+        case Argument(code, home, rest):
+            proof:
+                envOfIsArgument(plan.scope, atOf(plan.scope, place) + 1, code, home, rest)
+                begunVariableOther(
+                    plan.scope,
+                    atOf(plan.scope, place),
+                    nameOfFilter(plan.program),
+                    plan.input,
+                    plan.calls,
+                    moreOf(plan)
+                )
+
+fn startThen(
+    mut work: List[Task],
+    first: Share[Code],
+    second: Share[Code],
+    input: int,
+    env: Share[Env],
+    calls: int,
+    next: Share[Link],
+    ghost plan: Plan
+):
+    require plan is Run and plan.program is Pipe
+    require first == Share(codeOf(firstOf(plan.program), namesOf(plan.scope)))
+    require second == Share(codeOf(secondOf(plan.program), namesOf(plan.scope)))
+    require input == plan.input and calls == plan.calls
+    require env == Share(envOf(plan.scope, len(plan.scope)))
+    require next == Share(linkOf(moreOf(plan)))
+    ensure work
+        == old(work)
+            + tasksOf(begun(plan.program, plan.input, plan.scope, plan.calls, moreOf(plan)))
+    proof:
+        assert plan.program == Pipe(firstOf(plan.program), secondOf(plan.program))
+        begunPipeTasks(
+            firstOf(plan.program),
+            secondOf(plan.program),
+            plan.input,
+            plan.scope,
+            plan.calls,
+            moreOf(plan)
+        )
+    push(
+        mut work,
+        Work(
+            first.clone(),
+            input,
+            env.clone(),
+            calls,
+            Share(Onto(second.clone(), env.clone(), calls, next.clone()))
+        )
+    )
+
+fn startBoth(
+    mut work: List[Task],
+    first: Share[Code],
+    second: Share[Code],
+    input: int,
+    env: Share[Env],
+    calls: int,
+    next: Share[Link],
+    ghost plan: Plan
+):
+    require plan is Run and plan.program is Comma
+    require first == Share(codeOf(firstOf(plan.program), namesOf(plan.scope)))
+    require second == Share(codeOf(secondOf(plan.program), namesOf(plan.scope)))
+    require input == plan.input and calls == plan.calls
+    require env == Share(envOf(plan.scope, len(plan.scope)))
+    require next == Share(linkOf(moreOf(plan)))
+    ensure work
+        == old(work)
+            + tasksOf(begun(plan.program, plan.input, plan.scope, plan.calls, moreOf(plan)))
+    proof:
+        assert plan.program == Comma(firstOf(plan.program), secondOf(plan.program))
+        begunCommaTasks(
+            firstOf(plan.program),
+            secondOf(plan.program),
+            plan.input,
+            plan.scope,
+            plan.calls,
+            moreOf(plan)
+        )
+    push(mut work, Work(second.clone(), input, env.clone(), calls, next.clone()))
+    push(mut work, Work(first.clone(), input, env.clone(), calls, next.clone()))
+
+fn startLet(
+    mut work: List[Task],
+    source: Share[Code],
+    body: Share[Code],
+    input: int,
+    env: Share[Env],
+    calls: int,
+    next: Share[Link],
+    ghost plan: Plan
+):
+    require plan is Run and plan.program is Bind
+    require source == Share(codeOf(sourceOf(plan.program), namesOf(plan.scope)))
+    require body
+        == Share(
+            codeOf(bodyFilterOf(plan.program), namesOf(plan.scope) + [nameOfFilter(plan.program)])
+        )
+    require input == plan.input and calls == plan.calls
+    require env == Share(envOf(plan.scope, len(plan.scope)))
+    require next == Share(linkOf(moreOf(plan)))
+    ensure work
+        == old(work)
+            + tasksOf(begun(plan.program, plan.input, plan.scope, plan.calls, moreOf(plan)))
+    proof:
+        assert plan.program
+            == Bind(sourceOf(plan.program), nameOfFilter(plan.program), bodyFilterOf(plan.program))
+        begunBindTasks(
+            sourceOf(plan.program),
+            nameOfFilter(plan.program),
+            bodyFilterOf(plan.program),
+            plan.input,
+            plan.scope,
+            plan.calls,
+            moreOf(plan)
+        )
+    push(
+        mut work,
+        Work(
+            source.clone(),
+            input,
+            env.clone(),
+            calls,
+            Share(Binding(body.clone(), input, env.clone(), calls, next.clone()))
+        )
+    )
+
+fn startFunction(
+    mut work: List[Task],
+    body: Share[Code],
+    count: int,
+    rest: Share[Code],
+    input: int,
+    env: Share[Env],
+    calls: int,
+    next: Share[Link],
+    ghost plan: Plan
+):
+    require plan is Run and plan.program is Define
+    require body
+        == Share(
+            codeOf(
+                bodyFilterOf(plan.program),
+                namesOf(plan.scope) + [nameOfFilter(plan.program)] + parametersOf(plan.program)
+            )
+        )
+    require count == len(parametersOf(plan.program))
+    require rest
+        == Share(codeOf(restOf(plan.program), namesOf(plan.scope) + [nameOfFilter(plan.program)]))
+    require input == plan.input and calls == plan.calls
+    require env == Share(envOf(plan.scope, len(plan.scope)))
+    require next == Share(linkOf(moreOf(plan)))
+    ensure work
+        == old(work)
+            + tasksOf(begun(plan.program, plan.input, plan.scope, plan.calls, moreOf(plan)))
+    proof:
+        assert plan.program
+            == Define(
+                nameOfFilter(plan.program),
+                parametersOf(plan.program),
+                bodyFilterOf(plan.program),
+                restOf(plan.program)
+            )
+        begunDefineTasks(
+            nameOfFilter(plan.program),
+            parametersOf(plan.program),
+            bodyFilterOf(plan.program),
+            restOf(plan.program),
+            plan.input,
+            plan.scope,
+            plan.calls,
+            moreOf(plan)
+        )
+    push(
+        mut work,
+        Work(
+            rest.clone(), input, Share(Body(body.clone(), count, env.clone())), calls, next.clone()
+        )
+    )
+
+fn startInvoke(
+    mut work: List[Task],
+    place: int,
+    arguments: List[Share[Code]],
+    input: int,
+    env: Share[Env],
+    calls: int,
+    next: Share[Link],
+    ghost plan: Plan
+):
+    require plan is Run and plan.program is Call
+    require place == placeOf(namesOf(plan.scope), nameOfFilter(plan.program), len(plan.scope))
+    require arguments
+        == [Share(codeOf(argument, namesOf(plan.scope))) for argument in argumentsOf(plan.program)]
+    require input == plan.input and calls == plan.calls
+    require env == Share(envOf(plan.scope, len(plan.scope)))
+    require next == Share(linkOf(moreOf(plan)))
+    ensure work
+        == old(work)
+            + tasksOf(begun(plan.program, plan.input, plan.scope, plan.calls, moreOf(plan)))
+    if calls > 0:
+        invoke(mut work, place, arguments, input, env, calls, next, plan)
+    else:
+        proof:
+            assert begun(plan.program, plan.input, plan.scope, plan.calls, moreOf(plan)) == []
+
+fn invoke(
+    mut work: List[Task],
+    place: int,
+    arguments: List[Share[Code]],
+    input: int,
+    env: Share[Env],
+    calls: int,
+    next: Share[Link],
+    ghost plan: Plan
+):
+    require plan is Run and plan.program is Call
+    require place == placeOf(namesOf(plan.scope), nameOfFilter(plan.program), len(plan.scope))
+    require arguments
+        == [Share(codeOf(argument, namesOf(plan.scope))) for argument in argumentsOf(plan.program)]
+    require input == plan.input and calls == plan.calls and calls > 0
+    require env == Share(envOf(plan.scope, len(plan.scope)))
+    require next == Share(linkOf(moreOf(plan)))
+    ensure work
+        == old(work)
+            + tasksOf(begun(plan.program, plan.input, plan.scope, plan.calls, moreOf(plan)))
+    proof:
+        placeWithin(plan.scope, len(plan.scope), place)
+        placeIsWhereNamed(plan.scope, nameOfFilter(plan.program), len(plan.scope))
+        assert plan.program == Call(nameOfFilter(plan.program), argumentsOf(plan.program))
+        assert atOf(plan.scope, place)
+            == lastNamed(plan.scope, nameOfFilter(plan.program), len(plan.scope))
+    entry = entryAt(env, place)
+    match entry.value:
+        case Value(given, rest):
+            proof:
+                envOfIsValue(plan.scope, atOf(plan.scope, place) + 1, given, rest)
+                lastNamedIsNamed(plan.scope, nameOfFilter(plan.program), len(plan.scope))
+                begunCallHeld(
+                    plan.scope,
+                    atOf(plan.scope, place),
+                    nameOfFilter(plan.program),
+                    argumentsOf(plan.program),
+                    plan.input,
+                    plan.calls,
+                    moreOf(plan)
+                )
+                assert tasksOf(
+                    begun(plan.program, plan.input, plan.scope, plan.calls, moreOf(plan))
+                )
+                    == []
+        case Bottom:
+            proof:
+                assert atOf(plan.scope, place) < 0
+                begunCallAbsent(
+                    plan.scope,
+                    nameOfFilter(plan.program),
+                    argumentsOf(plan.program),
+                    plan.input,
+                    plan.calls,
+                    moreOf(plan)
+                )
+                assert tasksOf(
+                    begun(plan.program, plan.input, plan.scope, plan.calls, moreOf(plan))
+                )
+                    == []
+        case Body(bodyCode, count, rest):
+            proof:
+                assert entry.value == Body(bodyCode, count, rest)
+                envOfIsBody(plan.scope, atOf(plan.scope, place) + 1, bodyCode, count, rest)
+                lastNamedIsNamed(plan.scope, nameOfFilter(plan.program), len(plan.scope))
+                envOfDefined(plan.scope, atOf(plan.scope, place))
+                assert plan.scope[atOf(plan.scope, place)]
+                    == Defined(
+                        nameOfFilter(plan.program),
+                        parametersAt(plan.scope, atOf(plan.scope, place)),
+                        bodyAt(plan.scope, atOf(plan.scope, place))
+                    )
+                begunCallDefined(
+                    plan.scope,
+                    atOf(plan.scope, place),
+                    nameOfFilter(plan.program),
+                    parametersAt(plan.scope, atOf(plan.scope, place)),
+                    bodyAt(plan.scope, atOf(plan.scope, place)),
+                    argumentsOf(plan.program),
+                    plan.input,
+                    plan.calls,
+                    moreOf(plan)
+                )
+            invokeBody(
+                mut work,
+                entry,
+                bodyCode,
+                count,
+                rest,
+                place,
+                arguments,
+                input,
+                env,
+                calls,
+                next,
+                plan
+            )
+        case Argument(code, home, rest):
+            proof:
+                assert entry.value == Argument(code, home, rest)
+                envOfIsArgument(plan.scope, atOf(plan.scope, place) + 1, code, home, rest)
+                lastNamedIsNamed(plan.scope, nameOfFilter(plan.program), len(plan.scope))
+                envOfPassed(plan.scope, atOf(plan.scope, place))
+                assert plan.scope[atOf(plan.scope, place)]
+                    == Passed(
+                        nameOfFilter(plan.program),
+                        passedBodyAt(plan.scope, atOf(plan.scope, place)),
+                        passedHomeAt(plan.scope, atOf(plan.scope, place))
+                    )
+                assert code
+                    == Share(
+                        codeOf(
+                            passedBodyAt(plan.scope, atOf(plan.scope, place)),
+                            namesOf(passedHomeAt(plan.scope, atOf(plan.scope, place)))
+                        )
+                    )
+                assert home
+                    == Share(
+                        envOf(
+                            passedHomeAt(plan.scope, atOf(plan.scope, place)),
+                            len(passedHomeAt(plan.scope, atOf(plan.scope, place)))
+                        )
+                    )
+                begunCallPassed(
+                    plan.scope,
+                    atOf(plan.scope, place),
+                    nameOfFilter(plan.program),
+                    passedBodyAt(plan.scope, atOf(plan.scope, place)),
+                    passedHomeAt(plan.scope, atOf(plan.scope, place)),
+                    argumentsOf(plan.program),
+                    plan.input,
+                    plan.calls,
+                    moreOf(plan)
+                )
+                assert tasksOf(
+                    begun(plan.program, plan.input, plan.scope, plan.calls, moreOf(plan))
+                )
+                    == [Work(code, input, home, calls - 1, next)]
+            push(mut work, Work(code.clone(), input, home.clone(), calls - 1, next.clone()))
+
+fn invokeBody(
+    mut work: List[Task],
+    entry: Share[Env],
+    bodyCode: Share[Code],
+    count: int,
+    rest: Share[Env],
+    place: int,
+    arguments: List[Share[Code]],
+    input: int,
+    env: Share[Env],
+    calls: int,
+    next: Share[Link],
+    ghost plan: Plan
+):
+    require plan is Run and plan.program is Call
+    require place == placeOf(namesOf(plan.scope), nameOfFilter(plan.program), len(plan.scope))
+    require place < len(plan.scope)
+    require entry.value == envOf(plan.scope, atOf(plan.scope, place) + 1)
+    require entry.value == Body(bodyCode, count, rest)
+    require bodyCode
+        == bodyOf(
+            nameOfFilter(plan.program),
+            parametersAt(plan.scope, atOf(plan.scope, place)),
+            bodyAt(plan.scope, atOf(plan.scope, place)),
+            plan.scope[:atOf(plan.scope, place)]
+        )
+    require count == len(parametersAt(plan.scope, atOf(plan.scope, place)))
+    require arguments
+        == [Share(codeOf(argument, namesOf(plan.scope))) for argument in argumentsOf(plan.program)]
+    require input == plan.input and calls == plan.calls and calls > 0
+    require env == Share(envOf(plan.scope, len(plan.scope)))
+    require next == Share(linkOf(moreOf(plan)))
+    ensure work
+        == old(work)
+            + tasksOf(begun(plan.program, plan.input, plan.scope, plan.calls, moreOf(plan)))
+    proof:
+        placeIsWhereNamed(plan.scope, nameOfFilter(plan.program), len(plan.scope))
+        assert plan.program == Call(nameOfFilter(plan.program), argumentsOf(plan.program))
+        assert atOf(plan.scope, place)
+            == lastNamed(plan.scope, nameOfFilter(plan.program), len(plan.scope))
+        lastNamedIsNamed(plan.scope, nameOfFilter(plan.program), len(plan.scope))
+        assert nameOf(plan.scope[atOf(plan.scope, place)]) == nameOfFilter(plan.program)
+        bodyOfWithin(
+            plan.scope,
+            atOf(plan.scope, place),
+            nameOfFilter(plan.program),
+            parametersAt(plan.scope, atOf(plan.scope, place)),
+            bodyAt(plan.scope, atOf(plan.scope, place)),
+            argumentsOf(plan.program)
+        )
+        assert plan.program == Call(nameOfFilter(plan.program), argumentsOf(plan.program))
+        envOfIsBody(plan.scope, atOf(plan.scope, place) + 1, bodyCode, count, rest)
+        envOfDefined(plan.scope, atOf(plan.scope, place))
+        assert plan.scope[atOf(plan.scope, place)]
+            == Defined(
+                nameOfFilter(plan.program),
+                parametersAt(plan.scope, atOf(plan.scope, place)),
+                bodyAt(plan.scope, atOf(plan.scope, place))
+            )
+        assert bodyCode
+            == Share(
+                codeOf(
+                    bodyAt(plan.scope, atOf(plan.scope, place)),
+                    namesOf(
+                        within(
+                            plan.scope,
+                            atOf(plan.scope, place),
+                            parametersAt(plan.scope, atOf(plan.scope, place)),
+                            argumentsOf(plan.program)
+                        )
+                    )
+                )
+            )
+        begunCallDefined(
+            plan.scope,
+            atOf(plan.scope, place),
+            nameOfFilter(plan.program),
+            parametersAt(plan.scope, atOf(plan.scope, place)),
+            bodyAt(plan.scope, atOf(plan.scope, place)),
+            argumentsOf(plan.program),
+            plan.input,
+            plan.calls,
+            moreOf(plan)
+        )
+        tasksOfOne(
+            Run(
+                bodyAt(plan.scope, atOf(plan.scope, place)),
+                plan.input,
+                within(
+                    plan.scope,
+                    atOf(plan.scope, place),
+                    parametersAt(plan.scope, atOf(plan.scope, place)),
+                    argumentsOf(plan.program)
+                ),
+                plan.calls - 1,
+                moreOf(plan)
+            )
+        )
+        envOfPrefix(
+            plan.scope, plan.scope[:atOf(plan.scope, place) + 1], atOf(plan.scope, place) + 1
+        )
+        assert entry
+            == Share(envOf(plan.scope[:atOf(plan.scope, place) + 1], atOf(plan.scope, place) + 1))
+        taskOfRun(
+            bodyAt(plan.scope, atOf(plan.scope, place)),
+            plan.input,
+            within(
+                plan.scope,
+                atOf(plan.scope, place),
+                parametersAt(plan.scope, atOf(plan.scope, place)),
+                argumentsOf(plan.program)
+            ),
+            plan.calls - 1,
+            moreOf(plan)
+        )
+    chain = callChain(
+        entry,
+        arguments,
+        count,
+        env,
+        plan.scope,
+        atOf(plan.scope, place),
+        parametersAt(plan.scope, atOf(plan.scope, place)),
+        argumentsOf(plan.program)
+    )
+    proof:
+        givenOfLength(
+            plan.scope, parametersAt(plan.scope, atOf(plan.scope, place)), argumentsOf(plan.program)
+        )
+        assert len(
+            within(
+                plan.scope,
+                atOf(plan.scope, place),
+                parametersAt(plan.scope, atOf(plan.scope, place)),
+                argumentsOf(plan.program)
+            )
+        )
+            == atOf(plan.scope, place) + 1 + count
+        assert chain
+            == Share(
+                envOf(
+                    within(
+                        plan.scope,
+                        atOf(plan.scope, place),
+                        parametersAt(plan.scope, atOf(plan.scope, place)),
+                        argumentsOf(plan.program)
+                    ),
+                    len(
+                        within(
+                            plan.scope,
+                            atOf(plan.scope, place),
+                            parametersAt(plan.scope, atOf(plan.scope, place)),
+                            argumentsOf(plan.program)
+                        )
+                    )
+                )
+            )
+    push(mut work, Work(bodyCode.clone(), input, chain, calls - 1, next.clone()))
+
+fn callChain(
+    chain: Share[Env],
+    arguments: List[Share[Code]],
+    count: int,
+    env: Share[Env],
+    ghost scope: List[Entry],
+    ghost at: int,
+    ghost parameters: List[string],
+    ghost callArguments: List[Filter]
+) -> Share[Env]:
+    require 0 <= at < len(scope)
+    require chain == Share(envOf(scope[:at + 1], at + 1))
+    require env == Share(envOf(scope, len(scope)))
+    require arguments == [Share(codeOf(argument, namesOf(scope))) for argument in callArguments]
+    require count == len(parameters)
+    ensure result
+        == Share(envOf(scope[:at + 1] + givenOf(scope, parameters, callArguments), at + 1 + count))
+    mut current = chain.clone()
+    mut i = 0
+    while i < count:
+        invariant 0 <= i and i <= count
+        invariant current
+            == Share(
+                envOf(scope[:at + 1] + givenOf(scope, parameters, callArguments)[:i], at + 1 + i)
+            )
+        decreases count - i
+        proof:
+            body = callArguments[i] if i < len(callArguments) else Identity
+            givenOfAt(scope, parameters, callArguments, i)
+            givenOfPrefixStep(scope, parameters, callArguments, i)
+            envWithArgument(
+                scope[:at + 1] + givenOf(scope, parameters, callArguments)[:i],
+                parameters[i],
+                body,
+                scope
+            )
+        mut code = Share(Same)
+        if i < len(arguments):
+            code = arguments[i].clone()
+        proof:
+            assert code == Share(codeOf(body, namesOf(scope)))
+        current = Share(Argument(code, env.clone(), current))
+        i += 1
+    proof:
+        givenOfLength(scope, parameters, callArguments)
+        assert givenOf(scope, parameters, callArguments)[:count]
+            == givenOf(scope, parameters, callArguments)
+    return current

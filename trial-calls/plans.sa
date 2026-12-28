@@ -1,7 +1,3 @@
-lemma joinedAssociative(a: Told, b: Told, c: Told):
-    ensure joined(joined(a, b), c) == joined(a, joined(b, c))
-    pass
-
 lemma onwardEnds(values: List[int], n: int):
     require 0 <= n <= len(values)
     ensure onwardAll(End, values, n) == Told(values[:n], n)
@@ -9,45 +5,6 @@ lemma onwardEnds(values: List[int], n: int):
     if n > 0:
         onwardEnds(values, n - 1)
         assert values[:n] == values[:n - 1] + [values[n - 1]]
-
-lemma onwardPrefix(next: Next, a: List[int], b: List[int], n: int):
-    require 0 <= n <= len(a) and n <= len(b)
-    require a[:n] == b[:n]
-    ensure onwardAll(next, a, n) == onwardAll(next, b, n)
-    decreases n
-    if n > 0:
-        assert a[:n][n - 1] == b[:n][n - 1]
-        assert a[:n - 1] == a[:n][:n - 1] and b[:n - 1] == b[:n][:n - 1]
-        onwardPrefix(next, a, b, n - 1)
-
-lemma onwardJoined(next: Next, a: List[int], b: List[int], n: int):
-    require 0 <= n <= len(b)
-    ensure onwardAll(next, a + b, len(a) + n) == joined(
-        onwardAll(next, a, len(a)), onwardAll(next, b, n)
-    )
-    decreases n
-    if n == 0:
-        onwardPrefix(next, a + b, a, len(a))
-        assert onwardAll(next, b, 0) == Told([], 0)
-    if n > 0:
-        assert (a + b)[len(a) + n - 1] == b[n - 1]
-        assert onwardAll(next, a + b, len(a) + n - 1) == onwardAll(
-            next, a + b, len(a) + (n - 1)
-        )
-        onwardJoined(next, a, b, n - 1)
-        joinedAssociative(
-            onwardAll(next, a, len(a)), onwardAll(next, b, n - 1), after(1, onward(next, b[n - 1]))
-        )
-
-lemma toldOfPrefix(a: List[Plan], b: List[Plan], n: int):
-    require 0 <= n <= len(a) and n <= len(b)
-    require a[:n] == b[:n]
-    ensure toldOf(a, n) == toldOf(b, n)
-    decreases n
-    if n > 0:
-        assert a[:n][n - 1] == b[:n][n - 1]
-        assert a[:n - 1] == a[:n][:n - 1] and b[:n - 1] == b[:n][:n - 1]
-        toldOfPrefix(a, b, n - 1)
 
 lemma toldOfJoined(a: List[Plan], b: List[Plan]):
     ensure toldOf(a + b, len(a) + len(b)) == joined(toldOf(b, len(b)), toldOf(a, len(a)))
@@ -62,13 +19,43 @@ lemma toldOfJoined(a: List[Plan], b: List[Plan]):
             told(b[len(b) - 1]), toldOf(b[:len(b) - 1], len(b) - 1), toldOf(a, len(a))
         )
 
-lemma toldOfOne(plan: Plan):
-    ensure toldOf([plan], 1) == told(plan)
+lemma toldOfPrefix(a: List[Plan], b: List[Plan], n: int):
+    require 0 <= n <= len(a) and n <= len(b)
+    require a[:n] == b[:n]
+    ensure toldOf(a, n) == toldOf(b, n)
+    decreases n
+    if n > 0:
+        assert a[:n][n - 1] == b[:n][n - 1]
+        assert a[:n - 1] == a[:n][:n - 1] and b[:n - 1] == b[:n][:n - 1]
+        toldOfPrefix(a, b, n - 1)
+
+lemma joinedAssociative(a: Told, b: Told, c: Told):
+    ensure joined(joined(a, b), c) == joined(a, joined(b, c))
     pass
 
-lemma toldOfTwo(first: Plan, second: Plan):
-    ensure toldOf([first, second], 2) == joined(told(second), told(first))
-    toldOfOne(second)
+lemma advancedTold(plan: Plan):
+    ensure released(plan) + toldOf(advanced(plan), len(advanced(plan))).values == told(plan).values
+    ensure toldOf(advanced(plan), len(advanced(plan))).steps + 1 == told(plan).steps
+    match plan:
+        case Run(program, input, scope, calls, next):
+            begunTold(program, input, scope, calls, next)
+        case Give(given, next): deliveredTold(given, next)
+
+lemma begunTold(program: Filter, input: int, scope: List[Entry], calls: int, next: Next):
+    ensure begunToldOf(program, input, scope, calls, next).values
+        == told(Run(program, input, scope, calls, next)).values
+    ensure begunToldOf(program, input, scope, calls, next).steps + 1
+        == told(Run(program, input, scope, calls, next)).steps
+    match program:
+        case Identity: begunIdentity(input, scope, calls, next)
+        case Constant(given): begunConstant(given, input, scope, calls, next)
+        case Variable(name): begunVariable(name, input, scope, calls, next)
+        case Comma(first, second): begunComma(first, second, input, scope, calls, next)
+        case Pipe(first, second): begunPipe(first, second, input, scope, calls, next)
+        case Bind(source, name, body): begunBind(source, name, body, input, scope, calls, next)
+        case Define(name, parameters, body, rest):
+            begunDefine(name, parameters, body, rest, input, scope, calls, next)
+        case Call(name, arguments): begunCall(name, arguments, input, scope, calls, next)
 
 lemma begunIdentity(input: int, scope: List[Entry], calls: int, next: Next):
     ensure begunToldOf(Identity, input, scope, calls, next).values
@@ -76,6 +63,10 @@ lemma begunIdentity(input: int, scope: List[Entry], calls: int, next: Next):
     ensure begunToldOf(Identity, input, scope, calls, next).steps + 1
         == told(Run(Identity, input, scope, calls, next)).steps
     toldOfOne(Give(input, next))
+
+lemma toldOfOne(plan: Plan):
+    ensure toldOf([plan], 1) == told(plan)
+    pass
 
 lemma begunConstant(given: int, input: int, scope: List[Entry], calls: int, next: Next):
     ensure begunToldOf(Constant(given), input, scope, calls, next).values
@@ -109,31 +100,41 @@ lemma begunComma(
     assert begun(Comma(first, second), input, scope, calls, next)
         == [Run(second, input, scope, calls, next), Run(first, input, scope, calls, next)]
     toldOfTwo(Run(second, input, scope, calls, next), Run(first, input, scope, calls, next))
-    assert begunToldOf(Comma(first, second), input, scope, calls, next) == joined(
-        told(Run(first, input, scope, calls, next)), told(Run(second, input, scope, calls, next))
-    )
+    assert begunToldOf(Comma(first, second), input, scope, calls, next)
+        == joined(
+            told(Run(first, input, scope, calls, next)),
+            told(Run(second, input, scope, calls, next))
+        )
 
-lemma pipeTo(
-    second: Filter, more: Next, values: List[int], n: int, scope: List[Entry], calls: int
-):
-    require 0 <= n <= len(values)
-    ensure onwardAll(PipeTo(second, scope, calls, more), values, n) == after(
-        stepsThrough(second, values, n, scope, calls),
-        onwardAll(more, through(second, values, n, scope, calls), len(through(second, values, n, scope, calls)))
-    )
+lemma onwardJoined(next: Next, a: List[int], b: List[int], n: int):
+    require 0 <= n <= len(b)
+    ensure onwardAll(next, a + b, len(a) + n)
+        == joined(onwardAll(next, a, len(a)), onwardAll(next, b, n))
+    decreases n
+    if n == 0:
+        onwardPrefix(next, a + b, a, len(a))
+        assert onwardAll(next, b, 0) == Told([], 0)
+    if n > 0:
+        assert (a + b)[len(a) + n - 1] == b[n - 1]
+        assert onwardAll(next, a + b, len(a) + n - 1) == onwardAll(next, a + b, len(a) + (n - 1))
+        onwardJoined(next, a, b, n - 1)
+        joinedAssociative(
+            onwardAll(next, a, len(a)), onwardAll(next, b, n - 1), after(1, onward(next, b[n - 1]))
+        )
+
+lemma onwardPrefix(next: Next, a: List[int], b: List[int], n: int):
+    require 0 <= n <= len(a) and n <= len(b)
+    require a[:n] == b[:n]
+    ensure onwardAll(next, a, n) == onwardAll(next, b, n)
     decreases n
     if n > 0:
-        found = run(second, values[n - 1], scope, calls)
-        assert through(second, values, n, scope, calls) == through(
-            second, values, n - 1, scope, calls
-        ) + found
-        onwardJoined(more, through(second, values, n - 1, scope, calls), found, len(found))
-        pipeTo(second, more, values, n - 1, scope, calls)
-        joinedAssociative(
-            onwardAll(PipeTo(second, scope, calls, more), values, n - 1),
-            after(1, onward(PipeTo(second, scope, calls, more), values[n - 1])),
-            Told([], 0)
-        )
+        assert a[:n][n - 1] == b[:n][n - 1]
+        assert a[:n - 1] == a[:n][:n - 1] and b[:n - 1] == b[:n][:n - 1]
+        onwardPrefix(next, a, b, n - 1)
+
+lemma toldOfTwo(first: Plan, second: Plan):
+    ensure toldOf([first, second], 2) == joined(told(second), told(first))
+    toldOfOne(second)
 
 lemma begunPipe(
     first: Filter, second: Filter, input: int, scope: List[Entry], calls: int, next: Next
@@ -150,47 +151,41 @@ lemma begunPipe(
     assert begunToldOf(Pipe(first, second), input, scope, calls, next)
         == after(stepsOfRun(first, input, scope, calls), carried)
     pipeTo(second, next, found, len(found), scope, calls)
-    assert run(Pipe(first, second), input, scope, calls) == through(
-        second, found, len(found), scope, calls
-    )
+    assert run(Pipe(first, second), input, scope, calls)
+        == through(second, found, len(found), scope, calls)
     assert told(Run(Pipe(first, second), input, scope, calls, next))
         == after(
-            1 + stepsOfRun(first, input, scope, calls) + stepsThrough(
-                second, found, len(found), scope, calls
-            ),
-            onwardAll(next, through(second, found, len(found), scope, calls), len(through(second, found, len(found), scope, calls)))
+            1
+                + stepsOfRun(first, input, scope, calls)
+                + stepsThrough(second, found, len(found), scope, calls),
+            onwardAll(
+                next,
+                through(second, found, len(found), scope, calls),
+                len(through(second, found, len(found), scope, calls))
+            )
         )
 
-lemma bindTo(
-    name: string,
-    body: Filter,
-    input: int,
-    more: Next,
-    values: List[int],
-    n: int,
-    scope: List[Entry],
-    calls: int
-):
+lemma pipeTo(second: Filter, more: Next, values: List[int], n: int, scope: List[Entry], calls: int):
     require 0 <= n <= len(values)
-    ensure onwardAll(BindTo(name, body, input, scope, calls, more), values, n) == after(
-        stepsBound(name, body, input, values, n, scope, calls),
-        onwardAll(
-            more,
-            bound(name, body, input, values, n, scope, calls),
-            len(bound(name, body, input, values, n, scope, calls))
+    ensure onwardAll(PipeTo(second, scope, calls, more), values, n)
+        == after(
+            stepsThrough(second, values, n, scope, calls),
+            onwardAll(
+                more,
+                through(second, values, n, scope, calls),
+                len(through(second, values, n, scope, calls))
+            )
         )
-    )
     decreases n
     if n > 0:
-        found = run(body, input, scope + [Held(name, values[n - 1])], calls)
-        assert bound(name, body, input, values, n, scope, calls) == bound(
-            name, body, input, values, n - 1, scope, calls
-        ) + found
-        onwardJoined(more, bound(name, body, input, values, n - 1, scope, calls), found, len(found))
-        bindTo(name, body, input, more, values, n - 1, scope, calls)
+        found = run(second, values[n - 1], scope, calls)
+        assert through(second, values, n, scope, calls)
+            == through(second, values, n - 1, scope, calls) + found
+        onwardJoined(more, through(second, values, n - 1, scope, calls), found, len(found))
+        pipeTo(second, more, values, n - 1, scope, calls)
         joinedAssociative(
-            onwardAll(BindTo(name, body, input, scope, calls, more), values, n - 1),
-            after(1, onward(BindTo(name, body, input, scope, calls, more), values[n - 1])),
+            onwardAll(PipeTo(second, scope, calls, more), values, n - 1),
+            after(1, onward(PipeTo(second, scope, calls, more), values[n - 1])),
             Told([], 0)
         )
 
@@ -215,19 +210,51 @@ lemma begunBind(
     assert begunToldOf(Bind(source, name, body), input, scope, calls, next)
         == after(stepsOfRun(source, input, scope, calls), carried)
     bindTo(name, body, input, next, found, len(found), scope, calls)
-    assert run(Bind(source, name, body), input, scope, calls) == bound(
-        name, body, input, found, len(found), scope, calls
-    )
+    assert run(Bind(source, name, body), input, scope, calls)
+        == bound(name, body, input, found, len(found), scope, calls)
     assert told(Run(Bind(source, name, body), input, scope, calls, next))
         == after(
-            1 + stepsOfRun(source, input, scope, calls) + stepsBound(
-                name, body, input, found, len(found), scope, calls
-            ),
+            1
+                + stepsOfRun(source, input, scope, calls)
+                + stepsBound(name, body, input, found, len(found), scope, calls),
             onwardAll(
                 next,
                 bound(name, body, input, found, len(found), scope, calls),
                 len(bound(name, body, input, found, len(found), scope, calls))
             )
+        )
+
+lemma bindTo(
+    name: string,
+    body: Filter,
+    input: int,
+    more: Next,
+    values: List[int],
+    n: int,
+    scope: List[Entry],
+    calls: int
+):
+    require 0 <= n <= len(values)
+    ensure onwardAll(BindTo(name, body, input, scope, calls, more), values, n)
+        == after(
+            stepsBound(name, body, input, values, n, scope, calls),
+            onwardAll(
+                more,
+                bound(name, body, input, values, n, scope, calls),
+                len(bound(name, body, input, values, n, scope, calls))
+            )
+        )
+    decreases n
+    if n > 0:
+        found = run(body, input, scope + [Held(name, values[n - 1])], calls)
+        assert bound(name, body, input, values, n, scope, calls)
+            == bound(name, body, input, values, n - 1, scope, calls) + found
+        onwardJoined(more, bound(name, body, input, values, n - 1, scope, calls), found, len(found))
+        bindTo(name, body, input, more, values, n - 1, scope, calls)
+        joinedAssociative(
+            onwardAll(BindTo(name, body, input, scope, calls, more), values, n - 1),
+            after(1, onward(BindTo(name, body, input, scope, calls, more), values[n - 1])),
+            Told([], 0)
         )
 
 lemma begunDefine(
@@ -259,14 +286,15 @@ lemma begunCall(
     here = begunToldOf(Call(name, arguments), input, scope, calls, next)
     there = told(Run(Call(name, arguments), input, scope, calls, next))
     at = lastNamed(scope, name, len(scope))
-    assert there == after(
-        1 + stepsCalled(scope, at, arguments, input, calls),
-        onwardAll(
-            next,
-            called(scope, at, arguments, input, calls),
-            len(called(scope, at, arguments, input, calls))
+    assert there
+        == after(
+            1 + stepsCalled(scope, at, arguments, input, calls),
+            onwardAll(
+                next,
+                called(scope, at, arguments, input, calls),
+                len(called(scope, at, arguments, input, calls))
+            )
         )
-    )
     if calls <= 0 or at < 0:
         assert begun(Call(name, arguments), input, scope, calls, next) == []
         assert here == Told([], 0)
@@ -283,64 +311,46 @@ lemma begunCall(
                 assert there == after(1, Told([], 0))
             case Defined(_, parameters, body):
                 more = within(scope, at, parameters, arguments)
-                assert begun(Call(name, arguments), input, scope, calls, next) == [
-                    Run(body, input, more, calls - 1, next)
-                ]
+                assert begun(Call(name, arguments), input, scope, calls, next)
+                    == [Run(body, input, more, calls - 1, next)]
                 toldOfOne(Run(body, input, more, calls - 1, next))
                 assert here == told(Run(body, input, more, calls - 1, next))
-                assert called(scope, at, arguments, input, calls) == run(
-                    body, input, more, calls - 1
-                )
-                assert stepsCalled(scope, at, arguments, input, calls) == stepsOfRun(
-                    body, input, more, calls - 1
-                )
-                assert there == after(
-                    1 + stepsOfRun(body, input, more, calls - 1),
-                    onwardAll(
-                        next,
-                        run(body, input, more, calls - 1),
-                        len(run(body, input, more, calls - 1))
+                assert called(scope, at, arguments, input, calls)
+                    == run(body, input, more, calls - 1)
+                assert stepsCalled(scope, at, arguments, input, calls)
+                    == stepsOfRun(body, input, more, calls - 1)
+                assert there
+                    == after(
+                        1 + stepsOfRun(body, input, more, calls - 1),
+                        onwardAll(
+                            next,
+                            run(body, input, more, calls - 1),
+                            len(run(body, input, more, calls - 1))
+                        )
                     )
-                )
             case Passed(_, body, home):
-                assert begun(Call(name, arguments), input, scope, calls, next) == [
-                    Run(body, input, home, calls - 1, next)
-                ]
+                assert begun(Call(name, arguments), input, scope, calls, next)
+                    == [Run(body, input, home, calls - 1, next)]
                 toldOfOne(Run(body, input, home, calls - 1, next))
                 assert here == told(Run(body, input, home, calls - 1, next))
-                assert called(scope, at, arguments, input, calls) == run(
-                    body, input, home, calls - 1
-                )
-                assert stepsCalled(scope, at, arguments, input, calls) == stepsOfRun(
-                    body, input, home, calls - 1
-                )
-                assert there == after(
-                    1 + stepsOfRun(body, input, home, calls - 1),
-                    onwardAll(
-                        next, run(body, input, home, calls - 1), len(run(body, input, home, calls - 1))
+                assert called(scope, at, arguments, input, calls)
+                    == run(body, input, home, calls - 1)
+                assert stepsCalled(scope, at, arguments, input, calls)
+                    == stepsOfRun(body, input, home, calls - 1)
+                assert there
+                    == after(
+                        1 + stepsOfRun(body, input, home, calls - 1),
+                        onwardAll(
+                            next,
+                            run(body, input, home, calls - 1),
+                            len(run(body, input, home, calls - 1))
+                        )
                     )
-                )
-
-lemma begunTold(program: Filter, input: int, scope: List[Entry], calls: int, next: Next):
-    ensure begunToldOf(program, input, scope, calls, next).values
-        == told(Run(program, input, scope, calls, next)).values
-    ensure begunToldOf(program, input, scope, calls, next).steps + 1
-        == told(Run(program, input, scope, calls, next)).steps
-    match program:
-        case Identity: begunIdentity(input, scope, calls, next)
-        case Constant(given): begunConstant(given, input, scope, calls, next)
-        case Variable(name): begunVariable(name, input, scope, calls, next)
-        case Comma(first, second): begunComma(first, second, input, scope, calls, next)
-        case Pipe(first, second): begunPipe(first, second, input, scope, calls, next)
-        case Bind(source, name, body): begunBind(source, name, body, input, scope, calls, next)
-        case Define(name, parameters, body, rest):
-            begunDefine(name, parameters, body, rest, input, scope, calls, next)
-        case Call(name, arguments): begunCall(name, arguments, input, scope, calls, next)
 
 lemma deliveredTold(given: int, next: Next):
-    ensure released(Give(given, next)) + toldOf(
-        delivered(given, next), len(delivered(given, next))
-    ).values == told(Give(given, next)).values
+    ensure released(Give(given, next))
+            + toldOf(delivered(given, next), len(delivered(given, next))).values
+        == told(Give(given, next)).values
     ensure toldOf(delivered(given, next), len(delivered(given, next))).steps + 1
         == told(Give(given, next)).steps
     match next:
@@ -348,21 +358,10 @@ lemma deliveredTold(given: int, next: Next):
             assert delivered(given, End) == []
             assert onward(End, given) == Told([given], 0)
         case PipeTo(second, scope, calls, more):
-            assert delivered(given, PipeTo(second, scope, calls, more)) == [
-                Run(second, given, scope, calls, more)
-            ]
+            assert delivered(given, PipeTo(second, scope, calls, more))
+                == [Run(second, given, scope, calls, more)]
             toldOfOne(Run(second, given, scope, calls, more))
         case BindTo(name, body, input, scope, calls, more):
-            assert delivered(given, BindTo(name, body, input, scope, calls, more)) == [
-                Run(body, input, scope + [Held(name, given)], calls, more)
-            ]
+            assert delivered(given, BindTo(name, body, input, scope, calls, more))
+                == [Run(body, input, scope + [Held(name, given)], calls, more)]
             toldOfOne(Run(body, input, scope + [Held(name, given)], calls, more))
-
-lemma advancedTold(plan: Plan):
-    ensure released(plan) + toldOf(advanced(plan), len(advanced(plan))).values
-        == told(plan).values
-    ensure toldOf(advanced(plan), len(advanced(plan))).steps + 1 == told(plan).steps
-    match plan:
-        case Run(program, input, scope, calls, next):
-            begunTold(program, input, scope, calls, next)
-        case Give(given, next): deliveredTold(given, next)
