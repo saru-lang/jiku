@@ -3,51 +3,63 @@ use value
 
 pub impl run(program: filter.Filter, move input: value.Value, scope: Scope) -> Outcome:
     decreases scope.calls, size(program), 4, 0
-    proof:
-        first = input
-    mut given: List[value.Value] = []
-    mut now = filter.Nothing
-    mut state = value.Null
-    mut here = scope.clone()
-    mut step = turn(program, input, scope)
-    match move step:
-        case Done(found): return found
-        case Next(more, body, reached, inner):
-            given.append(more)
-            now = body
-            state = reached
-            here = inner
-    proof:
-        turnIsSmaller(program, input, scope)
-        assert run(program, first, scope) == followed(Outcome(given, None), run(now, state, here))
-        assert 0 <= here.calls < scope.calls
-            or here.calls == scope.calls and size(now) < size(program)
-    while true:
-        invariant run(program, first, scope)
-            == followed(Outcome(given, None), run(now, state, here))
-        invariant 0 <= here.calls < scope.calls
-            or here.calls == scope.calls and size(now) < size(program)
-        decreases here.calls, size(now)
-        proof:
-            turnIsSmaller(now, state, here)
-        step = turn(now, state, here)
-        match move step:
-            case Done(found): return followed(Outcome(given, None), found)
-            case Next(more, body, reached, inner):
+    match program:
+        case filter.Comma(_, _)
+                | filter.Alternative(_, _)
+                | filter.Pipe(_, _)
+                | filter.If(_, _, _)
+                | filter.Bind(_, _, _)
+                | filter.Define(_, _, _, _)
+                | filter.Call(_, _):
+            proof:
+                first = input
+            mut given: List[value.Value] = []
+            mut now = filter.Nothing
+            mut state = value.Null
+            mut here = scope.clone()
+            mut step = turn(program, input, scope)
+            match move step:
+                case Done(found): return found
+                case Next(more, body, reached, inner):
+                    given.append(more)
+                    now = body
+                    state = reached
+                    here = inner
+            proof:
+                turnIsSmaller(program, input, scope)
+                assert run(program, first, scope)
+                    == followed(Outcome(given, None), run(now, state, here))
+                assert 0 <= here.calls < scope.calls
+                    or here.calls == scope.calls and size(now) < size(program)
+            while true:
+                invariant run(program, first, scope)
+                    == followed(Outcome(given, None), run(now, state, here))
+                invariant 0 <= here.calls < scope.calls
+                    or here.calls == scope.calls and size(now) < size(program)
+                decreases here.calls, size(now)
                 proof:
-                    before = given
-                    assert run(now, state, here)
-                        == followed(Outcome(more, None), run(body, reached, inner))
-                    followedIsAssociative(
-                        Outcome(before, None), Outcome(more, None), run(body, reached, inner)
-                    )
-                given.append(more)
-                proof:
-                    assert run(program, first, scope)
-                        == followed(Outcome(given, None), run(body, reached, inner))
-                now = body
-                state = reached
-                here = inner
+                    turnIsSmaller(now, state, here)
+                step = turn(now, state, here)
+                match move step:
+                    case Done(found): return followed(Outcome(given, None), found)
+                    case Next(more, body, reached, inner):
+                        proof:
+                            before = given
+                            assert run(now, state, here)
+                                == followed(Outcome(more, None), run(body, reached, inner))
+                            followedIsAssociative(
+                                Outcome(before, None),
+                                Outcome(more, None),
+                                run(body, reached, inner)
+                            )
+                        given.append(more)
+                        proof:
+                            assert run(program, first, scope)
+                                == followed(Outcome(given, None), run(body, reached, inner))
+                        now = body
+                        state = reached
+                        here = inner
+        case _: return nested(program, input, deeper(scope))
 
 impl turn(program: filter.Filter, move input: value.Value, scope: Scope) -> Turn:
     decreases scope.calls, size(program), 3, 0
