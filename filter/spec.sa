@@ -160,6 +160,14 @@ type Parsed(filter: Filter, end: int)
 
 type Source(text: bytes, variables: List[string])
 
+type Step(name: string, from: Filter)
+
+type Pattern(steps: List[Step], names: List[Step])
+
+type Matched(pattern: Pattern, end: int)
+
+type Patterns(choices: List[Pattern], end: int)
+
 type Operator(sign: string, level: int, function: Option[Binary])
 
 fn parse(text: bytes, variables: List[string]) -> Result[Filter, Problem]:
@@ -197,15 +205,12 @@ fn boundAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
     first = try operationAt(source, at, 0, depth)
     if not isNext(source, first.end, "as"):
         return Ok(first)
-    name = tokenAt(source.text, tokenAt(source.text, first.end).end)
-    if name.kind is not Binding:
-        return Err(Unexpected(name.start))
-    body = try expect(source, name.end, "|")
     if depth <= 0:
         return Err(TooDeep(at))
-    bound = textOf(source.text, name.start + 1, name.end)
-    found = try pipeAt(Source(source.text, source.variables + [bound]), body, depth - 1)
-    return Ok(Parsed(Bind(first.filter, bound, found.filter), found.end))
+    chosen = try patternsAt(source, tokenAt(source.text, first.end).end, depth - 1)
+    body = try expect(source, chosen.end, "|")
+    found = try pipeAt(knowing(source, chosen.choices), body, depth - 1)
+    return Ok(Parsed(matched(first.filter, chosen.choices, found.filter), found.end))
 
 fn operationAt(source: Source, at: int, level: int, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 1 + max(levels - level, 0)
@@ -220,6 +225,152 @@ fn isNext(source: Source, at: int, word: string) -> bool:
 fn expect(source: Source, at: int, word: string) -> Result[int, Problem]:
     token = tokenAt(source.text, at)
     return Ok(token.end) if isNext(source, at, word) else Err(Unexpected(token.start))
+
+fn patternsAt(source: Source, at: int, depth: int) -> Result[Patterns, Problem]:
+    decreases depth, 12
+    if depth <= 0:
+        return Err(TooDeep(at))
+    first = try patternAt(source, at, Variable("*value"), depth - 1)
+    if not isNext(source, first.end, "?//"):
+        return Ok(Patterns([first.pattern], first.end))
+    rest = try patternsAt(source, tokenAt(source.text, first.end).end, depth - 1)
+    return Ok(Patterns([first.pattern] + rest.choices, rest.end))
+
+fn patternAt(source: Source, at: int, from: Filter, depth: int) -> Result[Matched, Problem]:
+    decreases depth, 12
+    token = tokenAt(source.text, at)
+    if depth <= 0:
+        return Err(TooDeep(token.start))
+    part = hidden(token.start)
+    whole = Step(part, from)
+    if token.kind is Binding:
+        name = textOf(source.text, token.start + 1, token.end)
+        return Ok(Matched(Pattern([whole], [Step(name, Variable(part))]), token.end))
+    if isSign(source, token, "["):
+        found = try itemsFrom(source, token.end, Variable(part), [], depth - 1)
+        steps = [whole] + stepsOf(lastFirst(found.choices))
+        return Ok(Matched(Pattern(steps, namesOf(found.choices)), found.end))
+    if isSign(source, token, "{"):
+        found = try fieldsFrom(source, token.end, Variable(part), [], depth - 1)
+        steps = [whole] + stepsOf(found.choices)
+        return Ok(Matched(Pattern(steps, namesOf(lastFirst(found.choices))), found.end))
+    return Err(Unexpected(token.start))
+
+fn hidden(at: int) -> string:
+    return f"*{at}"
+
+fn lastFirst(parts: List[Pattern]) -> List[Pattern]:
+    return [parts[len(parts) - 1 - i] for i in range(len(parts))]
+
+fn stepsOf(parts: List[Pattern]) -> List[Step]:
+    decreases len(parts)
+    if len(parts) == 0:
+        return []
+    last = len(parts) - 1
+    return stepsOf(parts[:last]) + parts[last].steps
+
+fn itemsFrom(
+    source: Source, at: int, from: Filter, before: List[Pattern], depth: int
+) -> Result[Patterns, Problem]:
+    decreases depth, 12
+    if depth <= 0:
+        return Err(TooDeep(at))
+    place = numberConstant(f64(len(before)))
+    item = try patternAt(source, at, Binary(Index, from, place), depth - 1)
+    items = before + [item.pattern]
+    if isNext(source, item.end, ","):
+        return itemsFrom(source, tokenAt(source.text, item.end).end, from, items, depth - 1)
+    return Ok(Patterns(items, try expect(source, item.end, "]")))
+
+fn numberConstant(size: f64) -> Filter:
+    return Constant(value.Number(size))
+
+fn patternsJoined(first: Pattern, second: Pattern) -> Pattern:
+    return Pattern(first.steps + second.steps, first.names + second.names)
+
+fn fieldsFrom(
+    source: Source, at: int, from: Filter, before: List[Pattern], depth: int
+) -> Result[Patterns, Problem]:
+    decreases depth, 12
+    if depth <= 0:
+        return Err(TooDeep(at))
+    field = try fieldAt(source, tokenAt(source.text, at), from, depth - 1)
+    fields = before + [field.pattern]
+    if isNext(source, field.end, ","):
+        return fieldsFrom(source, tokenAt(source.text, field.end).end, from, fields, depth - 1)
+    return Ok(Patterns(fields, try expect(source, field.end, "}")))
+
+fn fieldAt(source: Source, token: Token, from: Filter, depth: int) -> Result[Matched, Problem]:
+    decreases depth, 12
+    if depth <= 0:
+        return Err(TooDeep(token.start))
+    part = hidden(token.start)
+    if token.kind is Binding:
+        name = textOf(source.text, token.start + 1, token.end)
+        value = Step(part, Binary(Index, from, textConstant(name)))
+        before = Pattern([value], [Step(name, Variable(part))])
+        if not isNext(source, token.end, ":"):
+            return Ok(Matched(before, token.end))
+        next = tokenAt(source.text, token.end).end
+        rest = try patternAt(source, next, Variable(part), depth - 1)
+        return Ok(Matched(patternsJoined(before, rest.pattern), rest.end))
+    key = try keyAt(source, token, depth - 1)
+    before = Pattern([Step(part, Pipe(from, key.filter))], [])
+    next = try expect(source, key.end, ":")
+    rest = try patternAt(source, next, Binary(Index, from, Variable(part)), depth - 1)
+    return Ok(Matched(patternsJoined(before, rest.pattern), rest.end))
+
+fn knowing(source: Source, choices: List[Pattern]) -> Source:
+    return Source(source.text, source.variables + [step.name for step in namesOf(choices)])
+
+fn namesOf(choices: List[Pattern]) -> List[Step]:
+    decreases len(choices)
+    if len(choices) == 0:
+        return []
+    last = len(choices) - 1
+    return namesOf(choices[:last]) + choices[last].names
+
+fn matched(source: Filter, choices: List[Pattern], body: Filter) -> Filter:
+    simple = simpleName(choices)
+    if simple is Some:
+        return Bind(source, simple.value, body)
+    chosen = firstMatching(choices, 0, body)
+    whole = chosen if len(choices) == 1 else Bind(Identity, "*input", chosen)
+    return Bind(source, "*value", whole)
+
+fn simpleName(choices: List[Pattern]) -> Option[string]:
+    if len(choices) != 1 or len(choices[0].steps) != 1 or len(choices[0].names) != 1:
+        return None
+    return Some(choices[0].names[0].name)
+
+fn firstMatching(choices: List[Pattern], i: int, body: Filter) -> Filter:
+    decreases len(choices) - i
+    if i < 0 or i >= len(choices):
+        return Nothing
+    pattern = choices[i]
+    inner = stepsThen(pattern.steps + pattern.names, body)
+    if len(choices) == 1:
+        return inner
+    absent = [Step(step.name, Constant(value.Null)) for step in namesOf(choices)]
+    whole = stepsThen(absent, inner)
+    if i == len(choices) - 1:
+        return whole
+    return Try(whole, Pipe(Variable("*input"), firstMatching(choices, i + 1, body)))
+
+fn stepsThen(steps: List[Step], body: Filter) -> Filter:
+    decreases len(steps)
+    if len(steps) == 0:
+        return body
+    last = steps[len(steps) - 1]
+    return stepsThen(steps[:len(steps) - 1], Bind(last.from, last.name, body))
+
+law patternsBindEachName():
+    one = Constant(value.Null)
+    ensure simpleName([Pattern([Step("*1", Variable("*value"))], [Step("x", Variable("*1"))])])
+        == Some("x")
+    ensure stepsThen([Step("a", one), Step("b", Identity)], Nothing)
+        == Bind(one, "a", Bind(Identity, "b", Nothing))
+    ensure parse("null as [] | null", []) == Err(Unexpected(9))
 
 fn termAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 0
@@ -351,22 +502,53 @@ fn foldAt(source: Source, word: string, at: int, depth: int) -> Result[Parsed, P
     if depth <= 0:
         return Err(TooDeep(at))
     first = try operationAt(source, at, 0, depth - 1)
-    name = tokenAt(source.text, try expect(source, first.end, "as"))
-    if name.kind is not Binding:
-        return Err(Unexpected(name.start))
-    start = try pipeAt(source, try expect(source, name.end, "("), depth - 1)
-    bound = textOf(source.text, name.start + 1, name.end)
-    inner = Source(source.text, source.variables + [bound])
+    chosen = try patternsAt(source, try expect(source, first.end, "as"), depth - 1)
+    start = try pipeAt(source, try expect(source, chosen.end, "("), depth - 1)
+    inner = knowing(source, chosen.choices)
     update = try pipeAt(inner, try expect(source, start.end, ";"), depth - 1)
     if word == "reduce":
         end = try expect(source, update.end, ")")
-        return Ok(Parsed(Reduce(first.filter, bound, start.filter, update.filter), end))
+        return Ok(Parsed(reduceOf(first.filter, chosen.choices, start.filter, update.filter), end))
     if not isNext(source, update.end, ";"):
-        whole = Foreach(first.filter, bound, start.filter, update.filter, Identity)
-        return Ok(Parsed(whole, try expect(source, update.end, ")")))
+        end = try expect(source, update.end, ")")
+        whole = eachOf(first.filter, chosen.choices, start.filter, update.filter, Identity)
+        return Ok(Parsed(whole, end))
     extract = try pipeAt(inner, tokenAt(source.text, update.end).end, depth - 1)
-    whole = Foreach(first.filter, bound, start.filter, update.filter, extract.filter)
-    return Ok(Parsed(whole, try expect(source, extract.end, ")")))
+    end = try expect(source, extract.end, ")")
+    whole = eachOf(first.filter, chosen.choices, start.filter, update.filter, extract.filter)
+    return Ok(Parsed(whole, end))
+
+fn reduceOf(source: Filter, choices: List[Pattern], start: Filter, update: Filter) -> Filter:
+    simple = simpleName(choices)
+    if simple is Some:
+        return Reduce(source, simple.value, start, update)
+    names = namesOf(choices)
+    rows = matched(source, choices, Collect(rowOf(names)))
+    return Reduce(rows, "*row", start, fromRow(names, update))
+
+fn rowOf(names: List[Step]) -> Filter:
+    decreases len(names)
+    if len(names) == 0:
+        return Nothing
+    last = Variable(names[len(names) - 1].name)
+    return last if len(names) == 1 else Comma(rowOf(names[:len(names) - 1]), last)
+
+fn fromRow(names: List[Step], body: Filter) -> Filter:
+    steps = [
+        Step(names[i].name, Binary(Index, Variable("*row"), numberConstant(f64(i))))
+        for i in range(len(names))
+    ]
+    return stepsThen(steps, body)
+
+fn eachOf(
+    source: Filter, choices: List[Pattern], start: Filter, update: Filter, extract: Filter
+) -> Filter:
+    simple = simpleName(choices)
+    if simple is Some:
+        return Foreach(source, simple.value, start, update, extract)
+    names = namesOf(choices)
+    rows = matched(source, choices, Collect(rowOf(names)))
+    return Foreach(rows, "*row", start, fromRow(names, update), fromRow(names, extract))
 
 fn conditionAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 10
@@ -476,9 +658,6 @@ fn unaryNamed(name: string) -> Option[Unary]:
         case "from_entries": return Some(FromEntries)
         case "error": return Some(Fail)
         case _: return None
-
-fn numberConstant(size: f64) -> Filter:
-    return Constant(value.Number(size))
 
 fn ofType(name: string) -> Filter:
     return select(isOfType(name))
