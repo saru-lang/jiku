@@ -1547,6 +1547,9 @@ fn partAt(items: List[value.Value], i: int) -> n: int:
         return mostPart
     return max(-mostPart, min(f64.trunc(size.value), mostPart))
 
+law numbersArePlaces():
+    ensure partAt([value.Number(-300.0)], 0) == -300
+
 fn partsAt(row: value.Value) -> List[value.Value]:
     return row.items if row is value.Array else []
 
@@ -1635,6 +1638,17 @@ fn localSeconds(zone: value.Value, clock: int) -> int:
     if early + secondsIn(shiftAt(zone, early)) == clock:
         return early
     return late if late + secondsIn(shiftAt(zone, late)) == clock else early
+
+law clocksAreChanged():
+    zone = value.Array(
+        [
+            value.Array([value.Number(-35791394.0), value.Number(-300.0), value.String("EST")]),
+            value.Array([value.Number(28500900.0), value.Number(-240.0), value.String("EDT")]),
+            value.Array([value.Number(28843560.0), value.Number(-300.0), value.String("EST")])
+        ]
+    )
+    ensure localSeconds(zone, 1710037800) == 1710055800
+    ensure localSeconds(zone, 1730597400) == 1730611800
 
 fn secondsIn(shift: Shift) -> n: int:
     ensure -secondsOfDay < n < secondsOfDay

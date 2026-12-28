@@ -31,6 +31,9 @@ impl shiftAt(zone: value.Value, seconds: int) -> Shift:
             return shiftOf(rows[rowAt(rows, seconds, 0, len(rows))])
         case _: return Shift(time.zero, "UTC")
 
+proof numbersArePlaces():
+    pass
+
 impl partsAt(row: value.Value) -> List[value.Value]:
     match row:
         case value.Array(items): return items.list().clone()
@@ -98,6 +101,9 @@ impl formatLocalTime(given: value.Value, how: value.Value) -> Result[value.Value
     if not isInReach(size):
         return failure("error converting number of seconds since epoch to datetime")
     return shownLocal(f64.trunc(size), parts[1], parts[0].text)
+
+proof clocksAreChanged():
+    pass
 
 impl shownFrom(moment: time.Moment, zone: string, layout: bytes, at: int) -> bytes:
     mut out: bytes = ""
