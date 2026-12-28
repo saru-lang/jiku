@@ -109,20 +109,106 @@ lemma joinedInTheMiddle(a: Told, b: Told, ended: Told, first: int, second: int):
 type Answer = Found(value: int) | Finished | Failed(why: int)
 
 fn push(mut work: List[Task], move task: Task):
+    ensure meaningOf(work, len(work)) == joined(meaning(task), meaningOf(old(work), len(old(work))))
+    proof:
+        before = work
     work.push(task)
+    proof:
+        assert work == before + [task]
+        meaningOfLast(before, task)
 
 fn answers(program: Filter, input: int) -> Outcome:
     ensure result == run(program, input)
     mut work = [Run(program.clone(), input, Share(End))]
     mut out: List[int] = []
+    proof:
+        answersStart(program, input)
     while len(work) > 0:
+        invariant followed(Outcome(out, None), meaningOf(work, len(work)).outcome)
+            == run(program, input)
         decreases meaningOf(work, len(work)).steps
+        proof:
+            meaningOfStepsAreNotNegative(work, len(work))
+            rest = work
+            before = meaningOf(rest, len(rest))
         answer = nextOf(mut work)
         match answer:
-            case Found(v): out.push(v)
-            case Finished: return Outcome(out, None)
-            case Failed(why): return Outcome(out, Some(why))
+            case Found(v):
+                proof:
+                    followedFound(out, before, meaningOf(work, len(work)), v)
+                out.push(v)
+            case Finished:
+                proof:
+                    followedEmptyRight(Outcome(out, None))
+                return Outcome(out, None)
+            case Failed(why):
+                proof:
+                    followedFailureRight(out, Some(why))
+                return Outcome(out, Some(why))
+    proof:
+        assert meaningOf(work, len(work)).outcome == Outcome([], None)
+        followedEmptyRight(Outcome(out, None))
     return Outcome(out, None)
+
+lemma eachToldFirstSame(values: List[int], n: int, f: fn(int) -> Told, g: fn(int) -> Told):
+    require 0 <= n <= len(values)
+    require all(f(v) == g(v) for v in values[:n])
+    ensure eachToldFirst(values, n, f) == eachToldFirst(values, n, g)
+    decreases n
+    if n > 0:
+        eachToldFirstSame(values, n - 1, f, g)
+        assert values[n - 1] in values[:n]
+
+lemma eachToldSameFull(from: Told, f: fn(int) -> Told, g: fn(int) -> Told):
+    require all(f(v) == g(v) for v in from.outcome.values)
+    ensure eachTold(from, f) == eachTold(from, g)
+    values = from.outcome.values
+    eachToldFirstSame(values, len(values), f, g)
+
+lemma meaningRunEnd(program: Filter, input: int):
+    ensure meaning(Run(program, input, Share(End))) == eachTold(counted(program, input), single)
+    meaningRun(program, input, Share(End))
+    assert meaning(Run(program, input, Share(End)))
+        == eachTold(counted(program, input), fn(v) = onward(End, v))
+    eachToldSameFull(counted(program, input), fn(v) = onward(End, v), single)
+
+lemma meaningRunRightIs(left: Filter, input: int, given: int, more: Share[Next]):
+    ensure meaning(Run(left, input, Share(RightIs(given, more))))
+        == eachTold(counted(left, input), fn(v) = onward(RightIs(given, more), v))
+    meaningRun(left, input, Share(RightIs(given, more)))
+
+lemma eachToldRightIs(from: Told, right: int, more: Share[Next]):
+    ensure eachTold(from, fn(a) = eachTold(Told(quotient(a, right), 2), fn(v) = onward(more.value, v)))
+        == eachTold(from, fn(a) = after(1, onward(RightIs(right, more), a)))
+    eachToldSameFull(
+        from, fn(a) = eachTold(Told(quotient(a, right), 2), fn(v) = onward(more.value, v)),
+        fn(a) = after(1, onward(RightIs(right, more), a))
+    )
+
+lemma eachToldSingleOutcome(from: Told):
+    ensure eachTold(from, single).outcome == from.outcome
+    eachToldOutcome(from, from.outcome, single, alone)
+    eachAlone(from.outcome)
+
+lemma followedFound(values: List[int], before: Told, after: Told, v: int):
+    require covers(before, after(1, joined(single(v), after)))
+    ensure followed(Outcome(values + [v], None), after.outcome)
+        == followed(Outcome(values, None), before.outcome)
+    assert before.outcome == Outcome([v] + after.outcome.values, after.outcome.failure)
+    assert followed(Outcome(values, None), before.outcome)
+        == Outcome(values + [v] + after.outcome.values, after.outcome.failure)
+    assert followed(Outcome(values + [v], None), after.outcome)
+        == Outcome(values + [v] + after.outcome.values, after.outcome.failure)
+
+lemma answersStart(program: Filter, input: int):
+    ensure followed(Outcome([], None), meaningOf([Run(program, input, Share(End))], 1).outcome)
+        == run(program, input)
+    assert meaningOf([Run(program, input, Share(End))], 1)
+        == meaning(Run(program, input, Share(End)))
+    meaningRunEnd(program, input)
+    eachToldSingleOutcome(counted(program, input))
+    countedOutcome(program, input)
+    followedEmptyLeft(counted(program, input).outcome)
 
 lemma followedEmptyLeft(first: Outcome):
     ensure followed(Outcome([], None), first) == first
@@ -638,6 +724,10 @@ lemma withinIsFewer(work: List[Task], kind: Kind, inner: List[Task], next: Share
         == joined(meaning(work[len(work) - 1]), meaningOf(work, len(work) - 1))
 
 fn start(mut work: List[Task], move program: Filter, input: int, move next: Share[Next]):
+    ensure covers(
+        joined(meaning(Run(program, input, next)), meaningOf(old(work), len(old(work)))),
+        after(1, meaningOf(work, len(work)))
+    )
     match move program:
         case Identity: push(mut work, Give(input, next))
         case Constant(given): push(mut work, Give(given, next))
@@ -654,87 +744,818 @@ fn start(mut work: List[Task], move program: Filter, input: int, move next: Shar
             push(mut work, Within(Guarded(handler), [Run(body, input, Share(End))], next))
 
 fn deliver(mut work: List[Task], given: int, next: Next):
+    require next is not End
+    ensure covers(
+        joined(after(1, onward(next, given)), meaningOf(old(work), len(old(work)))),
+        after(1, meaningOf(work, len(work)))
+    )
     match next:
         case End: pass
-        case PipeTo(second, more): push(mut work, Run(second.clone(), given, more.clone()))
+        case PipeTo(second, more):
+            proof:
+                rest = work
+                assert onward(PipeTo(second, more), given) == meaning(Run(second, given, more))
+            push(mut work, Run(second.clone(), given, more.clone()))
+            proof:
+                assert meaningOf(work, len(work))
+                    == joined(meaning(Run(second, given, more)), meaningOf(rest, len(rest)))
+                coversPushed(
+                    onward(PipeTo(second, more), given), meaning(Run(second, given, more)),
+                    meaningOf(rest, len(rest))
+                )
         case LeftOf(left, input, more):
+            proof:
+                rest = work
             push(mut work, Run(left.clone(), input, Share(RightIs(given, more.clone()))))
+            proof:
+                onwardLeftOfCovers(left, input, more, given)
+                assert meaningOf(work, len(work))
+                    == joined(meaning(Run(left, input, Share(RightIs(given, more)))), meaningOf(rest, len(rest)))
+                coversPushed(
+                    onward(LeftOf(left, input, more), given),
+                    meaning(Run(left, input, Share(RightIs(given, more)))), meaningOf(rest, len(rest))
+                )
         case RightIs(right, more):
             if right <= 0:
+                proof:
+                    rest = work
                 push(mut work, Break(given))
+                proof:
+                    onwardRightIsFails(right, more, given)
+                    assert meaningOf(work, len(work))
+                        == joined(meaning(Break(given)), meaningOf(rest, len(rest)))
+                    coversPushed(
+                        onward(RightIs(right, more), given), meaning(Break(given)),
+                        meaningOf(rest, len(rest))
+                    )
             else:
+                proof:
+                    rest = work
                 push(mut work, Give(given // right, more.clone()))
-
-fn peekInner(work: List[Task]) -> List[Task]:
-    require len(work) > 0 and work[len(work) - 1] is Within
-    ensure meaningOf(result, len(result)).steps < meaningOf(work, len(work)).steps
-    match work[len(work) - 1]:
-        case Within(kind, inner, next):
-            proof:
-                withinIsFewer(work, kind, inner, next)
-            return inner.clone()
-        case _: return []
+                proof:
+                    onwardRightIsGives(right, more, given)
+                    assert meaningOf(work, len(work))
+                        == joined(meaning(Give(given // right, more)), meaningOf(rest, len(rest)))
+                    coversPushed(
+                        onward(RightIs(right, more), given), meaning(Give(given // right, more)),
+                        meaningOf(rest, len(rest))
+                    )
 
 fn step(mut work: List[Task]) -> Answer:
     require len(work) > 0 and work[len(work) - 1] is not Within
-    ensure result is Finished implies covers(meaningOf(old(work), len(old(work))), after(1, meaningOf(work, len(work))))
-    ensure result is Finished implies meaningOf(work, len(work)).steps < meaningOf(old(work), len(old(work))).steps
-    ensure result is Found implies covers(meaningOf(old(work), len(old(work))), after(1, joined(Told(Outcome([result.value], None), 0), meaningOf(work, len(work)))))
-    ensure result is Failed implies meaningOf(old(work), len(old(work))).outcome == Outcome([], Some(result.why))
+    ensure result is Finished implies covers(
+        meaningOf(old(work), len(old(work))), after(1, meaningOf(work, len(work)))
+    )
+    ensure result is Finished implies meaningOf(work, len(work)).steps
+        < meaningOf(old(work), len(old(work))).steps
+    ensure result is Found implies covers(
+        meaningOf(old(work), len(old(work))),
+        after(1, joined(single(result.value), meaningOf(work, len(work))))
+    )
+    ensure result is Failed implies meaningOf(old(work), len(old(work))).outcome
+        == Outcome([], Some(result.why))
+    proof:
+        whole = work
     task = work.pop()
+    proof:
+        meaningOfLast(work, task)
+        assert meaningOf(whole, len(whole)) == joined(meaning(task), meaningOf(work, len(work)))
     match move task:
-        case Break(why): return Failed(why)
+        case Break(why):
+            proof:
+                assert meaningOf(whole, len(whole)) == Told(Outcome([], Some(why)), 0)
+            return Failed(why)
         case Give(given, next):
             if next.value is End:
+                proof:
+                    assert meaning(task) == Told(Outcome([given], None), 1)
+                    assert after(1, joined(single(given), meaningOf(work, len(work))))
+                        == Told(
+                            Outcome(
+                                [given] + meaningOf(work, len(work)).outcome.values,
+                                meaningOf(work, len(work)).outcome.failure
+                            ),
+                            1 + meaningOf(work, len(work)).steps
+                        )
+                    coversIsReflexive(meaningOf(whole, len(whole)))
                 return Found(given)
+            proof:
+                rest = work
+                assert meaning(task) == after(1, onward(next.value, given))
+                assert meaningOf(whole, len(whole))
+                    == joined(after(1, onward(next.value, given)), meaningOf(rest, len(rest)))
             deliver(mut work, given, next.value)
-        case Run(program, input, next): start(mut work, program, input, next)
+            proof:
+                coversIsTransitive(
+                    meaningOf(whole, len(whole)),
+                    joined(after(1, onward(next.value, given)), meaningOf(rest, len(rest))),
+                    after(1, meaningOf(work, len(work)))
+                )
+        case Run(program, input, next):
+            proof:
+                rest = work
+                assert meaningOf(whole, len(whole))
+                    == joined(meaning(Run(program, input, next)), meaningOf(rest, len(rest)))
+            start(mut work, program, input, next)
+            proof:
+                coversIsTransitive(
+                    meaningOf(whole, len(whole)),
+                    joined(meaning(Run(program, input, next)), meaningOf(rest, len(rest))),
+                    after(1, meaningOf(work, len(work)))
+                )
         case Within(_, _, _): pass
     return Finished
 
+lemma meaningGive(given: int, next: Share[Next]):
+    ensure meaning(Give(given, next)) == eachTold(single(given), fn(v) = onward(next.value, v))
+    eachToldSingle(given, fn(v) = onward(next.value, v))
+
+lemma meaningBreak(why: int, step: fn(int) -> Told):
+    ensure meaning(Break(why)) == eachTold(Told(Outcome([], Some(why)), 0), step)
+    eachToldEmpty(Told(Outcome([], Some(why)), 0), step)
+
+lemma eachToldSingle(v: int, step: fn(int) -> Told):
+    ensure eachTold(single(v), step) == after(1, step(v))
+    eachToldOne(0, v, step)
+
 fn inside(
-    mut work: List[Task], move kind: Kind, move inner: List[Task], move held: List[Task],
+    mut work: List[Task], move kind: Kind, ghost before: Told, move held: List[Task],
     move next: Share[Next], move answer: Answer
 ):
     require answer is Found implies covers(
-        meaningOf(inner, len(inner)),
-        after(1, joined(Told(Outcome([answer.value], None), 0), meaningOf(held, len(held))))
+        before, after(1, joined(single(answer.value), meaningOf(held, len(held))))
     )
-    require answer is Finished implies meaningOf(inner, len(inner)).outcome == Outcome([], None)
-    require answer is Failed implies meaningOf(inner, len(inner)).outcome == Outcome([], Some(answer.why))
+    require before.steps >= 0
+    require answer is Finished implies before.outcome == Outcome([], None)
+    require answer is Failed implies before.outcome == Outcome([], Some(answer.why))
+    ensure covers(
+        joined(
+            after(1, eachTold(kindTold(kind, before), fn(v) = onward(next.value, v))),
+            meaningOf(old(work), len(old(work)))
+        ),
+        after(1, meaningOf(work, len(work)))
+    )
     ensure meaningOf(work, len(work)).steps
-        < joined(meaning(Within(kind, inner, next)), meaningOf(old(work), len(old(work)))).steps
+        < joined(
+            after(1, eachTold(kindTold(kind, before), fn(v) = onward(next.value, v))),
+            meaningOf(old(work), len(old(work)))
+        ).steps
     match move (kind, answer):
-        case (Only, Found(v)): push(mut work, Give(v, next))
-        case (Only, Finished): pass
-        case (Only, Failed(why)): push(mut work, Break(why))
-        case (Adding(before), Found(v)):
-            push(mut work, Within(Adding(addCut(before, v)), held, next))
-        case (Adding(before), Finished): push(mut work, Give(before, next))
-        case (Adding(_), Failed(why)): push(mut work, Break(why))
+        case (Only, Found(given)):
+            push(mut work, Give(given, next))
+            proof:
+                eachToldSingle(given, fn(v) = onward(next.value, v))
+                assert meaningOf(work, len(work))
+                    == joined(meaning(Give(given, next)), meaningOf(old(work), len(old(work))))
+                assert meaningOf(work, len(work))
+                    == joined(
+                        eachTold(single(given), fn(v) = onward(next.value, v)),
+                        meaningOf(old(work), len(old(work)))
+                    )
+                insideOnlyFound(
+                    before, meaningOf(held, len(held)), given, next.value,
+                    meaningOf(old(work), len(old(work))), meaningOf(work, len(work))
+                )
+        case (Only, Finished):
+            proof:
+                insideOnlyFinished(before, next.value, meaningOf(old(work), len(old(work))))
+        case (Only, Failed(why)):
+            push(mut work, Break(why))
+            proof:
+                eachToldEmpty(Told(Outcome([], Some(why)), 0), fn(v) = onward(next.value, v))
+                insideOnlyFailed(
+                    before, why, next.value, meaningOf(old(work), len(old(work))),
+                    meaningOf(work, len(work))
+                )
+        case (Adding(before0), Found(v)):
+            push(mut work, Within(Adding(addCut(before0, v)), held, next))
+            proof:
+                insideAddingFound(
+                    before, meaningOf(held, len(held)), v, before0, next.value,
+                    meaningOf(old(work), len(old(work))), meaningOf(work, len(work))
+                )
+        case (Adding(before0), Finished):
+            push(mut work, Give(before0, next))
+            proof:
+                eachToldSingle(before0, fn(v) = onward(next.value, v))
+                insideAddingFinished(
+                    before, before0, next.value, meaningOf(old(work), len(old(work))),
+                    meaningOf(work, len(work))
+                )
+        case (Adding(before0), Failed(why)):
+            push(mut work, Break(why))
+            proof:
+                eachToldEmpty(Told(Outcome([], Some(why)), 0), fn(v) = onward(next.value, v))
+                insideAddingFailed(
+                    before, before0, why, next.value, meaningOf(old(work), len(old(work))),
+                    meaningOf(work, len(work))
+                )
         case (Guarded(handler), Found(v)):
             push(mut work, Within(Guarded(handler), held, next.clone()))
             push(mut work, Give(v, next))
-        case (Guarded(_), Finished): pass
-        case (Guarded(handler), Failed(why)): push(mut work, Run(handler, why, next))
+            proof:
+                eachToldSingle(v, fn(v) = onward(next.value, v))
+                insideGuardedFound(
+                    before, meaningOf(held, len(held)), v, handler, next.value,
+                    meaningOf(old(work), len(old(work))), meaningOf(work, len(work))
+                )
+        case (Guarded(handler), Finished):
+            proof:
+                insideGuardedFinished(
+                    before, handler, next.value, meaningOf(old(work), len(old(work)))
+                )
+        case (Guarded(handler), Failed(why)):
+            push(mut work, Run(handler, why, next))
+            proof:
+                insideGuardedFailed(
+                    before, handler, why, next.value, meaningOf(old(work), len(old(work))),
+                    meaningOf(work, len(work))
+                )
+
+fn descend(mut work: List[Task]) -> Inner:
+    require len(work) > 0 and work[len(work) - 1] is Within
+    ensure joined(meaning(Within(result.kind, result.work, result.next)), meaningOf(work, len(work)))
+        == meaningOf(old(work), len(old(work)))
+    ensure meaningOf(result.work, len(result.work)).steps
+        < meaningOf(old(work), len(old(work))).steps
+    proof:
+        whole = work
+    task = work.pop()
+    proof:
+        meaningOfLast(work, task)
+        assert meaningOf(whole, len(whole)) == joined(meaning(task), meaningOf(work, len(work)))
+    match move task:
+        case Within(kind, inner, next):
+            proof:
+                withinIsFewer(whole, kind, inner, next)
+                assert meaning(Within(kind, inner, next)) == meaning(task)
+                assert joined(meaning(Within(kind, inner, next)), meaningOf(work, len(work))) == meaningOf(old(work), len(old(work)))
+            return Inner(kind, inner, next)
+        case _: return Inner(Only, [], Share(End))
 
 fn nextOf(mut work: List[Task]) -> Answer:
     decreases meaningOf(work, len(work)).steps
-    while len(work) > 0:
-        decreases meaningOf(work, len(work)).steps
-        if work[len(work) - 1] is Within:
-            mut held = peekInner(work)
-            proof:
-                assert meaningOf(held, len(held)).steps < meaningOf(work, len(work)).steps
-            answer = nextOf(mut held)
-            task = work.pop()
-            match move task:
-                case Within(kind, inner, next):
-                    inside(mut work, kind, inner, held, next, answer)
-                case _: pass
-        else:
-            match step(mut work):
-                case Found(v): return Found(v)
-                case Failed(why): return Failed(why)
-                case Finished: pass
-    return Finished
+    ensure result is Found implies covers(
+        meaningOf(old(work), len(old(work))),
+        after(1, joined(single(result.value), meaningOf(work, len(work))))
+    )
+    ensure result is Finished implies meaningOf(old(work), len(old(work))).outcome == Outcome([], None)
+    ensure result is Failed implies meaningOf(old(work), len(old(work))).outcome == Outcome([], Some(result.why))
+    if len(work) == 0:
+        return Finished
+    if work[len(work) - 1] is Within:
+        whole = descend(mut work)
+        mut held = whole.work
+        proof:
+            before = meaningOf(held, len(held))
+            meaningOfStepsAreNotNegative(held, len(held))
+        answer = nextOf(mut held)
+        inside(mut work, whole.kind, before, held, whole.next, answer)
+        return nextOf(mut work)
+    match step(mut work):
+        case Found(v): return Found(v)
+        case Failed(why): return Failed(why)
+        case Finished: pass
+    return nextOf(mut work)
+
+
+lemma sumFoldSplit(values: List[int], n: int, v: int, before: int):
+    require 0 <= n <= len(values)
+    ensure sumFold([v] + values, n + 1, before) == sumFold(values, n, addCut(before, v))
+    decreases n
+    if n == 0:
+        pass
+    else:
+        sumFoldSplit(values, n - 1, v, before)
+        assert ([v] + values)[n] == values[n - 1]
+        assert [v] + values[:n] == ([v] + values)[:n + 1]
+
+lemma eachToldCovers(a: Told, b: Told, step: fn(int) -> Told):
+    require covers(a, b)
+    ensure covers(eachTold(a, step), eachTold(b, step))
+    values = a.outcome.values
+    eachToldFirstOutcome(values, len(values), step, fn(v) = step(v).outcome)
+    joinedOutcome(eachToldFirst(values, len(values), step), failing(a.outcome.failure))
+
+lemma onlyFoundTold(before: Told, held: Told, v: int):
+    require before.steps >= 0
+    require held.steps >= 0
+    require covers(before, after(1, joined(single(v), held)))
+    ensure covers(firstTold(before), single(v))
+    assert before.outcome == Outcome([v] + held.outcome.values, held.outcome.failure)
+    assert firstTold(before)
+        == Told(firstOf(before.outcome), before.steps + 2 * len(before.outcome.values))
+    assert firstOf(before.outcome) == Outcome([v], None)
+    assert single(v) == Told(Outcome([v], None), 0)
+
+lemma onlyFinishedTold(before: Told):
+    require before.steps >= 0
+    require before.outcome == Outcome([], None)
+    ensure covers(firstTold(before), Told(Outcome([], None), 0))
+    assert firstTold(before)
+        == Told(firstOf(before.outcome), before.steps + 2 * len(before.outcome.values))
+
+lemma onlyFailedTold(before: Told, why: int):
+    require before.steps >= 0
+    require before.outcome == Outcome([], Some(why))
+    ensure covers(firstTold(before), Told(Outcome([], Some(why)), 0))
+    assert firstTold(before)
+        == Told(firstOf(before.outcome), before.steps + 2 * len(before.outcome.values))
+
+lemma addingFoundTold(before: Told, held: Told, v: int, before0: int):
+    require before.steps >= 0
+    require held.steps >= 0
+    require covers(before, after(1, joined(single(v), held)))
+    ensure covers(sumTold(before, before0), after(1, sumTold(held, addCut(before0, v))))
+    assert before.outcome == Outcome([v] + held.outcome.values, held.outcome.failure)
+    assert sumTold(before, before0)
+        == Told(sumOf(before.outcome, before0), before.steps + 2 * len(before.outcome.values))
+    assert sumTold(held, addCut(before0, v))
+        == Told(sumOf(held.outcome, addCut(before0, v)), held.steps + 2 * len(held.outcome.values))
+    sumFoldSplit(held.outcome.values, len(held.outcome.values), v, before0)
+    assert sumOf(before.outcome, before0) == sumOf(held.outcome, addCut(before0, v))
+
+lemma addingFinishedTold(before: Told, before0: int):
+    require before.steps >= 0
+    require before.outcome == Outcome([], None)
+    ensure covers(sumTold(before, before0), single(before0))
+    assert sumTold(before, before0)
+        == Told(sumOf(before.outcome, before0), before.steps + 2 * len(before.outcome.values))
+    assert sumOf(before.outcome, before0) == Outcome([before0], None)
+
+lemma addingFailedTold(before: Told, before0: int, why: int):
+    require before.steps >= 0
+    require before.outcome == Outcome([], Some(why))
+    ensure covers(sumTold(before, before0), Told(Outcome([], Some(why)), 0))
+    assert sumTold(before, before0)
+        == Told(sumOf(before.outcome, before0), before.steps + 2 * len(before.outcome.values))
+
+lemma guardedFinishedTold(before: Told, handler: Filter):
+    require before.steps >= 0
+    require before.outcome == Outcome([], None)
+    ensure covers(triedTold(before, handler), Told(Outcome([], None), 0))
+    assert triedTold(before, handler)
+        == Told(
+            before.outcome, before.steps + 2 * len(before.outcome.values)
+        )
+
+lemma guardedFailedTold(before: Told, handler: Filter, why: int):
+    require before.steps >= 0
+    require before.outcome == Outcome([], Some(why))
+    ensure covers(triedTold(before, handler), counted(handler, why))
+    assert triedTold(before, handler)
+        == joined(
+            Told(Outcome([], None), before.steps + 2 * len(before.outcome.values)),
+            counted(handler, why)
+        )
+
+lemma guardedFoundTold(before: Told, held: Told, v: int, handler: Filter):
+    require before.steps >= 0
+    require held.steps >= 0
+    require covers(before, after(1, joined(single(v), held)))
+    ensure covers(
+        triedTold(before, handler), joined(single(v), after(1, triedTold(held, handler)))
+    )
+    assert before.outcome == Outcome([v] + held.outcome.values, held.outcome.failure)
+
+lemma eachToldEmpty(from: Told, step: fn(int) -> Told):
+    require from.outcome.values == []
+    ensure eachTold(from, step) == Told(Outcome([], from.outcome.failure), from.steps)
+
+lemma insideOnlyFound(before: Told, held: Told, v: int, next: Next, rest: Told, pushed: Told):
+    require before.steps >= 0
+    require held.steps >= 0
+    require covers(before, after(1, joined(single(v), held)))
+    require pushed == joined(eachTold(single(v), fn(v) = onward(next, v)), rest)
+    ensure covers(
+        joined(after(1, eachTold(firstTold(before), fn(v) = onward(next, v))), rest),
+        after(1, pushed)
+    )
+    onlyFoundTold(before, held, v)
+    eachToldCovers(firstTold(before), single(v), fn(v) = onward(next, v))
+    coversAfter(
+        1, eachTold(firstTold(before), fn(v) = onward(next, v)),
+        eachTold(single(v), fn(v) = onward(next, v))
+    )
+    coversJoinedOnLeft(
+        after(1, eachTold(firstTold(before), fn(v) = onward(next, v))),
+        after(1, eachTold(single(v), fn(v) = onward(next, v))), rest
+    )
+    afterMovesOut(1, eachTold(single(v), fn(v) = onward(next, v)), rest)
+    coversIsTransitive(
+        joined(after(1, eachTold(firstTold(before), fn(v) = onward(next, v))), rest),
+        joined(after(1, eachTold(single(v), fn(v) = onward(next, v))), rest),
+        after(1, pushed)
+    )
+
+lemma insideOnlyFinished(before: Told, next: Next, rest: Told):
+    require before.steps >= 0
+    require before.outcome == Outcome([], None)
+    ensure covers(joined(after(1, eachTold(firstTold(before), fn(v) = onward(next, v))), rest), after(1, rest))
+    onlyFinishedTold(before)
+    eachToldEmpty(firstTold(before), fn(v) = onward(next, v))
+    eachToldCovers(firstTold(before), Told(Outcome([], None), 0), fn(v) = onward(next, v))
+    coversAfter(
+        1, eachTold(firstTold(before), fn(v) = onward(next, v)),
+        eachTold(Told(Outcome([], None), 0), fn(v) = onward(next, v))
+    )
+    eachToldEmpty(Told(Outcome([], None), 0), fn(v) = onward(next, v))
+    coversJoinedOnLeft(
+        after(1, eachTold(firstTold(before), fn(v) = onward(next, v))),
+        after(1, Told(Outcome([], None), 0)), rest
+    )
+    assert after(1, Told(Outcome([], None), 0)) == Told(Outcome([], None), 1)
+    assert joined(Told(Outcome([], None), 1), rest) == Told(rest.outcome, 1 + rest.steps)
+    assert after(1, rest) == Told(rest.outcome, 1 + rest.steps)
+
+lemma insideOnlyFailed(before: Told, why: int, next: Next, rest: Told, pushed: Told):
+    require before.steps >= 0
+    require before.outcome == Outcome([], Some(why))
+    require pushed == joined(
+        eachTold(Told(Outcome([], Some(why)), 0), fn(v) = onward(next, v)), rest
+    )
+    ensure covers(
+        joined(after(1, eachTold(firstTold(before), fn(v) = onward(next, v))), rest),
+        after(1, pushed)
+    )
+    onlyFailedTold(before, why)
+    eachToldCovers(firstTold(before), Told(Outcome([], Some(why)), 0), fn(v) = onward(next, v))
+    coversAfter(
+        1, eachTold(firstTold(before), fn(v) = onward(next, v)),
+        eachTold(Told(Outcome([], Some(why)), 0), fn(v) = onward(next, v))
+    )
+    eachToldEmpty(Told(Outcome([], Some(why)), 0), fn(v) = onward(next, v))
+    assert eachTold(Told(Outcome([], Some(why)), 0), fn(v) = onward(next, v))
+        == Told(Outcome([], Some(why)), 0)
+    coversJoinedOnLeft(
+        after(1, eachTold(firstTold(before), fn(v) = onward(next, v))),
+        after(1, Told(Outcome([], Some(why)), 0)), rest
+    )
+    assert after(1, Told(Outcome([], Some(why)), 0)) == Told(Outcome([], Some(why)), 1)
+    assert joined(Told(Outcome([], Some(why)), 1), rest) == Told(Outcome([], Some(why)), 1)
+    assert pushed == Told(Outcome([], Some(why)), 0)
+    assert after(1, pushed) == Told(Outcome([], Some(why)), 1)
+
+lemma insideAddingFound(
+    before: Told, held: Told, v: int, before0: int, next: Next, rest: Told, pushed: Told
+):
+    require before.steps >= 0
+    require held.steps >= 0
+    require covers(before, after(1, joined(single(v), held)))
+    require pushed == joined(
+        after(1, eachTold(sumTold(held, addCut(before0, v)), fn(v) = onward(next, v))), rest
+    )
+    ensure covers(
+        joined(after(1, eachTold(sumTold(before, before0), fn(v) = onward(next, v))), rest),
+        after(1, pushed)
+    )
+    addingFoundTold(before, held, v, before0)
+    eachToldCovers(
+        sumTold(before, before0), after(1, sumTold(held, addCut(before0, v))),
+        fn(v) = onward(next, v)
+    )
+    eachToldAfter(1, sumTold(held, addCut(before0, v)), fn(v) = onward(next, v))
+    coversAfter(
+        1, eachTold(sumTold(before, before0), fn(v) = onward(next, v)),
+        after(1, eachTold(sumTold(held, addCut(before0, v)), fn(v) = onward(next, v)))
+    )
+    coversJoinedOnLeft(
+        after(1, eachTold(sumTold(before, before0), fn(v) = onward(next, v))),
+        after(
+            1, after(1, eachTold(sumTold(held, addCut(before0, v)), fn(v) = onward(next, v)))
+        ),
+        rest
+    )
+    afterMovesOut(
+        1, after(1, eachTold(sumTold(held, addCut(before0, v)), fn(v) = onward(next, v))), rest
+    )
+    assert joined(
+        after(
+            1, after(1, eachTold(sumTold(held, addCut(before0, v)), fn(v) = onward(next, v)))
+        ),
+        rest
+    ) == after(
+        1,
+        joined(
+            after(1, eachTold(sumTold(held, addCut(before0, v)), fn(v) = onward(next, v))), rest
+        )
+    )
+    coversIsTransitive(
+        joined(after(1, eachTold(sumTold(before, before0), fn(v) = onward(next, v))), rest),
+        joined(
+            after(
+                1, after(1, eachTold(sumTold(held, addCut(before0, v)), fn(v) = onward(next, v)))
+            ),
+            rest
+        ),
+        after(1, pushed)
+    )
+
+lemma insideAddingFinished(before: Told, before0: int, next: Next, rest: Told, pushed: Told):
+    require before.steps >= 0
+    require before.outcome == Outcome([], None)
+    require pushed == joined(eachTold(single(before0), fn(v) = onward(next, v)), rest)
+    ensure covers(
+        joined(after(1, eachTold(sumTold(before, before0), fn(v) = onward(next, v))), rest),
+        after(1, pushed)
+    )
+    addingFinishedTold(before, before0)
+    eachToldCovers(sumTold(before, before0), single(before0), fn(v) = onward(next, v))
+    coversAfter(
+        1, eachTold(sumTold(before, before0), fn(v) = onward(next, v)),
+        eachTold(single(before0), fn(v) = onward(next, v))
+    )
+    coversJoinedOnLeft(
+        after(1, eachTold(sumTold(before, before0), fn(v) = onward(next, v))),
+        after(1, eachTold(single(before0), fn(v) = onward(next, v))), rest
+    )
+    afterMovesOut(1, eachTold(single(before0), fn(v) = onward(next, v)), rest)
+    coversIsTransitive(
+        joined(after(1, eachTold(sumTold(before, before0), fn(v) = onward(next, v))), rest),
+        joined(after(1, eachTold(single(before0), fn(v) = onward(next, v))), rest),
+        after(1, pushed)
+    )
+
+lemma insideAddingFailed(
+    before: Told, before0: int, why: int, next: Next, rest: Told, pushed: Told
+):
+    require before.steps >= 0
+    require before.outcome == Outcome([], Some(why))
+    require pushed == joined(
+        eachTold(Told(Outcome([], Some(why)), 0), fn(v) = onward(next, v)), rest
+    )
+    ensure covers(
+        joined(after(1, eachTold(sumTold(before, before0), fn(v) = onward(next, v))), rest),
+        after(1, pushed)
+    )
+    addingFailedTold(before, before0, why)
+    eachToldCovers(
+        sumTold(before, before0), Told(Outcome([], Some(why)), 0), fn(v) = onward(next, v)
+    )
+    coversAfter(
+        1, eachTold(sumTold(before, before0), fn(v) = onward(next, v)),
+        eachTold(Told(Outcome([], Some(why)), 0), fn(v) = onward(next, v))
+    )
+    eachToldEmpty(Told(Outcome([], Some(why)), 0), fn(v) = onward(next, v))
+    assert eachTold(Told(Outcome([], Some(why)), 0), fn(v) = onward(next, v))
+        == Told(Outcome([], Some(why)), 0)
+    coversJoinedOnLeft(
+        after(1, eachTold(sumTold(before, before0), fn(v) = onward(next, v))),
+        after(1, Told(Outcome([], Some(why)), 0)), rest
+    )
+    assert after(1, Told(Outcome([], Some(why)), 0)) == Told(Outcome([], Some(why)), 1)
+    assert joined(Told(Outcome([], Some(why)), 1), rest) == Told(Outcome([], Some(why)), 1)
+    assert pushed == Told(Outcome([], Some(why)), 0)
+    assert after(1, pushed) == Told(Outcome([], Some(why)), 1)
+
+lemma insideGuardedFound(
+    before: Told, held: Told, v: int, handler: Filter, next: Next, rest: Told, pushed: Told
+):
+    require before.steps >= 0
+    require held.steps >= 0
+    require covers(before, after(1, joined(single(v), held)))
+    require pushed == joined(
+        eachTold(single(v), fn(v) = onward(next, v)),
+        joined(after(1, eachTold(triedTold(held, handler), fn(v) = onward(next, v))), rest)
+    )
+    ensure covers(
+        joined(after(1, eachTold(triedTold(before, handler), fn(v) = onward(next, v))), rest),
+        after(1, pushed)
+    )
+    guardedFoundTold(before, held, v, handler)
+    eachToldCovers(
+        triedTold(before, handler), joined(single(v), after(1, triedTold(held, handler))),
+        fn(v) = onward(next, v)
+    )
+    eachOfJoined(single(v), after(1, triedTold(held, handler)), fn(v) = onward(next, v))
+    eachToldAfter(1, triedTold(held, handler), fn(v) = onward(next, v))
+    coversIsTransitive(
+        eachTold(triedTold(before, handler), fn(v) = onward(next, v)),
+        eachTold(joined(single(v), after(1, triedTold(held, handler))), fn(v) = onward(next, v)),
+        joined(
+            eachTold(single(v), fn(v) = onward(next, v)),
+            after(1, eachTold(triedTold(held, handler), fn(v) = onward(next, v)))
+        )
+    )
+    coversAfter(
+        1, eachTold(triedTold(before, handler), fn(v) = onward(next, v)),
+        joined(
+            eachTold(single(v), fn(v) = onward(next, v)),
+            after(1, eachTold(triedTold(held, handler), fn(v) = onward(next, v)))
+        )
+    )
+    coversJoinedOnLeft(
+        after(1, eachTold(triedTold(before, handler), fn(v) = onward(next, v))),
+        after(
+            1,
+            joined(
+                eachTold(single(v), fn(v) = onward(next, v)),
+                after(1, eachTold(triedTold(held, handler), fn(v) = onward(next, v)))
+            )
+        ),
+        rest
+    )
+    afterMovesOut(
+        1,
+        joined(
+            eachTold(single(v), fn(v) = onward(next, v)),
+            after(1, eachTold(triedTold(held, handler), fn(v) = onward(next, v)))
+        ),
+        rest
+    )
+    joinedIsAssociative(
+        eachTold(single(v), fn(v) = onward(next, v)),
+        after(1, eachTold(triedTold(held, handler), fn(v) = onward(next, v))), rest
+    )
+    coversIsTransitive(
+        joined(after(1, eachTold(triedTold(before, handler), fn(v) = onward(next, v))), rest),
+        joined(
+            after(
+                1,
+                joined(
+                    eachTold(single(v), fn(v) = onward(next, v)),
+                    after(1, eachTold(triedTold(held, handler), fn(v) = onward(next, v)))
+                )
+            ),
+            rest
+        ),
+        after(1, pushed)
+    )
+
+lemma insideGuardedFinished(before: Told, handler: Filter, next: Next, rest: Told):
+    require before.steps >= 0
+    require before.outcome == Outcome([], None)
+    ensure covers(
+        joined(after(1, eachTold(triedTold(before, handler), fn(v) = onward(next, v))), rest),
+        after(1, rest)
+    )
+    guardedFinishedTold(before, handler)
+    eachToldCovers(
+        triedTold(before, handler), Told(Outcome([], None), 0), fn(v) = onward(next, v)
+    )
+    coversAfter(
+        1, eachTold(triedTold(before, handler), fn(v) = onward(next, v)),
+        eachTold(Told(Outcome([], None), 0), fn(v) = onward(next, v))
+    )
+    eachToldEmpty(Told(Outcome([], None), 0), fn(v) = onward(next, v))
+    coversJoinedOnLeft(
+        after(1, eachTold(triedTold(before, handler), fn(v) = onward(next, v))),
+        after(1, Told(Outcome([], None), 0)), rest
+    )
+    assert after(1, Told(Outcome([], None), 0)) == Told(Outcome([], None), 1)
+    assert joined(Told(Outcome([], None), 1), rest) == Told(rest.outcome, 1 + rest.steps)
+    assert after(1, rest) == Told(rest.outcome, 1 + rest.steps)
+
+lemma insideGuardedFailed(
+    before: Told, handler: Filter, why: int, next: Next, rest: Told, pushed: Told
+):
+    require before.steps >= 0
+    require before.outcome == Outcome([], Some(why))
+    require pushed == joined(eachTold(counted(handler, why), fn(v) = onward(next, v)), rest)
+    ensure covers(
+        joined(after(1, eachTold(triedTold(before, handler), fn(v) = onward(next, v))), rest),
+        after(1, pushed)
+    )
+    guardedFailedTold(before, handler, why)
+    eachToldCovers(triedTold(before, handler), counted(handler, why), fn(v) = onward(next, v))
+    coversAfter(
+        1, eachTold(triedTold(before, handler), fn(v) = onward(next, v)),
+        eachTold(counted(handler, why), fn(v) = onward(next, v))
+    )
+    coversJoinedOnLeft(
+        after(1, eachTold(triedTold(before, handler), fn(v) = onward(next, v))),
+        after(1, eachTold(counted(handler, why), fn(v) = onward(next, v))), rest
+    )
+    afterMovesOut(1, eachTold(counted(handler, why), fn(v) = onward(next, v)), rest)
+    coversIsTransitive(
+        joined(after(1, eachTold(triedTold(before, handler), fn(v) = onward(next, v))), rest),
+        joined(after(1, eachTold(counted(handler, why), fn(v) = onward(next, v))), rest),
+        after(1, pushed)
+    )
+
+lemma meaningOfPrefix(first: List[Task], second: List[Task], n: int):
+    require 0 <= n <= len(first) and n <= len(second)
+    require first[:n] == second[:n]
+    ensure meaningOf(first, n) == meaningOf(second, n)
+    decreases n
+    if n > 0:
+        assert first[:n][n - 1] == second[:n][n - 1]
+        assert first[:n - 1] == first[:n][:n - 1] and second[:n - 1] == second[:n][:n - 1]
+        meaningOfPrefix(first, second, n - 1)
+
+lemma meaningOfLast(rest: List[Task], task: Task):
+    ensure meaningOf(rest + [task], len(rest) + 1) == joined(meaning(task), meaningOf(rest, len(rest)))
+    assert (rest + [task])[:len(rest)] == rest
+    meaningOfPrefix(rest + [task], rest, len(rest))
+
+lemma probeGive(next: Share[Next], given: int):
+    ensure meaning(Give(given, next)) == eachTold(single(given), fn(v) = onward(next.value, v))
+    meaningGive(given, next)
+
+lemma probeGive2(next: Share[Next], given: int):
+    ensure meaning(Give(given, next)) == eachTold(single(given), fn(v) = onward(next.value, v))
+    eachToldSingle(given, fn(v) = onward(next.value, v))
+
+lemma coversPushed(more: Told, less: Told, rest: Told):
+    require covers(more, less)
+    ensure covers(joined(after(1, more), rest), after(1, joined(less, rest)))
+    coversAfter(1, more, less)
+    coversJoinedOnLeft(after(1, more), after(1, less), rest)
+    afterMovesOut(1, less, rest)
+    coversIsTransitive(
+        joined(after(1, more), rest), joined(after(1, less), rest), after(1, joined(less, rest))
+    )
+
+lemma eachToldFirstOneAfter(values: List[int], n: int, next: Next):
+    require 0 <= n <= len(values)
+    ensure covers(
+        eachToldFirst(values, n, fn(v) = after(1, onward(next, v))),
+        eachToldFirst(values, n, fn(v) = onward(next, v))
+    )
+    decreases n
+    if n == 0:
+        pass
+    else:
+        eachToldFirstOneAfter(values, n - 1, next)
+        afterStepsCovers(2, 1, onward(next, values[n - 1]))
+        assert after(1, after(1, onward(next, values[n - 1])))
+            == after(2, onward(next, values[n - 1]))
+        coversJoined(
+            eachToldFirst(values, n - 1, fn(v) = after(1, onward(next, v))),
+            eachToldFirst(values, n - 1, fn(v) = onward(next, v)),
+            after(2, onward(next, values[n - 1])), after(1, onward(next, values[n - 1]))
+        )
+
+lemma eachToldOneAfter(from: Told, next: Next):
+    ensure covers(
+        eachTold(from, fn(v) = after(1, onward(next, v))),
+        eachTold(from, fn(v) = onward(next, v))
+    )
+    values = from.outcome.values
+    eachToldFirstOneAfter(values, len(values), next)
+    coversAfter(
+        from.steps, eachToldFirst(values, len(values), fn(v) = after(1, onward(next, v))),
+        eachToldFirst(values, len(values), fn(v) = onward(next, v))
+    )
+    coversJoinedOnLeft(
+        after(from.steps, eachToldFirst(values, len(values), fn(v) = after(1, onward(next, v)))),
+        after(from.steps, eachToldFirst(values, len(values), fn(v) = onward(next, v))),
+        failing(from.outcome.failure)
+    )
+
+lemma onwardLeftOfCovers(left: Filter, input: int, more: Share[Next], given: int):
+    ensure covers(
+        onward(LeftOf(left, input, more), given),
+        meaning(Run(left, input, Share(RightIs(given, more))))
+    )
+    assert onward(LeftOf(left, input, more), given)
+        == eachTold(quotients(counted(left, input), given), fn(v) = onward(more.value, v))
+    assert quotients(counted(left, input), given)
+        == eachTold(counted(left, input), fn(a) = Told(quotient(a, given), 2))
+    eachOfEach(
+        counted(left, input), fn(a) = Told(quotient(a, given), 2),
+        fn(v) = onward(more.value, v)
+    )
+    meaningRunRightIs(left, input, given, more)
+    eachToldRightIs(counted(left, input), given, more)
+    eachToldOneAfter(counted(left, input), RightIs(given, more))
+    coversIsTransitive(
+        onward(LeftOf(left, input, more), given),
+        eachTold(
+            counted(left, input),
+            fn(a) = eachTold(Told(quotient(a, given), 2), fn(v) = onward(more.value, v))
+        ),
+        eachTold(counted(left, input), fn(a) = after(1, onward(RightIs(given, more), a)))
+    )
+    coversIsTransitive(
+        onward(LeftOf(left, input, more), given),
+        eachTold(counted(left, input), fn(a) = after(1, onward(RightIs(given, more), a))),
+        eachTold(counted(left, input), fn(v) = onward(RightIs(given, more), v))
+    )
+
+lemma onwardRightIsFails(right: int, more: Share[Next], given: int):
+    require right <= 0
+    ensure covers(after(1, onward(RightIs(right, more), given)), after(1, meaning(Break(given))))
+    assert onward(RightIs(right, more), given)
+        == eachTold(Told(quotient(given, right), 1), fn(v) = onward(more.value, v))
+    assert quotient(given, right) == Outcome([], Some(given))
+    eachToldEmpty(Told(Outcome([], Some(given)), 1), fn(v) = onward(more.value, v))
+    assert eachTold(Told(Outcome([], Some(given)), 1), fn(v) = onward(more.value, v))
+        == Told(Outcome([], Some(given)), 1)
+
+lemma onwardRightIsGives(right: int, more: Share[Next], given: int):
+    require right > 0
+    ensure covers(
+        after(1, onward(RightIs(right, more), given)), after(1, meaning(Give(given // right, more)))
+    )
+    assert onward(RightIs(right, more), given)
+        == eachTold(Told(quotient(given, right), 1), fn(v) = onward(more.value, v))
+    assert quotient(given, right) == Outcome([given // right], None)
+    eachToldSingle(given // right, fn(v) = onward(more.value, v))
+    assert eachTold(Told(Outcome([given // right], None), 1), fn(v) = onward(more.value, v))
+        == after(2, onward(more.value, given // right))
+    assert meaning(Give(given // right, more)) == after(1, onward(more.value, given // right))
+
+lemma meaningRun(program: Filter, input: int, next: Share[Next]):
+    ensure meaning(Run(program, input, next))
+        == eachTold(counted(program, input), fn(v) = onward(next.value, v))

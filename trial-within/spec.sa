@@ -19,6 +19,8 @@ type Next = End
 
 type Kind = Only | Adding(before: int) | Guarded(handler: Filter)
 
+type Inner(kind: Kind, work: List[Task], next: Share[Next])
+
 type Task = Run(program: Filter, input: int, next: Share[Next])
     | Give(value: int, next: Share[Next])
     | Break(why: int)
