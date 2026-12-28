@@ -10,7 +10,6 @@ What no promise can say is that jq does the same. `tests/compare.py` runs both o
 
 ## What is easily broken
 
-- `value.Value` has its members in a list, so finding one takes time in proportion to how many there are. A `Map` can hold them since Saru 0.4.2 (saru-lang/jiku#4).
 - Arrays and objects are in a `Share` (`value/items.sa`). One with a single owner is changed in place, and any other is copied by the first change. So a clone that is still alive while a value changes makes a `reduce` take quadratic time, and no proof shows it. `reduce range(100000) as $i ([]; . + [$i])` takes a few hundredths of a second when all is well.
 - `saru check` finds the proof of a function too long when much is known at once. A part with a name and a promise of its own helps, as `withPartChanged` in `functions/paths.sa`.
 - The spec is written for the proof, and following it literally takes quadratic time in many places. The `impl` is where a function is fast, so measure with `tests/measure.sh` after a change.
