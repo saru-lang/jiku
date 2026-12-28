@@ -14,6 +14,18 @@ What no promise can say is that jq does the same. `tests/jq.sa` runs both on `te
 - `saru check` finds the proof of a function too long when much is known at once. A part with a name and a promise of its own helps, as `withPartChanged` in `functions/paths.sa`.
 - The spec is written for the proof, and following it literally takes quadratic time in many places. The `impl` is where a function is fast, so run `tests/cost.py` after a change, with the jiku before it as `--jq`.
 
+## Release
+
+A tag such as `v0.4.4` makes a draft of the release, and compares the programs for Linux with jq. GitHub often has no macOS machine for hours, so the program for macOS is compared here, with the archive of the draft:
+
+```sh
+gh release download v0.4.4 --pattern '*-macos-arm64.tar.gz' --output - | tar -xz jiku
+saru test --strict --program ./jiku .
+gh release edit v0.4.4 --draft=false --latest
+```
+
+The formula in saru-lang/homebrew-tap comes last.
+
 ## Handbook
 
 Types: none
