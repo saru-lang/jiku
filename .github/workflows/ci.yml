@@ -51,7 +51,8 @@ jobs:
           3ae029d4af2f7392aa48fa87670651efc960250c9421acda8933c3661945925f  $RUNNER_TEMP/jaq
           EOF
           chmod +x "$RUNNER_TEMP/jq" "$RUNNER_TEMP/jaq"
-          sudo apt-get install -y -q valgrind
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends valgrind
       - run: saru build -o "$RUNNER_TEMP/jiku" .
       - run: python3 tests/cost.py --jiku "$RUNNER_TEMP/jiku" --jq "$RUNNER_TEMP/jq" --jaq "$RUNNER_TEMP/jaq" | tee "$GITHUB_STEP_SUMMARY"
         shell: bash
