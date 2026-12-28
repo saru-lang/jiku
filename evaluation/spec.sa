@@ -89,7 +89,7 @@ fn run(program: filter.Filter, input: value.Value, variables: Variables) -> Outc
                 case Err(why): return Outcome([], Some(why))
                 case Ok(Changed(whole, dropped)):
                     return outcome(
-                        functions.binary(filter.DeletePaths, whole, value.Array(dropped))
+                        functions.deletePaths(whole, value.Array(dropped))
                     )
         case filter.Pipe(first, _)
                 | filter.And(first, _)

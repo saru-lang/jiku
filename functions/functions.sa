@@ -301,7 +301,7 @@ impl plus(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
                         case _: return calculated(a, b, "added", fn(x, y) = x + y)
 
 pub impl binary(
-    function: filter.Binary, move a: value.Value, move b: value.Value
+    function: filter.Binary, a: value.Value, b: value.Value
 ) -> Result[value.Value, value.Value]:
     match function:
         case filter.Plus: return plus(a, b)
@@ -331,7 +331,7 @@ pub impl binary(
         case filter.MinBy: return leastBy(a, b)
         case filter.MaxBy: return mostBy(a, b)
         case filter.GetPath: return getPath(a, b)
-        case filter.DeletePaths: return deletePaths(a, b)
+        case filter.DeletePaths: return deletePaths(a.clone(), b)
 
 pub impl isTrue(given: value.Value) -> bool:
     match given:

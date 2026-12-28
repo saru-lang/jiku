@@ -540,17 +540,6 @@ law siblingsGoAtOnce():
     keys = [value.Object([value.Member("start", value.Null), value.Member("end", value.Null)])]
     ensure withoutParts(three, keys) == Ok(value.Array([]))
 
-fn firstWrong(keys: List[value.Value], i: int, areNames: bool) -> Option[value.Value]:
-    decreases len(keys) - i
-    if i < 0 or i >= len(keys):
-        return None
-    isRight = match keys[i]:
-        case value.String(_): areNames
-        case value.Number(_) | value.Literal(_): not areNames
-        case value.Object(bounds): not areNames and hasBounds(bounds)
-        case _: false
-    return firstWrong(keys, i + 1, areNames) if isRight else Some(keys[i])
-
 fn isPlaceOf(key: value.Value, i: int, count: int) -> bool:
     match key:
         case value.Object(bounds):
@@ -570,6 +559,17 @@ fn endOf(given: value.Value, count: int) -> at: int:
     ensure 0 <= count implies 0 <= at <= count
     size = toFloat(given)
     return max(count, 0) if size is None else within(whole(f64.ceil(size.value)), count)
+
+fn firstWrong(keys: List[value.Value], i: int, areNames: bool) -> Option[value.Value]:
+    decreases len(keys) - i
+    if i < 0 or i >= len(keys):
+        return None
+    isRight = match keys[i]:
+        case value.String(_): areNames
+        case value.Number(_) | value.Literal(_): not areNames
+        case value.Object(bounds): not areNames and hasBounds(bounds)
+        case _: false
+    return firstWrong(keys, i + 1, areNames) if isRight else Some(keys[i])
 
 fn longest(paths: List[List[value.Value]], n: int) -> int:
     decreases n
