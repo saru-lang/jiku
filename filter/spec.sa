@@ -3,6 +3,7 @@ use std::math
 use value
 
 pub const deepest = 1000
+const mostParameters = 100
 
 const levels = 7
 
@@ -83,6 +84,8 @@ pub type Filter = Identity
     | PathsOf(body: Filter)
     | SetPath(path: Filter, new: Filter)
     | Update(target: Filter, change: Filter)
+    | Define(name: string, parameters: List[string], body: Filter, rest: Filter)
+    | Call(name: string, arguments: List[Filter])
 
 pub type Pair(key: Filter, value: Filter)
 
@@ -197,7 +200,13 @@ type Token(kind: Kind, start: int, end: int)
 
 type Parsed(filter: Filter, end: int)
 
-type Source(text: bytes, variables: List[string])
+type Source(text: bytes, variables: List[string], functions: List[string])
+
+type Parameter(name: string, isValue: bool)
+
+type Parameters(items: List[Parameter], end: int)
+
+type Function(name: string, parameters: List[string], body: Filter, end: int)
 
 type Step(name: string, from: Filter)
 
@@ -210,7 +219,7 @@ type Patterns(choices: List[Pattern], end: int)
 type Operator(sign: string, level: int, function: Option[Binary])
 
 fn parse(text: bytes, variables: List[string]) -> Result[Filter, Problem]:
-    found = try pipeAt(Source(text, variables), 0, deepest)
+    found = try pipeAt(Source(text, variables, []), 0, deepest)
     rest = tokenAt(text, found.end)
     return Ok(found.filter) if rest.kind is End else Err(Unexpected(rest.start))
 
@@ -241,6 +250,8 @@ fn pipeAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
 
 fn boundAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 9
+    if isNext(source, at, "def"):
+        return definedAt(source, tokenAt(source.text, at).end, depth)
     first = try operationAt(source, at, 0, depth)
     if not isNext(source, first.end, "as"):
         return Ok(first)
@@ -251,15 +262,79 @@ fn boundAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
     found = try pipeAt(knowing(source, chosen.choices), body, depth - 1)
     return Ok(Parsed(matched(first.filter, chosen.choices, found.filter), found.end))
 
+fn isNext(source: Source, at: int, word: string) -> bool:
+    return isSign(source, tokenAt(source.text, at), word)
+
+fn definedAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 8
+    if depth <= 0:
+        return Err(TooDeep(at))
+    found = try functionAt(source, at, depth - 1)
+    inner = Source(source.text, source.variables, source.functions + [found.name])
+    rest = try pipeAt(inner, found.end, depth - 1)
+    return Ok(Parsed(Define(found.name, found.parameters, found.body, rest.filter), rest.end))
+
+fn functionAt(source: Source, at: int, depth: int) -> Result[Function, Problem]:
+    decreases depth, 12
+    token = tokenAt(source.text, at)
+    if depth <= 0:
+        return Err(TooDeep(token.start))
+    name = textOf(source.text, token.start, token.end)
+    if token.kind is not Word or name in keywords:
+        return Err(Unexpected(token.start))
+    parameters = try parametersAt(source, token.end)
+    title = titleOf(name, len(parameters.items))
+    names = [titleOf(p.name, 0) for p in parameters.items]
+    values = [p.name for p in parameters.items if p.isValue]
+    known = source.functions + [title] + names
+    inner = Source(source.text, source.variables + values, known)
+    body = try pipeAt(inner, try expect(source, parameters.end, ":"), depth - 1)
+    end = try expect(source, body.end, ";")
+    return Ok(Function(title, names, withValues(parameters.items, body.filter), end))
+
+fn parametersAt(source: Source, at: int) -> Result[Parameters, Problem]:
+    if not isNext(source, at, "("):
+        return Ok(Parameters([], at))
+    return parametersFrom(source, tokenAt(source.text, at).end, [], mostParameters)
+
+fn parametersFrom(
+    source: Source, at: int, before: List[Parameter], left: int
+) -> Result[Parameters, Problem]:
+    decreases left
+    token = tokenAt(source.text, at)
+    if left <= 0:
+        return Err(TooDeep(token.start))
+    isValue = token.kind is Binding
+    name = textOf(source.text, token.start + (1 if isValue else 0), token.end)
+    if not isValue and (token.kind is not Word or name in keywords):
+        return Err(Unexpected(token.start))
+    items = before + [Parameter(name, isValue)]
+    if isNext(source, token.end, ";"):
+        return parametersFrom(source, tokenAt(source.text, token.end).end, items, left - 1)
+    return Ok(Parameters(items, try expect(source, token.end, ")")))
+
+fn titleOf(name: string, count: int) -> string:
+    return f"{name}/{count}"
+
+fn withValues(parameters: List[Parameter], body: Filter) -> Filter:
+    decreases len(parameters)
+    if len(parameters) == 0:
+        return body
+    last = parameters[len(parameters) - 1]
+    bound = Bind(Call(titleOf(last.name, 0), []), last.name, body)
+    return withValues(parameters[:len(parameters) - 1], bound if last.isValue else body)
+
+law functionsAreDefined():
+    ensure parse("def f: null; f", [])
+        == Ok(Define("f/0", [], Constant(value.Null), Call("f/0", [])))
+    ensure withValues([Parameter("a", true)], Identity) == Bind(Call("a/0", []), "a", Identity)
+
 fn operationAt(source: Source, at: int, level: int, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 1 + max(levels - level, 0)
     if level < 0 or level >= levels:
         return termAt(source, at, depth)
     left = try operationAt(source, at, level + 1, depth)
     return afterOperand(source, left, level, depth)
-
-fn isNext(source: Source, at: int, word: string) -> bool:
-    return isSign(source, tokenAt(source.text, at), word)
 
 fn expect(source: Source, at: int, word: string) -> Result[int, Problem]:
     token = tokenAt(source.text, at)
@@ -360,7 +435,8 @@ fn fieldAt(source: Source, token: Token, from: Filter, depth: int) -> Result[Mat
     return Ok(Matched(patternsJoined(before, rest.pattern), rest.end))
 
 fn knowing(source: Source, choices: List[Pattern]) -> Source:
-    return Source(source.text, source.variables + [step.name for step in namesOf(choices)])
+    names = source.variables + [step.name for step in namesOf(choices)]
+    return Source(source.text, names, source.functions)
 
 fn namesOf(choices: List[Pattern]) -> List[Step]:
     decreases len(choices)
@@ -565,7 +641,7 @@ fn wordAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
                 return argumentsFrom(
                     source, token, tokenAt(source.text, token.end).end, [], depth - 1
                 )
-            return called(token, name, [], token.end)
+            return called(source, token, [], token.end, depth - 1)
 
 fn foldAt(source: Source, word: string, at: int, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 11
@@ -651,13 +727,62 @@ fn argumentsFrom(
             source, name, tokenAt(source.text, argument.end).end, arguments, depth - 1
         )
     end = try expect(source, argument.end, ")")
-    return called(name, textOf(source.text, name.start, name.end), arguments, end)
+    return called(source, name, arguments, end, depth - 1)
 
-fn called(token: Token, name: string, arguments: List[Filter], end: int) -> Result[Parsed, Problem]:
+fn called(
+    source: Source, token: Token, arguments: List[Filter], end: int, depth: int
+) -> Result[Parsed, Problem]:
+    decreases depth, 13
+    name = textOf(source.text, token.start, token.end)
+    title = titleOf(name, len(arguments))
+    if title in source.functions:
+        return Ok(Parsed(Call(title, arguments), end))
     found = definition(name, arguments)
-    if found is None:
+    if found is Some:
+        return Ok(Parsed(found.value, end))
+    text = libraryText(title)
+    if text is None:
         return Err(Undefined(token.start, name, len(arguments)))
-    return Ok(Parsed(found.value, end))
+    if depth <= 0:
+        return Err(TooDeep(token.start))
+    library = Source(text.value, [], [])
+    function = try functionAt(library, tokenAt(library.text, 0).end, depth - 1)
+    rest = Call(title, arguments)
+    return Ok(Parsed(Define(title, function.parameters, function.body, rest), end))
+
+fn libraryText(title: string) -> Option[string]:
+    match title:
+        case "recurse/1": return Some("def recurse(f): def r: ., (f | r); r;")
+        case "recurse/2": return Some("def recurse(f; g): def r: ., (f | select(g) | r); r;")
+        case "repeat/1": return Some("def repeat(f): def r: ., (f | r); r;")
+        case "while/2":
+            return Some("def while(c; f): def r: if c then ., (f | r) else empty end; r;")
+        case "until/2": return Some("def until(c; f): def r: if c then . else f | r end; r;")
+        case "walk/1":
+            return Some(
+                "def walk(f): def w: if type == \"object\" then map_values(w) elif type == \"array\" then map(w) else . end | f; w;"
+            )
+        case "combinations/0":
+            return Some(
+                "def combinations: if length == 0 then [] else .[0][] as $x | (.[1:] | combinations) as $w | [$x] + $w end;"
+            )
+        case "combinations/1":
+            return Some("def combinations(n): . as $dot | [range(n)] | map($dot) | combinations;")
+        case "tostream/0":
+            return Some(
+                "def tostream: path(def r: (.[]? | r), .; r) as $p | getpath($p) | reduce path(.[]?) as $q ([$p, .]; [$p + $q]);"
+            )
+        case "fromstream/1":
+            return Some(
+                "def fromstream(f): {x: null, e: false} as $init | foreach f as $i ($init; if .e then $init else . end | if $i | length == 2 then setpath([\"e\"]; $i[0] | length == 0) | setpath([\"x\"] + $i[0]; $i[1]) else setpath([\"e\"]; $i[0] | length == 1) end; if .e then .x else empty end);"
+            )
+        case "truncate_stream/1":
+            return Some(
+                "def truncate_stream(stream): . as $n | null | stream | . as $input | if (.[0] | length) > $n then setpath([0]; .[0][$n:]) else empty end;"
+            )
+        case "finites/0": return Some("def finites: select(isinfinite or isnan | not);")
+        case "normals/0": return Some("def normals: select(isnormal);")
+        case _: return None
 
 fn definition(name: string, arguments: List[Filter]) -> Option[Filter]:
     match len(arguments):

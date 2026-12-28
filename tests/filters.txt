@@ -432,3 +432,45 @@ flatten(nan)
 [13911860366432393,13911860366432392]|unique,.[0]==.[1]
 1.00000000000000001==1,1e1000==1e1001,1e1000>1e999
 {"a":[1,2]}|transpose
+def f: 1; def f: 2; f
+def f: .; def g: f; def f: 2; g
+def f(x): x|x; f([.])
+def f($a;$b): [$a,$b]; [f(1,2;3,4)]
+def f($a): a; f(1,2)
+def f(g): def g: 3; g; f(4)
+def f(x;x): x; f(1;2)
+def f(f): f; f(3)
+1 as $x|def f: $x; 2 as $x|f
+def f(x): def g: x; 5 as $q|g; 7 as $q|f($q)
+def f(x): x as $y|x; 1 as $y|f($y+1)
+def f($x): def g($y): $x+$y; g(10); f(1)
+def f: def g: 3; g; g
+def f(a): a; f
+def f: 1;
+def if: 1; 2
+def f: f; 1
+(def f: 5; f)+1
+def map(f): 7; map(.)
+def f(x): 1; def f: 2; [f,f(0)]
+def fac: if .<2 then 1 else .*(.-1|fac) end; 10|fac
+def f: if .>=5000 then . else .+1|f end; 0|f
+[limit(5;def r: .,(.+1|r); 0|r)],first(def r: .,r; 1|r)
+[def r: .,(if .<3 then .+1|r else empty end); 0|r]
+def f(p): path(p); [f(.a?)]
+def f: .a?; f|=5
+def f(g): .a?|g; [path(f(.b?))]
+path(def r: .,(.[]?|r); r)
+def f: error("x"); try f catch .
+def f(x): try x catch "c"; f(error(1))
+reduce range(3) as $i (0; def f: .+$i; f)
+[1|recurse(.+1;.<4)],[2|recurse(if .<20 then .*. else empty end)]
+[1|while(.<10;.*2)],[1|until(.>5000;.+1)],[limit(5;1|repeat(.*2))]
+walk(if type=="number" then .+1 else . end)
+walk(if type=="object" then keys else . end)
+[1,[2]]|walk(1,2),[walk(empty)]
+[tostream]
+fromstream(tostream)
+[1|truncate_stream([[0],1],[[1,0],2],[[1,0]],[[1]])]
+[[1,2],[3,4]]|[combinations]
+[[0,1]|combinations(2)]
+[1,nan,infinite,0]|map(finites),map(normals)
