@@ -5,10 +5,10 @@ runs:
   steps:
     - shell: bash
       env:
-        VERSION: 0.5.1
-        LINUX_X64: bf06d2500af4438c79a2dee998f4be937726f278cb7bdcd9ce5a3e0dbdf65248
-        LINUX_ARM64: cf72ff36fe63f229815ae150fc2bdc40b6a3764b47ebf423ec623860c8c47cea
-        MACOS_ARM64: 986f8163f910055bee9d37863a807b786ff33e22701fa41b1c7fe33a6694213f
+        VERSION: 0.6.1
+        LINUX_X64: 61719a54180714aa2f24bfb86ec309c71a0b6e0b61933570dc4ab59039dbde61
+        LINUX_ARM64: fc2c5dace48b522e0ee760494ca7c4704a89c875d09c37246d10fc18ab02f2ad
+        MACOS_ARM64: f2e734fbb02a3bdf96ed3b3c14d9573380f8fd77d36efe31501a8b9cec663d5c
       run: |
         case "$RUNNER_OS-$RUNNER_ARCH" in
           Linux-X64) system=linux-x86-64 sum=$LINUX_X64 ;;
@@ -24,5 +24,5 @@ runs:
     - uses: actions/cache@v6
       with:
         path: ~/.cache/saru
-        key: saru-0.5.1-${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/*.sa') }}
-        restore-keys: saru-0.5.1-${{ runner.os }}-${{ github.job }}-
+        key: saru-0.6.1-${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/*.sa') }}
+        restore-keys: saru-0.6.1-${{ runner.os }}-${{ github.job }}-

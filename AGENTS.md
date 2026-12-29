@@ -12,6 +12,7 @@ What no promise can say is that jq does the same. `tests/jq.sa` runs both on `te
 
 - Arrays and objects are in a `Shared` (`value/items.sa`). One with a single owner is changed in place, and any other is copied by the first change. So a clone that is still alive while a value changes makes a `reduce` take quadratic time, and no proof shows it. `tests/cost.py` finds it, for the filters of `tests/costs.txt`: it counts the instructions at a size and at four times that size. A filter that builds something gets a line there.
 - `saru check` finds the proof of a function too long when much is known at once. A part with a name and a promise of its own helps, as `withPartChanged` in `functions/paths.sa`.
+- `saru check` finds most invariants by itself and takes 0.3 to 2 seconds longer for each function where it has to, which its count of steps does not show. So a loop has the invariants that save this time, and an invariant goes only if the check of its function from an empty cache stays as fast.
 - The spec is written for the proof, and following it literally takes quadratic time in many places. The `impl` is where a function is fast, so run `tests/cost.py` after a change, with the jiku before it as `--jq`.
 
 ## Release

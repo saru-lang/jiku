@@ -86,7 +86,6 @@ fn firstPresent(items: List[value.Value], n: int) -> at: int:
     ensure all(items[k] is value.Null for k in range(at))
     mut i = 0
     while i < n and items[i] is value.Null:
-        invariant all(items[k] is value.Null for k in range(i))
         decreases n - i
         i += 1
     return i
@@ -106,16 +105,22 @@ fn sumArraysFrom(items: List[value.Value], n: int, start: int) -> Result[value.V
     match items[start]:
         case value.Array(more):
             collected.append(more.list())
-            assert sumOfFirst(items, start + 1) == Ok(value.Array(collected))
+            proof:
+                sumOfNulls(items, start)
+                assert plus(value.Null, items[start]) == Ok(items[start])
         case _: pass
     mut i = start + 1
     while i < n:
-        invariant sumOfFirst(items, i) == Ok(value.Array(collected))
         invariant i <= n
+        invariant start < i and sumOfFirst(items, i) == Ok(value.Array(collected))
         decreases n - i
+        assert sumOfFirst(items, i + 1) == plus(value.Array(collected), items[i])
         match items[i]:
-            case value.Array(more): collected.append(more.list())
-            case value.Null: pass
+            case value.Array(more):
+                assert plus(value.Array(collected), items[i]) == Ok(value.Array(collected + more))
+                collected.append(more.list())
+            case value.Null:
+                assert plus(value.Array(collected), items[i]) == Ok(value.Array(collected))
             case _:
                 proof:
                     plusOfArrayAndOther(value.Array(collected.clone()), items[i])
@@ -149,16 +154,20 @@ fn sumTextsFrom(items: List[value.Value], n: int, start: int) -> Result[value.Va
             collected.append(text.clone())
             proof:
                 sumOfNulls(items, start)
-            assert sumOfFirst(items, start + 1) == Ok(value.String(collected))
+                assert plus(value.Null, items[start]) == Ok(items[start])
         case _: pass
     mut i = start + 1
     while i < n:
-        invariant sumOfFirst(items, i) == Ok(value.String(collected))
         invariant i <= n
+        invariant start < i and sumOfFirst(items, i) == Ok(value.String(collected))
         decreases n - i
+        assert sumOfFirst(items, i + 1) == plus(value.String(collected), items[i])
         match items[i]:
-            case value.String(text): collected.append(text.clone())
-            case value.Null: pass
+            case value.String(text):
+                assert plus(value.String(collected), items[i]) == Ok(value.String(collected + text))
+                collected.append(text.clone())
+            case value.Null:
+                assert plus(value.String(collected), items[i]) == Ok(value.String(collected))
             case _:
                 proof:
                     plusOfStringAndOther(value.String(collected.clone()), items[i])
@@ -179,8 +188,6 @@ fn sumObjectsFrom(items: List[value.Value], n: int, start: int) -> Result[value.
     require all(items[k] is value.Null for k in range(start))
     require items[start] is value.Object
     ensure result == sumOfFirst(items, n)
-    proof:
-        sumOfNulls(items, start)
     mut total = items[start].clone()
     mut i = start + 1
     while i < n:

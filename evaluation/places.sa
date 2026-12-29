@@ -16,11 +16,11 @@ impl pathsOnly(move found: Places) -> Places:
 impl firstWithoutPath(found: List[Place], i: int) -> int:
     mut at = i
     while 0 <= at and at < len(found) and found[at].isPath:
-        invariant i <= at
-        invariant i <= len(found) implies at <= len(found)
         invariant firstWithoutPath(found, i) == firstWithoutPath(found, at)
         decreases len(found) - at
+        assert firstWithoutPath(found, at) == firstWithoutPath(found, at + 1)
         at += 1
+    assert firstWithoutPath(found, at) == at
     return at
 
 impl places(program: filter.Filter, at: Place, scope: Scope) -> Places:
@@ -111,12 +111,6 @@ lemma branchSame(
         from, fn(v) = places(branchOf(then, otherwise, functions.isTrue(v)), at, scope)
     )
         == placesFor(from, fn(v) = places(then if functions.isTrue(v) else otherwise, at, scope))
-    assert all(
-        places(branchOf(then, otherwise, functions.isTrue(v)), at, scope)
-            == places(then if functions.isTrue(v) else otherwise, at, scope)
-        for v in from.values
-    ):
-        pass
     placesForSame(
         from,
         fn(v) = places(branchOf(then, otherwise, functions.isTrue(v)), at, scope),
@@ -251,16 +245,6 @@ impl partsOf(at: Place) -> Places:
                 invariant out
                     == [Place(at.path + [value.Number(f64(j))], found[j], true) for j in range(i)]
                 decreases count - i
-                proof:
-                    assert [
-                        Place(at.path + [value.Number(f64(j))], found[j], true)
-                        for j in range(i + 1)
-                    ]
-                        == [
-                            Place(at.path + [value.Number(f64(j))], found[j], true)
-                            for j in range(i)
-                        ]
-                            + [Place(at.path + [value.Number(f64(i))], found[i], true)]
                 mut next = at.path.clone()
                 next.push(value.Number(f64(i)))
                 out.push(Place(next, found[i].clone(), true))
@@ -279,22 +263,6 @@ impl partsOf(at: Place) -> Places:
                         for m in found.entries()[:i]
                     ]
                 decreases count - i
-                proof:
-                    assert [
-                        Place(at.path + [value.String(m.key)], m.value, true)
-                        for m in found.entries()[:i + 1]
-                    ]
-                        == [
-                            Place(at.path + [value.String(m.key)], m.value, true)
-                            for m in found.entries()[:i]
-                        ]
-                            + [
-                                Place(
-                                    at.path + [value.String(found.entries()[i].key)],
-                                    found.entries()[i].value,
-                                    true
-                                )
-                            ]
                 entry = found.entries()[i].clone()
                 mut next = at.path.clone()
                 next.push(value.String(entry.key.clone()))
@@ -359,25 +327,6 @@ lemma boundsOfFirstSame(values: List[value.Value], n: int, ends: Outcome):
             n,
             fn(start) = each(ends, fn(end) = one(value.pairOf("start", start, "end", end)))
         )
-    decreases n
-    if n > 0:
-        boundsPairSame(values[n - 1], ends)
-    pass
-
-lemma boundsPairSame(given: value.Value, ends: Outcome):
-    ensure each(
-        ends.clone(), fn(end) = one(value.pairOf("start", given.clone(), "end", end.clone()))
-    )
-        == each(ends, fn(end) = one(value.pairOf("start", given, "end", end)))
-    eachClone(ends, fn(end) = one(value.pairOf("start", given.clone(), "end", end.clone())))
-    boundsPairFirstSame(given, ends.values, len(ends.values))
-
-lemma boundsPairFirstSame(given: value.Value, values: List[value.Value], n: int):
-    require 0 <= n and n <= len(values)
-    ensure eachFirst(
-        values, n, fn(end) = one(value.pairOf("start", given.clone(), "end", end.clone()))
-    )
-        == eachFirst(values, n, fn(end) = one(value.pairOf("start", given, "end", end)))
     decreases n
     pass
 

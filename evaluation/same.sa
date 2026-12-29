@@ -1,10 +1,6 @@
 use filter
 use value
 
-lemma followedIsAssociative(a: Outcome, b: Outcome, c: Outcome):
-    ensure followed(followed(a, b), c) == followed(a, followed(b, c))
-    pass
-
 lemma restFirstIgnoresInputForPipe(
     program: filter.Filter,
     values: List[value.Value],
@@ -18,24 +14,24 @@ lemma restFirstIgnoresInputForPipe(
     ensure restFirst(program, values, n, input, scope)
         == restFirst(program, values, n, other, scope)
     decreases n
+    if n > 0:
+        restFirstIgnoresInputForPipe(program, values, n - 1, input, other, scope)
+        assert rest(program, values[n - 1], input, scope)
+            == rest(program, values[n - 1], other, scope)
+
+lemma followedIsAssociative(a: Outcome, b: Outcome, c: Outcome):
+    ensure followed(followed(a, b), c) == followed(a, followed(b, c))
     pass
 
-lemma turnOfConstant(given: value.Value, input: value.Value, scope: Scope):
-    ensure turn(filter.Constant(given), input, scope) == Done(one(given))
-    pass
+lemma runIsNested(program: filter.Filter, input: value.Value, scope: Scope):
+    require not isChain(program)
+    ensure run(program, input, scope) == nested(program, input, deeper(scope))
+    assert turn(program, input, scope) == Done(nested(program, input, deeper(scope)))
 
-lemma runOfConstant(given: value.Value, input: value.Value, scope: Scope):
-    ensure run(filter.Constant(given), input, scope) == one(given)
-    pass
-
-lemma turnIsSmaller(program: filter.Filter, input: value.Value, scope: Scope):
-    ensure turn(program, input, scope) is Next
-        implies (
-            0 <= turn(program, input, scope).here.calls < scope.calls
-                or turn(program, input, scope).here.calls == scope.calls
-                    and size(turn(program, input, scope).now) < size(program)
-        )
-    pass
+lemma eachSame(from: Outcome, f: fn(value.Value) -> Outcome, g: fn(value.Value) -> Outcome):
+    require all(f(from.values[i]) == g(from.values[i]) for i in range(len(from.values)))
+    ensure each(from, f) == each(from, g)
+    eachFirstSame(from.values, len(from.values), f, g)
 
 lemma eachFirstSame(
     values: List[value.Value], n: int, f: fn(value.Value) -> Outcome, g: fn(value.Value) -> Outcome
@@ -44,30 +40,14 @@ lemma eachFirstSame(
     require all(f(values[i]) == g(values[i]) for i in range(n))
     ensure eachFirst(values, n, f) == eachFirst(values, n, g)
     decreases n
-    pass
+    if n > 0:
+        eachFirstSame(values, n - 1, f, g)
+        assert f(values[n - 1]) == g(values[n - 1])
 
-lemma eachClone(from: Outcome, step: fn(move value.Value) -> Outcome):
-    ensure each(from.clone(), step) == each(from, step)
-    pass
-
-lemma eachSame(from: Outcome, f: fn(value.Value) -> Outcome, g: fn(value.Value) -> Outcome):
+lemma placesForSame(from: Outcome, f: fn(value.Value) -> Places, g: fn(value.Value) -> Places):
     require all(f(from.values[i]) == g(from.values[i]) for i in range(len(from.values)))
-    ensure each(from, f) == each(from, g)
-    pass
-
-lemma eachPlaceFirstSame(
-    found: List[Place], n: int, f: fn(Place) -> Places, g: fn(Place) -> Places
-):
-    require 0 <= n and n <= len(found)
-    require all(f(found[i]) == g(found[i]) for i in range(n))
-    ensure eachPlaceFirst(found, n, f) == eachPlaceFirst(found, n, g)
-    decreases n
-    pass
-
-lemma eachPlaceSame(from: Places, f: fn(Place) -> Places, g: fn(Place) -> Places):
-    require all(f(from.found[i]) == g(from.found[i]) for i in range(len(from.found)))
-    ensure eachPlace(from, f) == eachPlace(from, g)
-    pass
+    ensure placesFor(from, f) == placesFor(from, g)
+    placesForFirstSame(from.values, len(from.values), f, g)
 
 lemma placesForFirstSame(
     values: List[value.Value], n: int, f: fn(value.Value) -> Places, g: fn(value.Value) -> Places
@@ -76,44 +56,6 @@ lemma placesForFirstSame(
     require all(f(values[i]) == g(values[i]) for i in range(n))
     ensure placesForFirst(values, n, f) == placesForFirst(values, n, g)
     decreases n
-    pass
-
-lemma placesForSame(from: Outcome, f: fn(value.Value) -> Places, g: fn(value.Value) -> Places):
-    require all(f(from.values[i]) == g(from.values[i]) for i in range(len(from.values)))
-    ensure placesFor(from, f) == placesFor(from, g)
-    pass
-
-lemma runClone(program: filter.Filter, input: value.Value, scope: Scope):
-    ensure run(program, input.clone(), scope.clone()) == run(program, input, scope)
-    decreases scope.calls, size(program), 2, 0
-    pass
-
-lemma runCloneInput(program: filter.Filter, input: value.Value, scope: Scope):
-    ensure run(program, input.clone(), scope) == run(program, input, scope)
-    decreases scope.calls, size(program), 2, 0
-    pass
-
-lemma runCloneScope(program: filter.Filter, input: value.Value, scope: Scope):
-    ensure run(program, input, scope.clone()) == run(program, input, scope)
-    decreases scope.calls, size(program), 2, 0
-    pass
-
-lemma placesClone(program: filter.Filter, at: Place, scope: Scope):
-    ensure places(program, at.clone(), scope.clone()) == places(program, at, scope)
-    decreases scope.calls, size(program), 5, 0
-    pass
-
-lemma reducedClone(program: filter.Filter, found: Outcome, start: value.Value, scope: Scope):
-    ensure reduced(program.clone(), found.clone(), start, scope.clone())
-        == reduced(program, found, start, scope)
-    pass
-
-lemma tracedClone(program: filter.Filter, found: Outcome, start: value.Value, scope: Scope):
-    ensure traced(program.clone(), found.clone(), start, scope.clone())
-        == traced(program, found, start, scope)
-    pass
-
-lemma placesProgramClone(program: filter.Filter, at: Place, scope: Scope):
-    ensure places(program.clone(), at, scope) == places(program, at, scope)
-    decreases scope.calls, size(program), 5, 0
-    pass
+    if n > 0:
+        placesForFirstSame(values, n - 1, f, g)
+        assert f(values[n - 1]) == g(values[n - 1])

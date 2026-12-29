@@ -2,9 +2,7 @@ use value
 
 impl formatAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 11
-    mut format: string = ""
-    if token.start < len(source.text):
-        format = textOf(source.text, token.start + 1, token.end)
+    format = afterSign(source.text, token.start, token.end)
     text = tokenAt(source.text, token.end)
     if text.kind is Quote:
         return textFrom(source, text.end, textConstant(""), format, depth)

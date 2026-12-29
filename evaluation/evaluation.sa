@@ -4,106 +4,88 @@ use value
 pub impl run(program: filter.Filter, move input: value.Value, scope: Scope) -> Outcome:
     decreases scope.calls, size(program), 4, 0
     match program:
-        case filter.Comma(_, _)
-                | filter.Alternative(_, _)
-                | filter.Pipe(_, _)
-                | filter.If(_, _, _)
-                | filter.Bind(_, _, _)
-                | filter.Define(_, _, _, _)
-                | filter.Call(_, _):
-            proof:
-                first = input
-            mut given: List[value.Value] = []
-            mut now = filter.Part.of(filter.Nothing)
-            mut state = value.Null
-            mut here = scope.clone()
-            mut step = turn(program, input, scope)
-            match move step:
-                case Done(found): return found
-                case Next(more, body, reached, inner):
-                    given.append(more)
-                    now = body
-                    state = reached
-                    here = inner
-            proof:
-                turnIsSmaller(program, input, scope)
-                assert run(program, first, scope)
-                    == followed(Outcome(given, None), run(now.whole(), state, here))
-                assert 0 <= here.calls < scope.calls
-                    or here.calls == scope.calls and size(now) < size(program)
-            while true:
-                invariant run(program, first, scope)
-                    == followed(Outcome(given, None), run(now.whole(), state, here))
-                invariant 0 <= here.calls < scope.calls
-                    or here.calls == scope.calls and size(now) < size(program)
-                decreases here.calls, size(now)
-                proof:
-                    turnIsSmaller(now.whole(), state, here)
-                step = turn(now.whole(), state, here)
-                match move step:
-                    case Done(found):
-                        if len(given) == 0:
-                            proof:
-                                outcomeFollowedIsNeutral(found)
-                            return found
-                        return followed(Outcome(given, None), found)
-                    case Next(more, body, reached, inner):
-                        proof:
-                            before = given
-                            assert run(now.whole(), state, here)
-                                == followed(Outcome(more, None), run(body.whole(), reached, inner))
-                            followedIsAssociative(
-                                Outcome(before, None),
-                                Outcome(more, None),
-                                run(body.whole(), reached, inner)
-                            )
-                        given.append(more)
-                        proof:
-                            assert run(program, first, scope)
-                                == followed(Outcome(given, None), run(body.whole(), reached, inner))
-                        now = body
-                        state = reached
-                        here = inner
+        case filter.Comma(_, _) | filter.Alternative(_, _) | filter.Pipe(_, _):
+            return runInTurns(program, input, scope)
+        case filter.If(_, _, _) | filter.Bind(_, _, _): return runInTurns(program, input, scope)
+        case filter.Define(_, _, _, _) | filter.Call(_, _): return runInTurns(program, input, scope)
         case _: return nested(program, input, deeper(scope))
 
-lemma outcomeFollowedIsNeutral(a: Outcome):
-    ensure followed(Outcome([], None), a) == a
-    pass
+fn runInTurns(program: filter.Filter, move input: value.Value, scope: Scope) -> Outcome:
+    decreases scope.calls, size(program), 3, 1
+    ensure result == run(program, input, scope)
+    proof:
+        first = input
+    mut given: List[value.Value] = []
+    mut now = filter.Part.of(filter.Nothing)
+    mut state = value.Null
+    mut here = scope.clone()
+    mut step = turn(program, input, scope)
+    match move step:
+        case Done(found):
+            return found
+        case Next(more, body, reached, inner):
+            given.append(more)
+            now = body
+            state = reached
+            here = inner
+    while true:
+        invariant run(program, first, scope)
+            == followed(Outcome(given, None), run(now, state, here))
+        invariant 0 <= here.calls < scope.calls
+            or here.calls == scope.calls and size(now) < size(program)
+        decreases here.calls, size(now)
+        step = turn(now.whole(), state, here)
+        match move step:
+            case Done(found):
+                assert run(now, state, here) == found
+                if len(given) == 0:
+                    proof:
+                        assert given[0:] == []
+                        assert followed(Outcome([], None), found) == found
+                    return found
+                return followed(Outcome(given, None), found)
+            case Next(more, body, reached, inner):
+                proof:
+                    before = given
+                    rest = run(body, reached, inner)
+                    assert run(now, state, here) == followed(Outcome(more, None), rest)
+                    followedIsAssociative(Outcome(before, None), Outcome(more, None), rest)
+                    assert followed(Outcome(before, None), Outcome(more, None))
+                        == Outcome(before + more, None)
+                given.append(more)
+                now = body
+                state = reached
+                here = inner
 
 impl turn(program: filter.Filter, move input: value.Value, scope: Scope) -> Turn:
     decreases scope.calls, size(program), 3, 0
     inner = deeper(scope)
     match program:
         case filter.Comma(first, second):
-            proof:
-                runCloneInput(first, input, inner)
             before = run(first, input.clone(), inner)
             if before.failure is Some:
                 return Done(before)
             return Next(before.values, second.clone(), input, scope.clone())
         case filter.Alternative(left, right):
-            proof:
-                runCloneInput(left, input, inner)
             before = run(left, input.clone(), inner)
             found = [given.clone() for given in before.values if functions.isTrue(given)]
             if len(found) == 0 and before.failure is None:
                 return Next([], right.clone(), input, scope.clone())
             return Done(Outcome(found, before.failure))
         case filter.Pipe(first, second):
+            proof:
+                given = run(first, input, inner).values
+                restFirstIgnoresInputForPipe(program, given, len(given), value.Null, input, inner)
             found = run(first, input, inner)
             if len(found.values) == 1 and found.failure is None:
                 return Next([], second.clone(), found.values[0].clone(), scope.clone())
             return Done(restOfAll(program, found, value.Null, inner))
         case filter.If(condition, _, _):
-            proof:
-                runCloneInput(condition, input, inner)
             found = run(condition, input.clone(), inner)
             if len(found.values) == 1 and found.failure is None:
                 return passedOn(program, found.values[0], input, scope)
             return Done(restOfAll(program, found, input, inner))
         case filter.Bind(source, _, _):
-            proof:
-                runCloneInput(source, input, inner)
             found = run(source, input.clone(), inner)
             if len(found.values) == 1 and found.failure is None:
                 return passedOn(program, found.values[0], input, scope)
@@ -178,8 +160,6 @@ impl nested(program: filter.Filter, move input: value.Value, inner: Scope) -> Ou
                     runIgnoresInput(right, input, inner)
                 rights = run(right, value.Null, inner)
                 return pairs(function, run(left, input, inner), rights)
-            proof:
-                runCloneInput(left, input, inner)
             return pairs(function, run(left, input.clone(), inner), run(right, input, inner))
         case filter.Try(body, handler):
             found = run(body, input, inner)
@@ -195,49 +175,19 @@ impl nested(program: filter.Filter, move input: value.Value, inner: Scope) -> Ou
                 run(from, once.clone(), inner), run(to, once.clone(), inner), run(step, once, inner)
             )
         case filter.Limit(count, body):
-            proof:
-                runCloneInput(count, input, inner)
             counts = run(count, input.clone(), inner)
             return followed(
                 limitedForEach(counts.values, body, input, inner), Outcome([], counts.failure)
             )
         case filter.Reduce(source, _, start, _):
-            proof:
-                runCloneInput(source, input, inner)
             found = run(source, input.clone(), inner)
             states = run(start, input, inner)
-            proof:
-                assert all(
-                    reduced(program.clone(), found.clone(), state, inner.clone())
-                        == reduced(program, found, state, inner)
-                    for state in states.values
-                ):
-                    reducedClone(program, found, state, inner)
-                eachSame(
-                    states,
-                    fn(state) = reduced(program.clone(), found.clone(), state, inner.clone()),
-                    fn(state) = reduced(program, found, state, inner)
-                )
             return each(
                 states, fn(state) = reduced(program.clone(), found.clone(), state, inner.clone())
             )
         case filter.Foreach(source, _, start, _, _):
-            proof:
-                runCloneInput(source, input, inner)
             found = run(source, input.clone(), inner)
             states = run(start, input, inner)
-            proof:
-                assert all(
-                    traced(program.clone(), found.clone(), state, inner.clone())
-                        == traced(program, found, state, inner)
-                    for state in states.values
-                ):
-                    tracedClone(program, found, state, inner)
-                eachSame(
-                    states,
-                    fn(state) = traced(program.clone(), found.clone(), state, inner.clone()),
-                    fn(state) = traced(program, found, state, inner)
-                )
             return each(
                 states, fn(state) = traced(program.clone(), found.clone(), state, inner.clone())
             )
@@ -262,8 +212,6 @@ impl nested(program: filter.Filter, move input: value.Value, inner: Scope) -> Ou
                 updatedByPaths(program, alone, marked, count, input, inner)
             return trimmedOf(updatedFirst(program, alone, count, input, inner))
         case filter.And(first, _) | filter.Or(first, _):
-            proof:
-                runCloneInput(first, input, inner)
             found = run(first, input.clone(), inner)
             return restOfAll(program, found, input, inner)
         case _: return Outcome([], None)
@@ -276,10 +224,8 @@ lemma runIgnoresInput(program: filter.Filter, input: value.Value, scope: Scope):
     require program is filter.Constant or program is filter.Variable
     ensure run(program, value.Null, scope) == run(program, input, scope)
     inner = deeper(scope)
-    assert nested(program, value.Null, inner) == nested(program, input, inner)
     assert turn(program, value.Null, scope) == Done(nested(program, value.Null, inner))
     assert turn(program, input, scope) == Done(nested(program, input, inner))
-    pass
 
 impl deeper(scope: Scope) -> Scope:
     return scope.clone().with(depth = scope.depth - 1 if scope.depth > 0 else 0)
@@ -366,8 +312,6 @@ pub impl descendantsOfMembers(members: Map[string, value.Value], n: int) -> List
         invariant 0 <= i <= n
         invariant out == descendantsOfMembers(members, i)
         decreases n - i
-        proof:
-            assert entries[i] == members[i]
         out.append(descendants(entries[i].value))
         assert descendantsOfMembers(members, i + 1)
             == descendantsOfMembers(members, i) + descendants(entries[i].value)
@@ -451,24 +395,6 @@ lemma extendedByOne(o: value.Value, keys: Outcome, values: Outcome):
 lemma eachOfOne(from: Outcome, step: fn(value.Value) -> Outcome):
     require len(from.values) == 1 and from.failure is None
     ensure each(from, step) == step(from.values[0])
-    eachOfOneStep(from, step)
-    pass
-
-lemma eachOfOneStep(from: Outcome, step: fn(move value.Value) -> Outcome):
-    require len(from.values) == 1 and from.failure is None
-    ensure each(from, step) == followed(step(from.values[0]), Outcome([], None))
-    unfoldEachFirst(from.values, step)
-    zeroEachFirst(from.values, step)
-    pass
-
-lemma unfoldEachFirst(values: List[value.Value], step: fn(move value.Value) -> Outcome):
-    require len(values) == 1
-    ensure eachFirst(values, 1, step) == followed(eachFirst(values, 0, step), step(values[0]))
-    pass
-
-lemma zeroEachFirst(values: List[value.Value], step: fn(move value.Value) -> Outcome):
-    require len(values) == 1
-    ensure eachFirst(values, 0, step) == Outcome([], None)
     pass
 
 lemma extendedOne(o: value.Value, keys: Outcome, values: Outcome):
@@ -477,24 +403,10 @@ lemma extendedOne(o: value.Value, keys: Outcome, values: Outcome):
         fn(k) = each(values.clone(), fn(given) = outcome(withMember(o.clone(), k, given)))
     )
         == each(keys, fn(k) = each(values, fn(given) = outcome(withMember(o, k, given))))
-    assert all(
-        each(values.clone(), fn(given) = outcome(withMember(o.clone(), k, given)))
-            == each(values, fn(given) = outcome(withMember(o, k, given)))
-        for k in keys.values
-    ):
-        eachClone(values, fn(given) = outcome(withMember(o.clone(), k, given)))
-        eachSame(
-            values,
-            fn(given) = outcome(withMember(o.clone(), k, given)),
-            fn(given) = outcome(withMember(o, k, given))
-        )
     eachSame(
         keys,
         fn(k) = each(values.clone(), fn(given) = outcome(withMember(o.clone(), k, given))),
         fn(k) = each(values, fn(given) = outcome(withMember(o, k, given)))
-    )
-    eachClone(
-        keys, fn(k) = each(values.clone(), fn(given) = outcome(withMember(o.clone(), k, given)))
     )
 
 pub impl withMember(
@@ -517,10 +429,8 @@ pub impl withMember(
 pub impl each(move from: Outcome, step: fn(move value.Value) -> Outcome) -> Outcome:
     match move from:
         case Outcome(values, failure):
-            count = len(values)
             mut acc = Outcome([], None)
             for i, given in move values:
-                invariant 0 <= i <= count
                 invariant acc == eachFirst(values, i, step)
                 acc = followed(acc, step(given))
             match move acc:
@@ -536,24 +446,6 @@ pub impl itemsOf(given: value.Value) -> Outcome:
 
 pub impl slices(froms: Outcome, starts: Outcome, ends: Outcome) -> Outcome:
     proof:
-        eachClone(
-            starts,
-            fn(a) = each(
-                ends.clone(),
-                fn(b) = each(froms.clone(), fn(given) = outcome(functions.slice(given, a, b)))
-            )
-        )
-        assert all(
-            each(
-                ends.clone(),
-                fn(b) = each(froms.clone(), fn(given) = outcome(functions.slice(given, a, b)))
-            )
-                == each(
-                    ends, fn(b) = each(froms, fn(given) = outcome(functions.slice(given, a, b)))
-                )
-            for a in starts.values
-        ):
-            slicesOne(a, froms, ends)
         eachSame(
             starts,
             fn(a) = each(
@@ -571,24 +463,6 @@ pub impl slices(froms: Outcome, starts: Outcome, ends: Outcome) -> Outcome:
             fn(b) = each(froms.clone(), fn(given) = outcome(functions.slice(given, a, b)))
         )
     )
-
-lemma slicesOne(a: value.Value, froms: Outcome, ends: Outcome):
-    ensure each(
-        ends.clone(), fn(b) = each(froms.clone(), fn(given) = outcome(functions.slice(given, a, b)))
-    )
-        == each(ends, fn(b) = each(froms, fn(given) = outcome(functions.slice(given, a, b))))
-    assert all(
-        each(froms.clone(), fn(given) = outcome(functions.slice(given, a, b)))
-            == each(froms, fn(given) = outcome(functions.slice(given, a, b)))
-        for b in ends.values
-    ):
-        eachClone(froms, fn(given) = outcome(functions.slice(given, a, b)))
-    eachSame(
-        ends,
-        fn(b) = each(froms.clone(), fn(given) = outcome(functions.slice(given, a, b))),
-        fn(b) = each(froms, fn(given) = outcome(functions.slice(given, a, b)))
-    )
-    eachClone(ends, fn(b) = each(froms.clone(), fn(given) = outcome(functions.slice(given, a, b))))
 
 pub impl outcome(move found: Result[value.Value, value.Value]) -> Outcome:
     match move found:
@@ -617,18 +491,6 @@ pub impl pairs(function: filter.Binary, move lefts: Outcome, move rights: Outcom
                 fn(a) = outcome(functions.binary(function, a, single))
             )
         return each(lefts, fn(a) = outcome(functions.deletePaths(a, single)))
-    proof:
-        assert all(
-            each(lefts.clone(), fn(a) = outcome(functions.binary(function, a, b)))
-                == each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
-            for b in rights.values
-        ):
-            eachClone(lefts, fn(a) = outcome(functions.binary(function, a, b)))
-        eachSame(
-            rights,
-            fn(b) = each(lefts.clone(), fn(a) = outcome(functions.binary(function, a, b))),
-            fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
-        )
     return each(
         rights, fn(b) = each(lefts.clone(), fn(a) = outcome(functions.binary(function, a, b)))
     )
@@ -640,13 +502,12 @@ lemma pairsOfPlus(function: filter.Binary, lefts: Outcome, rights: Outcome, sing
         == each(rights, fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b))))
     pairsSpecAt(function, lefts, rights)
     eachOfOneStep(rights, fn(b) = pairsStep(function, lefts, b))
-    pairsStepIsBinary(function, lefts, single)
     eachFollowedIsItself(lefts, fn(a) = outcome(functions.binary(function, a, single)))
     assert all(
         outcome(functions.plus(a, single)) == outcome(functions.binary(function, a, single))
         for a in lefts.values
     ):
-        plusIsBinary(function, a, single)
+        pass
     eachSame(
         lefts,
         fn(a) = outcome(functions.plus(a, single)),
@@ -661,28 +522,23 @@ lemma pairsSpecAt(function: filter.Binary, lefts: Outcome, rights: Outcome):
             == pairsStep(function, lefts, b)
         for b in rights.values
     ):
-        pairsStepIsBinary(function, lefts, b)
+        pass
     eachSame(
         rights,
         fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b))),
         fn(b) = pairsStep(function, lefts, b)
     )
 
+lemma eachOfOneStep(from: Outcome, step: fn(move value.Value) -> Outcome):
+    require len(from.values) == 1 and from.failure is None
+    ensure each(from, step) == followed(step(from.values[0]), Outcome([], None))
+    pass
+
 fn pairsStep(function: filter.Binary, lefts: Outcome, other: value.Value) -> Outcome:
     return each(lefts, fn(a) = outcome(functions.binary(function, a, other)))
 
-lemma pairsStepIsBinary(function: filter.Binary, lefts: Outcome, other: value.Value):
-    ensure pairsStep(function, lefts, other)
-        == each(lefts, fn(a) = outcome(functions.binary(function, a, other)))
-    pass
-
 lemma eachFollowedIsItself(from: Outcome, step: fn(move value.Value) -> Outcome):
     ensure followed(each(from, step), Outcome([], None)) == each(from, step)
-    pass
-
-lemma plusIsBinary(function: filter.Binary, a: value.Value, b: value.Value):
-    require function is filter.Plus
-    ensure outcome(functions.plus(a, b)) == outcome(functions.binary(function, a, b))
     pass
 
 fn onlyOf(move found: Outcome) -> value.Value:
@@ -696,15 +552,6 @@ fn onlyOf(move found: Outcome) -> value.Value:
 
 pub impl ranges(froms: Outcome, tos: Outcome, steps: Outcome) -> Outcome:
     proof:
-        eachClone(
-            froms, fn(a) = each(tos.clone(), fn(b) = each(steps.clone(), fn(c) = numbers(a, b, c)))
-        )
-        assert all(
-            each(tos.clone(), fn(b) = each(steps.clone(), fn(c) = numbers(a, b, c)))
-                == each(tos, fn(b) = each(steps, fn(c) = numbers(a, b, c)))
-            for a in froms.values
-        ):
-            rangesOne(a, tos, steps)
         eachSame(
             froms,
             fn(a) = each(tos.clone(), fn(b) = each(steps.clone(), fn(c) = numbers(a, b, c))),
@@ -714,21 +561,6 @@ pub impl ranges(froms: Outcome, tos: Outcome, steps: Outcome) -> Outcome:
         froms.clone(),
         fn(a) = each(tos.clone(), fn(b) = each(steps.clone(), fn(c) = numbers(a, b, c)))
     )
-
-lemma rangesOne(a: value.Value, tos: Outcome, steps: Outcome):
-    ensure each(tos.clone(), fn(b) = each(steps.clone(), fn(c) = numbers(a, b, c)))
-        == each(tos, fn(b) = each(steps, fn(c) = numbers(a, b, c)))
-    assert all(
-        each(steps.clone(), fn(c) = numbers(a, b, c)) == each(steps, fn(c) = numbers(a, b, c))
-        for b in tos.values
-    ):
-        eachClone(steps, fn(c) = numbers(a, b, c))
-    eachSame(
-        tos,
-        fn(b) = each(steps.clone(), fn(c) = numbers(a, b, c)),
-        fn(b) = each(steps, fn(c) = numbers(a, b, c))
-    )
-    eachClone(tos, fn(b) = each(steps.clone(), fn(c) = numbers(a, b, c)))
 
 pub impl rangeFrom(at: f64, end: f64, by: f64, left: int) -> Outcome:
     decreases left
@@ -740,7 +572,6 @@ pub impl rangeFrom(at: f64, end: f64, by: f64, left: int) -> Outcome:
     mut x = at
     mut n = left
     while n > 0 and (by > 0.0 and x < end or by < 0.0 and x > end):
-        invariant 0 <= n <= left
         invariant followed(Outcome(out, None), rangeFrom(x, end, by, n))
             == rangeFrom(at, end, by, left)
         decreases n
@@ -758,8 +589,6 @@ pub impl restFirst(
     if n <= 0 or n > len(values):
         return Outcome([], None)
     if n == 1:
-        proof:
-            restFirstOfOne(program, values, input, scope)
         return rest(program, values[0].clone(), input, scope)
     mut acc = Outcome([], None)
     for i, given in move values:
@@ -773,19 +602,6 @@ pub impl restFirst(
                     )
             acc = followed(acc, rest(program, given, input, scope))
     return acc
-
-lemma restFirstOfOne(
-    program: filter.Filter, values: List[value.Value], input: value.Value, scope: Scope
-):
-    require 1 <= len(values)
-    ensure restFirst(program, values, 1, input, scope) == rest(program, values[0], input, scope)
-    assert restFirst(program, values, 1, input, scope)
-        == followed(
-            restFirst(program, values, 0, input, scope), rest(program, values[0], input, scope)
-        )
-    assert restFirst(program, values, 0, input, scope) == Outcome([], None)
-    outcomeFollowedIsNeutral(rest(program, values[0], input, scope))
-    pass
 
 pub impl rest(
     program: filter.Filter, move given: value.Value, input: value.Value, scope: Scope
@@ -813,3 +629,10 @@ pub impl truths(move found: Outcome) -> Outcome:
     match move found:
         case Outcome(values, failure):
             return Outcome([value.Bool(functions.isTrue(given)) for given in values], failure)
+
+fn isChain(program: filter.Filter) -> bool:
+    match program:
+        case filter.Comma(_, _) | filter.Alternative(_, _) | filter.Pipe(_, _): return true
+        case filter.If(_, _, _) | filter.Bind(_, _, _): return true
+        case filter.Define(_, _, _, _) | filter.Call(_, _): return true
+        case _: return false

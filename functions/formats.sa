@@ -53,19 +53,14 @@ impl fromUri(text: string) -> Result[value.Value, value.Value]:
 impl uriBytes(s: bytes, at: int) -> Option[bytes]:
     mut out: bytes = ""
     mut i = at
-    proof:
-        appendedEmpty(uriBytes(s, at))
     while true:
         invariant uriBytes(s, at) == appended(out, uriBytes(s, i))
         decreases len(s) - i
         if i < 0 or i >= len(s):
-            proof:
-                appendedEnds(out)
             return Some(out)
         if s[i] != '%':
             proof:
                 assert uriBytes(s, i) == appended(s[i:i + 1], uriBytes(s, i + 1))
-                appendedOneMore(out, s[i:i + 1], uriBytes(s, i + 1))
             out.append(s[i:i + 1])
             i += 1
             continue
@@ -82,27 +77,14 @@ impl uriBytes(s: bytes, at: int) -> Option[bytes]:
         whole = 16 * high.value + low.value
         proof:
             assert uriBytes(s, i) == appended([whole], uriBytes(s, i + 3))
-            appendedOneMore(out, [whole], uriBytes(s, i + 3))
         out.push(whole)
         i += 3
-
-lemma appendedEmpty(after: Option[bytes]):
-    ensure appended("", after) == after
-    pass
 
 fn appended(before: bytes, after: Option[bytes]) -> Option[bytes]:
     ensure result == (None if after is None else Some(before + after.value))
     if after is None:
         return None
     return Some(before + after.value)
-
-lemma appendedEnds(before: bytes):
-    ensure appended(before, Some("")) == Some(before)
-    pass
-
-lemma appendedOneMore(before: bytes, unit: bytes, after: Option[bytes]):
-    ensure appended(before, appended(unit, after)) == appended(before + unit, after)
-    pass
 
 impl shell(given: value.Value) -> Result[value.Value, value.Value]:
     mut items: List[value.Value] = []
@@ -134,16 +116,18 @@ impl repairedFrom(s: bytes, at: int) -> List[string]:
     mut out: List[string] = []
     mut i = at
     while i < len(s):
-        invariant at <= i <= len(s)
-        invariant repairedFrom(s, at) == out + repairedFrom(s, i)
+        invariant at <= i and repairedFrom(s, at) == out + repairedFrom(s, i)
         decreases len(s) - i
         end = characterEnd(s, i)
         part = s[i:end].clone()
         if string.isText(part):
+            assert repairedFrom(s, i) == [string.fromValid(part)] + repairedFrom(s, end)
             out.push(string.fromValid(part))
         else:
+            assert repairedFrom(s, i) == [char.fromValid(0xfffd).text()] + repairedFrom(s, end)
             out.push(char.fromValid(0xfffd).text())
         i = end
+    assert repairedFrom(s, i) == []
     return out
 
 proof brokenTextIsRepaired():
@@ -157,7 +141,9 @@ impl beforePadding(s: bytes, at: int) -> bytes:
         invariant at <= i and i <= len(s)
         invariant beforePadding(s, at) == beforePadding(s, i)
         decreases len(s) - i
+        assert beforePadding(s, i) == beforePadding(s, i + 1)
         i += 1
+    assert beforePadding(s, i) == s[:i]
     return s[:i].clone()
 
 impl plainByte(content: bytes, i: int) -> b: int:
@@ -172,11 +158,3 @@ impl plainByte(content: bytes, i: int) -> b: int:
 
 proof formatsAreWritten():
     pass
-
-lemma uriByteWritten(byte: int):
-    ensure uriByte(byte)
-        == (
-            textOf([byte])
-                if isPlainUriByte(byte)
-                else "%" + textOf([hexDigit(byte // 16), hexDigit(byte % 16)])
-        )

@@ -116,7 +116,9 @@ impl groupEnd(paths: List[List[value.Value]], n: int, depth: int) -> int:
         invariant n <= end and end <= len(paths)
         invariant groupEnd(paths, n, depth) == groupEnd(paths, end, depth)
         decreases len(paths) - end
+        assert groupEnd(paths, end, depth) == groupEnd(paths, end + 1, depth)
         end += 1
+    assert groupEnd(paths, end, depth) == end
     return end
 
 fn sameKey(left: List[value.Value], right: List[value.Value], depth: int) -> bool:
@@ -174,9 +176,7 @@ fn withoutPlaces(move items: List[value.Value], keys: List[value.Value]) -> List
     mut i = 0
     while i < count:
         invariant 0 <= i and i <= count
-        invariant kept <= i
         invariant len(out) == count
-        invariant marks == [any(isPlaceOf(k, j, count) for k in keys) for j in range(count)]
         invariant out[:kept] == [was[j] for j in range(i) if not marks[j]]
         invariant all(out[j] == was[j] for j in range(i, len(out)))
         decreases count - i
@@ -184,12 +184,6 @@ fn withoutPlaces(move items: List[value.Value], keys: List[value.Value]) -> List
             out.swap(kept, i)
             kept += 1
         i += 1
-    proof:
-        assert i == count
-        assert out[:kept] == [was[j] for j in range(count) if not marks[j]]
-        assert all(marks[j] == any(isPlaceOf(k, j, count) for k in keys) for j in range(count))
-        assert out[:kept]
-            == [was[j] for j in range(count) if not any(isPlaceOf(k, j, count) for k in keys)]
     out.truncate(kept)
     return out
 
@@ -305,10 +299,7 @@ impl withPart(
                             value.Members.of(putMember(members.taken(), name.clone(), part))
                         )
                     )
-                case other:
-                    return failure(
-                        "Cannot update field at " + typeName(key) + " index of " + typeName(other)
-                    )
+                case other: return updateFailure(other, key)
         case value.Number(_) | value.Literal(_):
             at = wholeOf(key)
             isNan = isFloat(key, fn(x) = f64.isNan(x))
@@ -321,23 +312,14 @@ impl withPart(
                     if isNan:
                         return failure("Cannot set array element at NaN index")
                     return withItem(items.taken(), at, part)
-                case other:
-                    return failure(
-                        "Cannot update field at " + typeName(key) + " index of " + typeName(other)
-                    )
+                case other: return updateFailure(other, key)
         case value.Object(bounds):
             match move given:
                 case value.Null: return withSlice([], bounds.map(), part)
                 case value.Array(items): return withSlice(items.taken(), bounds.map(), part)
                 case value.String(_): return failure("Cannot update string slices")
-                case other:
-                    return failure(
-                        "Cannot update field at " + typeName(key) + " index of " + typeName(other)
-                    )
-        case _:
-            return failure(
-                "Cannot update field at " + typeName(key) + " index of " + typeName(given)
-            )
+                case other: return updateFailure(other, key)
+        case _: return updateFailure(given, key)
 
 fn putMember(
     move members: Map[string, value.Value], name: string, move part: value.Value
@@ -346,6 +328,11 @@ fn putMember(
     mut out = members
     out.put(name, part)
     return out
+
+fn updateFailure(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    ensure result
+        == failure("Cannot update field at " + typeName(key) + " index of " + typeName(given))
+    return failure("Cannot update field at " + typeName(key) + " index of " + typeName(given))
 
 impl withItem(
     move items: List[value.Value], i: int, move part: value.Value
@@ -389,8 +376,12 @@ fn openedAt(move given: value.Value, keys: List[value.Value], i: int) -> Opened:
     if i < 0 or i >= len(keys):
         return Opened(value.Null, given)
     match move given:
-        case value.Object(members): return openedMember(members.taken(), keys, i)
-        case value.Array(items): return openedItem(items.taken(), keys, i)
+        case value.Object(members):
+            assert given == value.Object(members)
+            return openedMember(members.taken(), keys, i)
+        case value.Array(items):
+            assert given == value.Array(items)
+            return openedItem(items.taken(), keys, i)
         case other: return Opened(other, value.Null)
 
 fn openedMember(move members: Map[string, value.Value], keys: List[value.Value], i: int) -> Opened:
@@ -441,6 +432,7 @@ fn openedItem(move items: List[value.Value], keys: List[value.Value], i: int) ->
                     hole = whole
                 _ = out[at].replace(whole)
                 proof:
+                    assert itemAt(was, wholeOf(keys[i])) == was[at]
                     assert index(value.Array(was), keys[i]) == Ok(was[at])
                     assert out == was[:at] + [hole] + was[at + 1:]
                 return Opened(value.Array(value.Items.of(out)), found)
@@ -462,14 +454,10 @@ lemma holeTakes(given: value.Value, keys: List[value.Value], i: int, new: value.
         if given is value.Object and keys[i] is value.String:
             assert given == value.Object(given.members)
             holeTakesInMember(given.members, keys[i].text, keys, i, new)
-            assert withValueAt(withHole(given, keys, i), keys, i, new)
-                == withValueAt(given, keys, i, new)
         else:
             assert given is value.Array and (keys[i] is value.Number or keys[i] is value.Literal)
             assert given == value.Array(given.items)
             holeTakesInItem(given.items, keys, i, new)
-            assert withValueAt(withHole(given, keys, i), keys, i, new)
-                == withValueAt(given, keys, i, new)
 
 lemma holeTakesInMember(
     members: Map[string, value.Value],
@@ -498,7 +486,6 @@ lemma indexOfPut(members: Map[string, value.Value], name: string, part: value.Va
     ensure index(value.Object(members.put(name, part)), value.String(name)) == Ok(part)
     grown = members.put(name, part)
     assert grown.getOr(name, value.Null) == part
-    assert index(value.Object(grown), value.String(name)) == Ok(grown.getOr(name, value.Null))
 
 lemma putTwice(
     members: Map[string, value.Value], name: string, first: value.Value, second: value.Value
@@ -518,18 +505,11 @@ lemma holeTakesInItem(items: List[value.Value], keys: List[value.Value], i: int,
     opened = items[:at] + [hole] + items[at + 1:]
     assert withHole(value.Array(items), keys, i) == value.Array(opened)
     indexOfHole(items, keys[i], hole)
-    assert index(value.Array(items), keys[i]) == Ok(items[at])
     made = withValueAt(items[at], keys, i + 1, new)
-    stepInto(value.Array(opened), keys, i, hole, new)
     stepInto(value.Array(items), keys, i, items[at], new)
     if made is Ok:
         partInArray(opened, keys[i], at, made.value)
         partInArray(items, keys[i], at, made.value)
-        assert opened[:at] == items[:at] and opened[at + 1:] == items[at + 1:]
-        assert withPart(value.Array(opened), keys[i], made.value)
-            == withPart(value.Array(items), keys[i], made.value)
-    assert withValueAt(value.Array(opened), keys, i, new)
-        == withValueAt(value.Array(items), keys, i, new)
 
 lemma indexOfHole(items: List[value.Value], key: value.Value, hole: value.Value):
     require key is value.Number or key is value.Literal
@@ -559,8 +539,6 @@ lemma partInArray(items: List[value.Value], key: value.Value, at: int, part: val
         == Ok(value.Array(items[:at] + [part] + items[at + 1:]))
     assert withItem(items, wholeOf(key), part)
         == Ok(value.Array(items[:at] + [part] + items[at + 1:]))
-    assert withPart(value.Array(items), key, part) == withItem(items, wholeOf(key), part)
-    pass
 
 proof whatWasThereIsTheOpenedPart(given: value.Value, path: value.Value):
     thereIsAPart(given, path.items, 0)
@@ -571,6 +549,12 @@ lemma thereIsAPart(given: value.Value, keys: List[value.Value], i: int):
     decreases len(keys) - i
     if i < len(keys):
         inner = index(given, keys[i])
+        if given is value.Object:
+            pass
+        else:
+            at = placeOf(given.items, keys[i])
+            assert itemAt(given.items, wholeOf(keys[i])) == given.items[at]
+            assert inner == Ok(given.items[at])
         assert inner is Ok and isThere(inner.value, keys, i + 1)
         thereIsAPart(inner.value, keys, i + 1)
 
@@ -612,11 +596,11 @@ impl withValueAt(
                         kept = inner
                     _ = out[at].replace(inner)
                     proof:
-                        assert out == was[:at] + [kept] + was[at + 1:]
+                        assert itemAt(was, wholeOf(keys[i])) == was[at]
                         assert index(value.Array(was), keys[i]) == Ok(was[at])
-                        assert withValueAt(was[at], keys, i + 1, new) == Ok(kept)
                         partInArray(was, keys[i], at, kept)
-                        assert withPart(value.Array(was), keys[i], kept) == Ok(value.Array(out))
+                        assert original == value.Array(was)
+                        assert withValueAt(original, keys, i, new) == Ok(value.Array(out))
                     return Ok(value.Array(value.Items.of(out)))
             whole = value.Array(value.Items.of(items.taken()))
             proof:
@@ -665,6 +649,7 @@ fn withMemberChanged(
                 proof:
                     assert index(value.Object(was), keys[i]) == Ok(was[at].value)
                     assert out == was.put(name, kept)
+                    assert withPart(value.Object(was), keys[i], kept) == Ok(value.Object(out))
                 return Ok(value.Object(value.Members.of(out)))
         case _: pass
     given = value.Object(value.Members.of(members))
@@ -676,9 +661,3 @@ impl keysAt(given: value.Value) -> List[value.Value]:
     match given:
         case value.Array(keys): return keys.list().clone()
         case _: return []
-
-lemma anyPlaceStep(keys: List[value.Value], j: int, i: int, count: int):
-    require 0 <= j and j < len(keys)
-    ensure any(isPlaceOf(keys[at], i, count) for at in range(j + 1))
-        == (isPlaceOf(keys[j], i, count) or any(isPlaceOf(keys[at], i, count) for at in range(j)))
-    decreases j

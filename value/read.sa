@@ -55,23 +55,11 @@ impl spacesEnd(s: bytes, at: int) -> end: int:
         invariant spacesEnd(s, at) == spacesEnd(s, i)
         decreases len(s) - i
         proof:
-            spacesEndStep(s, i)
+            assert spacesEnd(s, i) == spacesEnd(s, i + 1)
         i += 1
     proof:
-        spacesEndStop(s, i)
-    assert spacesEnd(s, at) == i
+        assert spacesEnd(s, i) == i
     return i
-
-lemma spacesEndStep(s: bytes, i: int):
-    require 0 <= i and i < len(s) and isSpace(s[i])
-    ensure spacesEnd(s, i) == spacesEnd(s, i + 1)
-    pass
-
-lemma spacesEndStop(s: bytes, i: int):
-    require 0 <= i and i <= len(s)
-    require i == len(s) or not isSpace(s[i])
-    ensure spacesEnd(s, i) == i
-    pass
 
 impl wordEnd(s: bytes, at: int) -> end: int:
     mut i = at
@@ -80,24 +68,11 @@ impl wordEnd(s: bytes, at: int) -> end: int:
         invariant wordEnd(s, at) == wordEnd(s, i)
         decreases len(s) - i
         proof:
-            wordEndStep(s, i)
+            assert wordEnd(s, i) == wordEnd(s, i + 1)
         i += 1
     proof:
-        wordEndStop(s, i)
-    assert wordEnd(s, at) == i
+        assert wordEnd(s, i) == i
     return i
-
-lemma wordEndStep(s: bytes, i: int):
-    require 0 <= i and i < len(s)
-    require not isSpace(s[i]) and not s[i] in "\"[]{},:"
-    ensure wordEnd(s, i) == wordEnd(s, i + 1)
-    pass
-
-lemma wordEndStop(s: bytes, i: int):
-    require 0 <= i and i <= len(s)
-    require i == len(s) or isSpace(s[i]) or s[i] in "\"[]{},:"
-    ensure wordEnd(s, i) == i
-    pass
 
 pub impl pairOf(first: string, one: Value, second: string, other: Value) -> Value:
     mut members: Map[string, Value] = Map.new()

@@ -59,20 +59,26 @@ impl compact(s: bytes, at: int, isInClass: bool) -> bytes:
         invariant compact(s, at, isInClass) == out + compact(s, i, inClass)
         decreases len(s) - i
         if s[i] == '\\' and i + 1 < len(s):
+            assert compact(s, i, inClass) == s[i:i + 2] + compact(s, i + 2, inClass)
             out.append(s[i:i + 2])
             i += 2
         elif inClass:
+            assert compact(s, i, inClass) == s[i:i + 1] + compact(s, i + 1, s[i] != ']')
             out.append(s[i:i + 1])
             inClass = s[i] != ']'
             i += 1
         elif s[i] == '#':
+            assert compact(s, i, inClass) == compact(s, lineEnd(s, i + 1), false)
             i = lineEnd(s, i + 1)
         elif s[i] in blanks:
+            assert compact(s, i, inClass) == compact(s, i + 1, false)
             i += 1
         else:
+            assert compact(s, i, inClass) == s[i:i + 1] + compact(s, i + 1, s[i] == '[')
             out.append(s[i:i + 1])
             inClass = s[i] == '['
             i += 1
+    assert compact(s, i, inClass) == ""
     return out
 
 proof layoutIsLeftOut():
@@ -131,7 +137,6 @@ lemma charactersToSplits(s: bytes, middle: int, end: int):
     decreases end - middle
     if end > middle:
         charactersToSplits(s, middle, end - 1)
-    pass
 
 fn matchShownAt(
     text: string, found: regex.Match, names: List[string], startAt: int, endAt: int
@@ -146,8 +151,7 @@ fn matchShownAt(
     members.put("length", numberOf(endAt - startAt))
     members.put("string", value.String(partOf(text, span)))
     members.put("captures", value.Array(value.Items.of(groups)))
-    proof:
-        assert endAt - startAt == charactersIn(text.bytes, span)
+    assert endAt - startAt == charactersIn(text.bytes, span)
     return value.Object(value.Members.of(members))
 
 fn capturesShown(
@@ -197,7 +201,6 @@ impl charactersTo(s: bytes, end: int) -> int:
         return 0
     mut n = 0
     for i in range(end):
-        invariant n == charactersTo(s, i)
         if not 0x80 <= s[i] < 0xc0:
             n += 1
     return n
@@ -210,6 +213,8 @@ impl nameShown(names: List[string], group: int) -> value.Value:
 impl captures(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
     search = try searchOf(given, sought)
     names = search.pattern.names()
+    assert captures(given, sought)
+        == Ok(value.Array([namedParts(search.text, m, names) for m in matchesOf(search)]))
     return Ok(
         value.Array(value.Items.of([namedParts(search.text, m, names) for m in matchesOf(search)]))
     )
