@@ -6,9 +6,9 @@ runs:
     - shell: bash
       env:
         VERSION: 0.7.1
-        LINUX_X64: 821a7bcf926bd2aaf38466a4d6458d51c3a906a2db71c44f4df26e3ea8ea9d17
-        LINUX_ARM64: 69f94cd8c5d467d7c449b71a14e4cb2c125cb1a8e13ed30db30402c1b82fd5fa
-        MACOS_ARM64: 2afba50d9e07064ae09bba657c027397a16cad0b7418b26f639e25b0695b40b5
+        LINUX_X64: 273543e2eac53998788812f7217827e16a6a5eeb2351e4e5eac0247ff5e6df0d
+        LINUX_ARM64: 5d63aae9f9313adb8c1623826f07ed52f13cd4ed9e3b2bdb9f60c89f53f38841
+        MACOS_ARM64: de60bf23af3a7e9af9c80a02aa8975ed748f61debf2cae621628fc92b7b41de5
       run: |
         case "$RUNNER_OS-$RUNNER_ARCH" in
           Linux-X64) system=linux-x86-64 sum=$LINUX_X64 ;;
