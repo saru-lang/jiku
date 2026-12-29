@@ -44,28 +44,26 @@ impl step(mut run: Machine) -> Answer:
     match move task:
         case Break(why): return fail(mut run, why)
         case Give(given, next):
-            if next.value is End:
-                proof:
-                    assert followed(made(given), rest) == Made(given, rest)
-                return emit(mut run, given)
-            proof:
-                deliverySteps(next.value, given)
-            deliver(mut run.work, given, next)
+            return passOn(mut run, given, next)
         case Run(code, input, env, next):
+            if code.value is Direct:
+                proof:
+                    found = direct(code.value.expression, input, env.value)
+                    assert traced(code.value, input, env) == told(found)
+                    assert traceOfTask(task) == forward(next.value, told(found))
+                match move direct(code.value.expression, input, env.value):
+                    case Ok(given): return passOn(mut run, given, next)
+                    case Err(why):
+                        proof:
+                            forwardFailed(next.value, why)
+                            assert followed(Failed(why), rest) == Failed(why)
+                        return fail(mut run, why)
             proof:
                 tracedSteps(code.value, input, env)
                 stepsOn(next.value, traced(code.value, input, env), rest)
             begin(mut run.work, code, input, env, next)
-        case Items(items, at, next):
-            proof:
-                listedSteps(items, at)
-                stepsOn(next.value, listed(items, at), rest)
-            giveItem(mut run.work, items, at, next)
-        case Count(at, end, by, left, next):
-            proof:
-                countedSteps(at, end, by, left)
-                stepsOn(next.value, counted(at, end, by, left), rest)
-            giveNumber(mut run.work, at, end, by, left, next)
+        case Items(items, at, next): return passItem(mut run, items, at, next)
+        case Count(at, end, by, left, next): return passNumber(mut run, at, end, by, left, next)
         case Within(kind, work, next):
             proof:
                 given = forward(next.value, within(kind, traceOf(work, len(work))))
@@ -181,11 +179,24 @@ fn fail(mut run: Machine, move why: value.Value) -> Answer:
                 case _: push(mut run.work, Break(why))
     return Working
 
-lemma forwardFailed(next: Next, why: value.Value):
-    ensure forward(next, Failed(why)) == Failed(why)
-    decreases size(next)
-    if next is Link:
-        forwardFailed(next.more.value, why)
+fn passOn(mut run: Machine, move given: value.Value, next: Shared[Next]) -> Answer:
+    below = traceOf(old(run).work, len(old(run).work))
+    before = around(old(run).outer, followed(forward(next.value, made(given)), below))
+    ensure result is Found or result is Working
+    ensure result is Working implies before == Step(whole(run))
+    ensure result is Found implies before == Made(result.value, whole(run))
+    if next.value is End:
+        proof:
+            assert followed(made(given), below) == Made(given, below)
+        return emit(mut run, given)
+    proof:
+        outer = run.outer
+        deliverySteps(next.value, given)
+        after = forward(next.value.more.value, restOf(local(next.value.frame, given)))
+        assert followed(Step(after), below) == Step(followed(after, below))
+        aroundStep(outer, followed(after, below))
+    deliver(mut run.work, given, next)
+    return Working
 
 fn emit(mut run: Machine, move given: value.Value) -> Answer:
     before = around(old(run).outer, Made(given, traceOf(old(run).work, len(old(run).work))))
@@ -487,7 +498,14 @@ fn finish(
             proof:
                 forwardEnded(next.value)
 
+lemma forwardFailed(next: Next, why: value.Value):
+    ensure forward(next, Failed(why)) == Failed(why)
+    decreases size(next)
+    if next is Link:
+        forwardFailed(next.more.value, why)
+
 lemma tracedSteps(code: Code, input: value.Value, env: Shared[Env]):
+    require code is not Direct
     ensure traced(code, input, env) is Step
     pass
 
@@ -507,13 +525,14 @@ fn begin(
     move env: Shared[Env],
     move next: Shared[Next]
 ):
+    require code.value is not Direct
     ensure traceOf(work, len(work))
         == followed(
             forward(next.value, restOf(traced(code.value, input, env))),
             traceOf(old(work), len(old(work)))
         )
     match code.value:
-        case Direct(expression): give(mut work, direct(expression, input, env.value), next)
+        case Direct(_): pass
         case Nothing:
             proof:
                 forwardEnded(next.value)
@@ -556,7 +575,12 @@ fn beginDirect(
     move env: Shared[Env],
     move next: Shared[Next]
 ):
-    require code is Onto or code is Name or code is Test or code is Preferred or code is Tried
+    require code is Onto
+        or code is Scattered
+        or code is Name
+        or code is Test
+        or code is Preferred
+        or code is Tried
     ensure traceOf(work, len(work))
         == followed(
             forward(next.value, restOf(traced(code, input, env))),
@@ -567,6 +591,10 @@ fn beginDirect(
             match move direct(first, input, env.value):
                 case Err(why): give(mut work, Err(why), next)
                 case Ok(given): push(mut work, Run(second.clone(), given, env, next))
+        case Scattered(from):
+            match move direct(from, input, env.value):
+                case Err(why): give(mut work, Err(why), next)
+                case Ok(given): spread(mut work, given, next)
         case Name(source, body):
             match move direct(source, input.clone(), env.value):
                 case Err(why): give(mut work, Err(why), next)
@@ -594,31 +622,36 @@ fn beginDirect(
                 case Ok(given): push(mut work, Give(given, next))
         case _: pass
 
-lemma listedSteps(items: List[value.Value], at: int):
-    ensure listed(items, at) is Step
-    pass
-
-fn giveItem(mut work: List[Task], move items: List[value.Value], at: int, move next: Shared[Next]):
-    ensure traceOf(work, len(work))
-        == followed(
-            forward(next.value, restOf(listed(items, at))), traceOf(old(work), len(old(work)))
-        )
+fn passItem(
+    mut run: Machine, move items: List[value.Value], at: int, move next: Shared[Next]
+) -> Answer:
+    below = traceOf(old(run).work, len(old(run).work))
+    before = around(old(run).outer, followed(forward(next.value, listed(items, at)), below))
+    ensure result is Found or result is Working
+    ensure result is Working implies before == Step(whole(run))
+    ensure result is Found implies before == Made(result.value, whole(run))
     if at < 0 or at >= len(items):
         proof:
-            forwardEnded(next.value)
-        return
+            nothingLeft(run.outer, next.value, below)
+        return Working
     proof:
-        below = traceOf(work, len(work))
-        given = items[at]
-        assert followed(made(given), listed(items, at + 1)) == Made(given, listed(items, at + 1))
-        bothForward(next.value, made(given), listed(items, at + 1), below)
         whole = items
+        more = listed(items, at + 1)
+        assert followed(made(items[at]), more) == Made(items[at], more)
+        bothForward(next.value, made(items[at]), more, below)
     mut left = items
     item = left[at].replace(value.Null)
     proof:
         listedIsSame(whole, left, at + 1)
-    push(mut work, Items(left, at + 1, next.clone()))
-    push(mut work, Give(item, next))
+    push(mut run.work, Items(left, at + 1, next.clone()))
+    return passOn(mut run, item, next)
+
+lemma nothingLeft(outer: List[Level], next: Next, below: Trace):
+    ensure around(outer, followed(forward(next, Step(Ended)), below)) == Step(around(outer, below))
+    forwardStep(next, Ended)
+    forwardEnded(next)
+    assert followed(Step(Ended), below) == Step(followed(Ended, below))
+    aroundStep(outer, below)
 
 lemma listedIsSame(a: List[value.Value], b: List[value.Value], at: int):
     require at >= 0 and len(a) == len(b)
@@ -629,31 +662,34 @@ lemma listedIsSame(a: List[value.Value], b: List[value.Value], at: int):
         assert a[at] == b[at]
         listedIsSame(a, b, at + 1)
 
-lemma countedSteps(at: f64, end: f64, by: f64, left: int):
-    ensure counted(at, end, by, left) is Step
-    pass
-
-fn giveNumber(mut work: List[Task], at: f64, end: f64, by: f64, left: int, move next: Shared[Next]):
-    ensure traceOf(work, len(work))
-        == followed(
-            forward(next.value, restOf(counted(at, end, by, left))),
-            traceOf(old(work), len(old(work)))
-        )
+fn passNumber(
+    mut run: Machine, at: f64, end: f64, by: f64, left: int, move next: Shared[Next]
+) -> Answer:
+    below = traceOf(old(run).work, len(old(run).work))
+    given = forward(next.value, counted(at, end, by, left))
+    before = around(old(run).outer, followed(given, below))
+    ensure result is Found or result is Working
+    ensure result is Working implies before == Step(whole(run))
+    ensure result is Found implies before == Made(result.value, whole(run))
     if not (by > 0.0 and at < end or by < 0.0 and at > end):
         proof:
-            forwardEnded(next.value)
-        return
+            nothingLeft(run.outer, next.value, below)
+        return Working
     if left <= 0:
-        give(mut work, functions.failure("Range is too long"), next)
-        return
+        proof:
+            why = functions.failure("Range is too long")
+            forwardStep(next.value, told(why))
+            assert followed(Step(forward(next.value, told(why))), below)
+                == Step(followed(forward(next.value, told(why)), below))
+            aroundStep(run.outer, followed(forward(next.value, told(why)), below))
+        give(mut run.work, functions.failure("Range is too long"), next)
+        return Working
     proof:
-        below = traceOf(work, len(work))
-        given = value.Number(at)
         more = counted(at + by, end, by, left - 1)
-        assert followed(made(given), more) == Made(given, more)
-        bothForward(next.value, made(given), more, below)
-    push(mut work, Count(at + by, end, by, left - 1, next.clone()))
-    push(mut work, Give(value.Number(at), next))
+        assert followed(made(value.Number(at)), more) == Made(value.Number(at), more)
+        bothForward(next.value, made(value.Number(at)), more, below)
+    push(mut run.work, Count(at + by, end, by, left - 1, next.clone()))
+    return passOn(mut run, value.Number(at), next)
 
 lemma aroundStep(outer: List[Level], trace: Trace):
     ensure around(outer, Step(trace)) == Step(around(outer, trace))
@@ -677,8 +713,8 @@ pub impl direct(
                 return combined(function, try direct(left, input, env), right.value)
             if right is Local:
                 return combined(function, try direct(left, input, env), valueAt(env, right.at))
-            b = try direct(right, input.clone(), env)
-            return combined(function, try direct(left, input, env), b)
+            other = try direct(right, input.clone(), env)
+            return combined(function, try direct(left, input, env), other)
         case Chained(first, second): return direct(second, try direct(first, input, env), env)
         case Tested(from): return Ok(value.Bool(functions.isTrue(try direct(from, input, env))))
         case Chosen(condition, then, otherwise):

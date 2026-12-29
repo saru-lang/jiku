@@ -86,7 +86,7 @@ impl compiled(
             one = try compiled(left, names, known)
             return Some(combined(function, one, try compiled(right, names, known)))
         case filter.Iterate(from):
-            return Some(machine.Each(Shared.new(try compiled(from, names, known))))
+            return Some(scattered(try compiled(from, names, known)))
         case filter.Slice(from, start, end):
             whole = Shared.new(try compiled(from, names, known))
             first = Shared.new(try compiled(start, names, known))
@@ -131,32 +131,37 @@ impl variableIn(name: string, names: List[string], known: Variables) -> machine.
 
 impl piped(move first: machine.Code, move second: machine.Code) -> machine.Code:
     match move first:
-        case machine.Direct(a):
+        case machine.Direct(one):
             match move second:
-                case machine.Direct(b): return machine.Direct(machine.Chained(a, b))
-                case other: return machine.Onto(a, Shared.new(other))
+                case machine.Direct(two): return machine.Direct(machine.Chained(one, two))
+                case other: return machine.Onto(one, Shared.new(other))
         case other: return machine.Then(Shared.new(other), Shared.new(second))
 
 impl named(move source: machine.Code, move body: machine.Code) -> machine.Code:
     match move source:
-        case machine.Direct(a): return machine.Name(a, Shared.new(body))
+        case machine.Direct(one): return machine.Name(one, Shared.new(body))
         case other: return machine.Let(Shared.new(other), Shared.new(body))
 
 impl changed(function: filter.Unary, move from: machine.Code) -> machine.Code:
     match move from:
-        case machine.Direct(a): return machine.Direct(machine.Changed(function.clone(), a))
+        case machine.Direct(one): return machine.Direct(machine.Changed(function.clone(), one))
         case other: return machine.Unary(function.clone(), Shared.new(other))
+
+impl scattered(move from: machine.Code) -> machine.Code:
+    match move from:
+        case machine.Direct(one): return machine.Scattered(one)
+        case other: return machine.Each(Shared.new(other))
 
 impl combined(
     function: filter.Binary, move left: machine.Code, move right: machine.Code
 ) -> machine.Code:
     match move left:
-        case machine.Direct(a):
+        case machine.Direct(one):
             match move right:
-                case machine.Direct(b):
-                    return machine.Direct(machine.Combined(function.clone(), a, b))
+                case machine.Direct(two):
+                    return machine.Direct(machine.Combined(function.clone(), one, two))
                 case other:
-                    first = Shared.new(machine.Direct(a))
+                    first = Shared.new(machine.Direct(one))
                     return machine.Binary(function.clone(), first, Shared.new(other))
         case other: return machine.Binary(function.clone(), Shared.new(other), Shared.new(right))
 
@@ -164,32 +169,33 @@ impl chosen(
     move given: machine.Code, move then: machine.Code, move otherwise: machine.Code
 ) -> machine.Code:
     match move given:
-        case machine.Direct(a):
+        case machine.Direct(one):
             match move then:
-                case machine.Direct(b):
+                case machine.Direct(two):
                     match move otherwise:
-                        case machine.Direct(c): return machine.Direct(machine.Chosen(a, b, c))
+                        case machine.Direct(three):
+                            return machine.Direct(machine.Chosen(one, two, three))
                         case other:
-                            yes = Shared.new(machine.Direct(b))
-                            return machine.Test(a, yes, Shared.new(other))
-                case other: return machine.Test(a, Shared.new(other), Shared.new(otherwise))
+                            yes = Shared.new(machine.Direct(two))
+                            return machine.Test(one, yes, Shared.new(other))
+                case other: return machine.Test(one, Shared.new(other), Shared.new(otherwise))
         case other:
             return machine.Choice(Shared.new(other), Shared.new(then), Shared.new(otherwise))
 
 impl tested(move from: machine.Code) -> machine.Code:
     match move from:
-        case machine.Direct(a): return machine.Direct(machine.Tested(a))
+        case machine.Direct(one): return machine.Direct(machine.Tested(one))
         case other: return machine.Truth(Shared.new(other))
 
 impl preferred(move left: machine.Code, move right: machine.Code) -> machine.Code:
     match move left:
-        case machine.Direct(a):
+        case machine.Direct(one):
             match move right:
-                case machine.Direct(b): return machine.Direct(machine.Fallback(a, b))
-                case other: return machine.Preferred(a, Shared.new(other))
+                case machine.Direct(two): return machine.Direct(machine.Fallback(one, two))
+                case other: return machine.Preferred(one, Shared.new(other))
         case other: return machine.Other(Shared.new(other), Shared.new(right))
 
 impl attempted(move body: machine.Code, move handler: machine.Code) -> machine.Code:
     match move body:
-        case machine.Direct(a): return machine.Tried(a, Shared.new(handler))
+        case machine.Direct(one): return machine.Tried(one, Shared.new(handler))
         case other: return machine.Attempt(Shared.new(other), Shared.new(handler))

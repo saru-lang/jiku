@@ -8,7 +8,7 @@ It is written in [Saru](https://github.com/saru-lang/saru), whose compiler prove
 - each filter ends,
 - nothing outside of the data is read, and no number overflows unnoticed.
 
-That jq gives the same is no proof but [a comparison](tests/jq.sa), of 685 commands on 73 inputs each and of jq's own tests.
+That jq gives the same is no proof but [a comparison](tests/jq.sa), of 700 commands on 73 inputs each and of jq's own tests.
 
 ## Install
 
@@ -58,7 +58,7 @@ salt, tea
 - `ldexp(1; infinite)` and `ldexp(1; nan)` give on every system what jq gives on ARM. With jq on Intel both are 0.
 - `--seq` takes each mark RS in the input as a space. `--stream` reads a whole value before its first event. So a key that an object has twice comes once, and a value that ends too soon gives nothing. There is no `--stream-errors`.
 - The last digit of `sin`, `exp`, `hypot` and the like can be another one, as it can between two builds of jq.
-- A range has at most 100,000,000 numbers, and all are made before the first is used: `limit(3; range(1; infinite))` gives the right answer and takes 6 GB. Inputs nest at most 1000 levels deep, and brackets in a filter about 500.
+- A range has at most 100,000,000 numbers. Inputs nest at most 1000 levels deep, and brackets in a filter about 500.
 - Calls of functions nest at most 1000 levels deep, counted with the filters around them, so `walk` ends with an error at values of some 400 levels. A call that comes last does not count: `def f: if . > 1000000 then . else . + 1 | f end; 0 | f` works.
 
 ### Regular expressions

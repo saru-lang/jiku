@@ -161,6 +161,8 @@ lemma gives(
             ):
                 itemsGive(v)
             throughIsEach(machine.traced(a, input, env), machine.Spread, fn(given) = itemsOf(given))
+            scatteredGives(a, input, env)
+            assert code == Some(scattered(a))
         case filter.Slice(from, start, end):
             gives(from, names, known, input, env, inner)
             gives(start, names, known, input, env, inner)
@@ -390,8 +392,7 @@ lemma directGoesThrough(
 lemma directGives(expression: machine.Expression, input: value.Value, env: Shared[machine.Env]):
     found = machine.direct(expression, input, env.value)
     ensure outcomeOf(machine.traced(machine.Direct(expression), input, env)) == outcome(found)
-    assert machine.traced(machine.Direct(expression), input, env)
-        == machine.Step(machine.told(found))
+    assert machine.traced(machine.Direct(expression), input, env) == machine.told(found)
     toldGives(found)
 
 lemma followedGives(a: machine.Trace, b: machine.Trace):
@@ -840,6 +841,27 @@ lemma listedGives(items: List[value.Value], at: int):
     if at < len(items):
         listedGives(items, at + 1)
         assert items[at:] == [items[at]] + items[at + 1:]
+
+lemma scatteredGives(a: machine.Code, input: value.Value, env: Shared[machine.Env]):
+    trace = machine.traced(a, input, env)
+    ensure outcomeOf(machine.traced(scattered(a), input, env))
+        == outcomeOf(machine.through(trace, machine.Spread))
+    if a is machine.Direct:
+        directGoesThrough(a.expression, input, env, machine.Spread)
+        found = machine.direct(a.expression, input, env.value)
+        code = machine.Scattered(a.expression)
+        assert scattered(a) == code
+        if found is Ok:
+            made = machine.Step(machine.listedOf(machine.itemsOf(found.value)))
+            assert machine.local(machine.Spread, found.value) == made
+            assert machine.traced(code, input, env) == made
+        else:
+            assert machine.traced(code, input, env) == machine.Step(machine.Failed(found.why))
+    else:
+        code = machine.Each(Shared.new(a))
+        assert scattered(a) == code
+        assert machine.traced(code, input, env)
+            == machine.Step(machine.through(trace, machine.Spread))
 
 lemma sliceGives(
     from: machine.Code,

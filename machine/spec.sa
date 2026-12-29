@@ -24,6 +24,7 @@ pub type Code = Direct(expression: Expression)
     | Unary(function: filter.Unary, from: Shared[Code])
     | Binary(function: filter.Binary, left: Shared[Code], right: Shared[Code])
     | Each(from: Shared[Code])
+    | Scattered(from: Expression)
     | Slice(from: Shared[Code], start: Shared[Code], end: Shared[Code])
     | Truth(from: Shared[Code])
     | Choice(condition: Shared[Code], then: Shared[Code], otherwise: Shared[Code])
@@ -150,7 +151,7 @@ pub fn told(found: Result[value.Value, value.Value]) -> Trace:
 pub fn traced(code: Code, input: value.Value, env: Shared[Env]) -> Trace:
     decreases size(code) + 1, 7, 0
     match code:
-        case Direct(expression): return Step(told(direct(expression, input, env.value)))
+        case Direct(expression): return told(direct(expression, input, env.value))
         case Nothing: return Step(Ended)
         case Then(first, second):
             return Step(through(traced(first.value, input, env), PipeTo(second, env)))
@@ -168,6 +169,10 @@ pub fn traced(code: Code, input: value.Value, env: Shared[Env]) -> Trace:
         case Unary(function, from):
             return Step(through(traced(from.value, input, env), UnaryOf(function)))
         case Each(from): return Step(through(traced(from.value, input, env), Spread))
+        case Scattered(from):
+            match direct(from, input, env.value):
+                case Err(why): return Step(Failed(why))
+                case Ok(given): return Step(listedOf(itemsOf(given)))
         case Truth(from): return Step(through(traced(from.value, input, env), TruthOf))
         case Let(first, _)
                 | Binary(_, _, first)
@@ -321,7 +326,7 @@ pub fn listed(items: List[value.Value], at: int) -> Trace:
     decreases len(items) - at
     if at < 0 or at >= len(items):
         return Step(Ended)
-    return Step(Made(items[at], listed(items, at + 1)))
+    return Made(items[at], listed(items, at + 1))
 
 fn countWanted(count: value.Value) -> wanted: Result[int, value.Value]:
     ensure wanted is Ok implies wanted.value >= 0
@@ -346,7 +351,7 @@ pub fn counted(at: f64, end: f64, by: f64, left: int) -> Trace:
         return Step(Ended)
     if left <= 0:
         return Step(told(functions.failure("Range is too long")))
-    return Step(Made(value.Number(at), counted(at + by, end, by, left - 1)))
+    return Made(value.Number(at), counted(at + by, end, by, left - 1))
 
 pub fn within(kind: Kind, trace: Trace) -> Trace:
     decreases size(kind.handler) + 2

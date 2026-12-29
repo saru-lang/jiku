@@ -71,7 +71,7 @@ fn compiled(program: filter.Filter, names: List[string], known: Variables) -> Op
             one = try compiled(left, names, known)
             return Some(combined(function, one, try compiled(right, names, known)))
         case filter.Iterate(from):
-            return Some(machine.Each(Shared.new(try compiled(from, names, known))))
+            return Some(scattered(try compiled(from, names, known)))
         case filter.Slice(from, start, end):
             whole = Shared.new(try compiled(from, names, known))
             first = Shared.new(try compiled(start, names, known))
@@ -133,6 +133,11 @@ fn changed(function: filter.Unary, from: machine.Code) -> machine.Code:
     match from:
         case machine.Direct(a): return machine.Direct(machine.Changed(function, a))
         case _: return machine.Unary(function, Shared.new(from))
+
+fn scattered(from: machine.Code) -> machine.Code:
+    match from:
+        case machine.Direct(a): return machine.Scattered(a)
+        case _: return machine.Each(Shared.new(from))
 
 fn combined(function: filter.Binary, left: machine.Code, right: machine.Code) -> machine.Code:
     match (left, right):

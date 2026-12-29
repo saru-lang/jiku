@@ -8,6 +8,12 @@ The `spec.sa` files say what jiku does, and the compiler proves that the code do
 
 What no promise can say is that jq does the same. `tests/jq.sa` runs both on `tests/inputs.json`, and `saru test .` names each difference. A run of either that takes too long is a failure and never the same as another. A filter or option that is new gets a line in `tests/filters.txt`, `tests/commands.txt` or `tests/streams.txt`. `tests/jq.test` is jq's own suite, as jq 1.8.2 has it, and `tests/differences.txt` has the filters there where jiku differs on purpose.
 
+## What runs a filter
+
+Two things do, until [the machine](https://github.com/saru-lang/jiku/issues/25) knows every kind of filter. `compiled` in `evaluation/spec.sa` gives code for a filter that has only kinds which the machine in `machine/` knows, and the evaluator runs any other. Both are proved to give `run`. So a change of what such a kind means is made in `run`, in `machine/` and in the evaluator, and a filter of `tests/` reaches only one of the two: within `[ ]`, it is the evaluator.
+
+A filter means a `Trace` to the machine, and each step of the machine takes one `Step` or one result off it. That is why its loop ends, and why its proofs are equations: a new kind says in `traced` where its steps are, one for each time that the loop goes around.
+
 ## What is easily broken
 
 - Arrays and objects are in a `Shared` (`value/items.sa`). One with a single owner is changed in place, and any other is copied by the first change. So a clone that is still alive while a value changes makes a `reduce` take quadratic time, and no proof shows it. `tests/cost.py` finds it, for the filters of `tests/costs.txt`: it counts the instructions at a size and at four times that size. A filter that builds something gets a line there.
