@@ -3,7 +3,7 @@ use functions
 use machine
 use value
 
-const mostWaiting = 10_000_000
+const mostWaiting = 3_000_000
 const fewestWaiting = 1000
 const costOfWaiting = 100_000_000
 
