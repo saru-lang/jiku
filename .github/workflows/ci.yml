@@ -7,6 +7,7 @@ on:
 permissions:
   contents: read
 
+# Only check proves, and the others find its proofs.
 jobs:
   check:
     runs-on: ubuntu-24.04
@@ -16,8 +17,15 @@ jobs:
       - uses: ./.github/actions/saru
       - run: saru fmt --check .
       - run: saru check --strict .
+      # Also when the time is over, so that another try goes on from there.
+      - if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/saru
+          key: saru-0.7.1-${{ runner.os }}-${{ hashFiles('**/*.sa') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   compare:
+    needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -32,7 +40,7 @@ jobs:
           echo "$RUNNER_TEMP/jq" >> "$GITHUB_PATH"
       - run: saru test --strict .
 
-  # Instructions are counted, so other work on the machine changes nothing. The proofs come from check.
+  # Instructions are counted, so other work on the machine changes nothing.
   cost:
     needs: check
     runs-on: ubuntu-24.04
