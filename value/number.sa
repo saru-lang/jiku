@@ -27,8 +27,6 @@ impl canonicalText(d: Decimal) -> bytes:
         out.append(plainText(d.digits, len(d.digits) + d.power))
         return out
     out.append(pointAfterFirst(d.digits))
-    proof:
-        assert -4 * furthest <= exponent and exponent <= 4 * furthest
     if exponent < 0:
         out.append("E-")
         out.append(abs(exponent).decimal())
@@ -40,7 +38,6 @@ impl canonicalText(d: Decimal) -> bytes:
 impl plainText(digits: bytes, point: int) -> bytes:
     mut out: bytes = []
     if point <= 0:
-        assert zeros(0) == ""
         out.append("0.")
         mut i = point
         while i < 0:
@@ -48,7 +45,6 @@ impl plainText(digits: bytes, point: int) -> bytes:
             invariant i <= 0
             invariant out == "0." + zeros(i - point)
             decreases 0 - i
-            assert zeros(i + 1 - point) == zeros(i - point) + "0"
             out.push('0')
             i += 1
         out.append(digits)
@@ -66,34 +62,12 @@ impl zeros(n: int) -> bytes:
     mut out: bytes = []
     mut i = 0
     while i < n:
-        invariant 0 <= i
-        invariant i <= n or n <= 0
-        invariant n <= 0 implies i == 0
-        invariant out == zeros(i)
         decreases n - i
-        proof:
-            zerosStep(i)
         out.push('0')
         i += 1
     if n <= 0:
-        proof:
-            zerosNothing(n)
-            zerosNothing(0)
-        assert out == zeros(n)
         return out
-    assert i == n
-    assert out == zeros(n)
     return out
-
-lemma zerosStep(i: int):
-    require 0 <= i
-    ensure zeros(i + 1) == zeros(i) + "0"
-    pass
-
-lemma zerosNothing(n: int):
-    require n <= 0
-    ensure zeros(n) == ""
-    pass
 
 impl pointAfterFirst(digits: bytes) -> bytes:
     if len(digits) <= 1:
@@ -122,12 +96,8 @@ impl withoutPoint(s: bytes) -> bytes:
 
 impl exponentAt(s: bytes, at: int) -> place: int:
     if at < 0:
-        proof:
-            exponentAtBefore(s, at)
         return len(s)
     if at >= len(s):
-        proof:
-            exponentAtEnds(s, at)
         return len(s)
     mut i = at
     while i < len(s) and s[i] != 'e' and s[i] != 'E':
@@ -135,37 +105,15 @@ impl exponentAt(s: bytes, at: int) -> place: int:
         invariant exponentAt(s, at) == exponentAt(s, i)
         decreases len(s) - i
         proof:
-            exponentAtStep(s, i)
+            assert exponentAt(s, i) == exponentAt(s, i + 1)
         i += 1
     if i < len(s):
         proof:
-            exponentAtStops(s, i)
-        assert exponentAt(s, at) == i
+            assert exponentAt(s, i) == i
         return i
     proof:
-        exponentAtEnds(s, i)
-    assert exponentAt(s, at) == len(s)
+        assert exponentAt(s, i) == len(s)
     return len(s)
-
-lemma exponentAtBefore(s: bytes, at: int):
-    require at < 0
-    ensure exponentAt(s, at) == len(s)
-    pass
-
-lemma exponentAtEnds(s: bytes, i: int):
-    require len(s) <= i
-    ensure exponentAt(s, i) == len(s)
-    pass
-
-lemma exponentAtStep(s: bytes, i: int):
-    require 0 <= i and i < len(s) and s[i] != 'e' and s[i] != 'E'
-    ensure exponentAt(s, i) == exponentAt(s, i + 1)
-    pass
-
-lemma exponentAtStops(s: bytes, i: int):
-    require 0 <= i and i < len(s) and (s[i] == 'e' or s[i] == 'E')
-    ensure exponentAt(s, i) == i
-    pass
 
 impl significant(digits: bytes) -> bytes:
     mut i = 0
@@ -219,7 +167,9 @@ impl withoutZeros(digits: bytes) -> bytes:
         invariant n <= len(digits)
         invariant withoutZeros(digits) == withoutZeros(digits[:n])
         decreases n
+        assert withoutZeros(digits[:n]) == withoutZeros(digits[:n][:n - 1])
         n -= 1
+    assert withoutZeros(digits[:n]) == digits[:n]
     return digits[:n].clone()
 
 pub impl toFloat(digits: bytes) -> f64:

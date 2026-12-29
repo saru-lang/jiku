@@ -13,8 +13,6 @@ impl membersOfFirst(items: List[value.Value], n: int) -> Result[
         decreases n - i
         match memberOf(items[i]):
             case Ok(found):
-                proof:
-                    membersOfFirstStepOk(items, i, out, found)
                 out.put(found.key, found.value)
                 i += 1
             case Err(why):
@@ -24,18 +22,6 @@ impl membersOfFirst(items: List[value.Value], n: int) -> Result[
                         membersOfFirstPropagates(items, n, i + 1)
                 return Err(why)
     return Ok(out)
-
-lemma membersOfFirstStepOk(
-    items: List[value.Value],
-    i: int,
-    out: Map[string, value.Value],
-    found: Map.Entry[string, value.Value]
-):
-    require 0 <= i and i < len(items)
-    require membersOfFirst(items, i) == Ok(out)
-    require memberOf(items[i]) == Ok(found)
-    ensure membersOfFirst(items, i + 1) == Ok(out.put(found.key, found.value))
-    pass
 
 lemma membersOfFirstStepErr(
     items: List[value.Value], i: int, out: Map[string, value.Value], why: value.Value
@@ -91,8 +77,6 @@ impl mergedFirst(
         case value.Object(ms):
             match last.value:
                 case value.Object(ns):
-                    proof:
-                        assert size(ns.map()) < size(more)
                     inner = mergedFirst(ms.map(), ns.map(), len(ns.map()))
                     before.put(last.key.clone(), value.Object(value.Members.of(inner)))
                 case _: before.put(last.key.clone(), last.value.clone())

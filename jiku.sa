@@ -28,8 +28,6 @@ impl usualOptions() -> Options:
     )
 
 impl readCommand(args: List[bytes]) -> Result[Command, Misuse]:
-    proof:
-        assert args[0:] == args
     return restRead(args, 0, usualOptions(), [], Files)
 
 proof optionsAreRead():
@@ -48,13 +46,6 @@ proof argumentsAreRead():
     one = value.String("1")
     two = value.Number(2.0)
     usual = usualOptions()
-    assert value.number("2") == two
-    assert json.readAs[value.Value]("2", 0) == Ok(json.Read[value.Value](two, 1))
-    assert value.next("2", 0) == value.Found(two, 1)
-    assert commandFrom([".", "f", "--args", "1", "--jsonargs", "2"], usual, [], Files)
-        == commandFrom(["f", "--args", "1", "--jsonargs", "2"], usual, ["."], Files)
-    assert commandFrom(["1", "--jsonargs", "2"], usual, [".", "f"], Texts)
-        == commandFrom(["--jsonargs", "2"], usual.with(positional = [one]), [".", "f"], Texts)
     assert commandFrom(["2"], usual.with(positional = [one]), [".", "f"], Values)
         == commandFrom(
             [], usual.with(positional = [one]).with(positional = [one, two]), [".", "f"], Values
@@ -193,16 +184,24 @@ impl withRest(
     mut chosen = options.clone()
     mut at = 0
     while at < len(args):
-        invariant 0 <= at <= len(args)
+        invariant 0 <= at
         invariant withRest(args, options, before, rest) == withRest(args[at:], chosen, items, rest)
         decreases len(args) - at
         if len(items) == 0:
+            assert withRest(args[at:], chosen, items, rest)
+                == withRest(args[at:][1:], chosen, [args[at]], rest)
             items.push(args[at].clone())
         else:
             match withPositional(chosen, args[at], rest):
-                case Err(why): return Err(why)
-                case Ok(known): chosen = known
+                case Err(why):
+                    assert withRest(args[at:], chosen, items, rest) == Err(why)
+                    return Err(why)
+                case Ok(known):
+                    assert withRest(args[at:], chosen, items, rest)
+                        == withRest(args[at:][1:], known, items, rest)
+                    chosen = known
         at += 1
+    assert withRest(args[at:], chosen, items, rest) == Ok(Run(chosen, items))
     return Ok(Run(chosen, items))
 
 impl withPositional(options: Options, text: bytes, rest: Rest) -> Result[Options, Misuse]:
@@ -313,27 +312,13 @@ impl answerAll[W: io.Writer](
     program: filter.Filter, options: Options, text: bytes, mut out: W
 ) -> Result[Ending, errors.Problem]:
     if options.isInputNull:
-        proof:
-            assert reply(program, options, text) == answer(program, options, value.Null)
         return writeOne(answer(program, options, value.Null), mut out)
     if options.isInputText and options.isInputJoined:
-        proof:
-            assert reply(program, options, text) == answer(program, options, valueOfText(text))
-            assert valueOfShortText(text) == valueOfText(text)
-            assert answer(program, options, valueOfShortText(text))
-                == answer(program, options, valueOfText(text))
         return writeOne(answer(program, options, valueOfShortText(text)), mut out)
     if options.isInputText:
-        proof:
-            assert reply(program, options, text) == repliesToLines(program, options, text, 0)
         return writeLines(program, options, text, 0, mut out)
     if options.isInputJoined:
-        proof:
-            assert reply(program, options, text)
-                == replyToWhole(program, options, text, markEnd(text), [])
         return writeSlurp(program, options, text, markEnd(text), mut out)
-    proof:
-        assert reply(program, options, text) == replies(program, options, text, markEnd(text))
     return writeReplies(program, options, text, markEnd(text), mut out)
 
 fn writeOne[W: io.Writer](move found: Reply, mut out: W) -> Result[Ending, errors.Problem]:
@@ -358,6 +343,7 @@ fn writeLines[W: io.Writer](
     proof:
         mut sofar: Reply = Reply("", Ending("", None, Unused))
         out.tookNone()
+        replyNothingChanges(repliesToLines(program, options, text, at))
     mut done = Ending("", None, Unused)
     mut i = at
     while i < len(text):
@@ -377,6 +363,7 @@ fn writeLines[W: io.Writer](
         try out.write(found.output)
         proof:
             out.tookMore(old(out), before, did, sofar.output, effects[len(did):], found.output)
+            followedIsAssociative(sofar, found, repliesToLines(program, options, text, end + 1))
             sofar = followed(sofar, found)
         match move found:
             case Reply(_, ending):
@@ -386,6 +373,15 @@ fn writeLines[W: io.Writer](
         assert repliesToLines(program, options, text, i) == Reply("", Ending("", None, Unused))
         replyNothingChanges(sofar)
     return Ok(done)
+
+lemma replyNothingChanges(a: Reply):
+    ensure followed(Reply("", Ending("", None, Unused)), a) == a
+    ensure followed(a, Reply("", Ending("", None, Unused))) == a
+    pass
+
+lemma followedIsAssociative(a: Reply, b: Reply, c: Reply):
+    ensure followed(followed(a, b), c) == followed(a, followed(b, c))
+    pass
 
 fn endingAfterMove(move first: Ending, move second: Ending) -> Ending:
     ensure result == endingAfter(first, second)
@@ -418,11 +414,6 @@ fn lastOf(first: Option[value.Value], second: Option[value.Value]) -> Option[val
 
 fn stateOf(first: State, second: State) -> State:
     return first if second is Unused else second
-
-lemma replyNothingChanges(a: Reply):
-    ensure followed(Reply("", Ending("", None, Unused)), a) == a
-    ensure followed(a, Reply("", Ending("", None, Unused))) == a
-    pass
 
 fn writeSlurp[W: io.Writer](
     program: filter.Filter, options: Options, text: bytes, at: int, mut out: W
@@ -485,6 +476,7 @@ fn writeReplies[W: io.Writer](
     proof:
         mut sofar: Reply = Reply("", Ending("", None, Unused))
         out.tookNone()
+        replyNothingChanges(replies(program, options, text, at))
     mut done = Ending("", None, Unused)
     mut i = at
     while true:
@@ -518,6 +510,7 @@ fn writeReplies[W: io.Writer](
                     out.tookMore(
                         old(out), before, did, sofar.output, effects[len(did):], found.output
                     )
+                    followedIsAssociative(sofar, found, replies(program, options, text, end))
                     sofar = followed(sofar, found)
                 match move found:
                     case Reply(_, ending):
@@ -528,6 +521,8 @@ impl replies(program: filter.Filter, options: Options, text: bytes, at: int) -> 
     decreases len(text) - at
     mut done = Reply("", Ending("", None, Unused))
     mut i = at
+    proof:
+        replyNothingChanges(replies(program, options, text, at))
     while true:
         invariant at <= i <= len(text)
         invariant followed(done, replies(program, options, text, i))
@@ -535,10 +530,25 @@ impl replies(program: filter.Filter, options: Options, text: bytes, at: int) -> 
         decreases len(text) - i
         match value.next(text, i):
             case value.End: break
-            case value.Malformed(place): return followed(done, unreadable(place))
+            case value.Malformed(place):
+                assert replies(program, options, text, i) == unreadable(place)
+                return followed(done, unreadable(place))
             case value.Found(input, end):
+                proof:
+                    assert replies(program, options, text, i)
+                        == followed(
+                            answered(program, options, input), replies(program, options, text, end)
+                        )
+                    followedIsAssociative(
+                        done,
+                        answered(program, options, input),
+                        replies(program, options, text, end)
+                    )
                 done = followed(done, answered(program, options, input))
                 i = end
+    proof:
+        assert replies(program, options, text, i) == Reply("", Ending("", None, Unused))
+        replyNothingChanges(done)
     return done
 
 impl replyToWhole(
@@ -547,16 +557,22 @@ impl replyToWhole(
     mut items = before
     mut i = at
     while i < len(text):
-        invariant at <= i <= len(text)
+        invariant 0 <= i <= len(text)
         invariant replyToWhole(program, options, text, at, before)
             == replyToWhole(program, options, text, i, items)
         decreases len(text) - i
         match value.next(text, i):
             case value.End: break
-            case value.Malformed(place): return unreadable(place)
+            case value.Malformed(place):
+                assert replyToWhole(program, options, text, i, items) == unreadable(place)
+                return unreadable(place)
             case value.Found(input, end):
+                assert replyToWhole(program, options, text, i, items)
+                    == replyToWhole(program, options, text, end, items + partsOf(input, options))
                 appendParts(mut items, input, options)
                 i = end
+    assert replyToWhole(program, options, text, i, items)
+        == answer(program, options, value.Array(items))
     return answer(program, options, value.Array(value.Items.of(items)))
 
 impl lineEnd(s: bytes, at: int) -> int:
@@ -567,7 +583,9 @@ impl lineEnd(s: bytes, at: int) -> int:
         invariant at <= i <= len(s)
         invariant lineEnd(s, i) == lineEnd(s, at)
         decreases len(s) - i
+        assert lineEnd(s, i) == lineEnd(s, i + 1)
         i += 1
+    assert lineEnd(s, i) == i
     return i
 
 impl followed(move first: Reply, move second: Reply) -> Reply:
@@ -605,9 +623,18 @@ impl valuesFrom(text: bytes, at: int) -> Option[List[value.Value]]:
             implies valuesFrom(text, at) == Some(items + valuesFrom(text, i).value)
         decreases len(text) - i
         match value.next(text, i):
-            case value.End: return Some(items)
-            case value.Malformed(_): return None
+            case value.End:
+                assert valuesFrom(text, i) == Some([])
+                return Some(items)
+            case value.Malformed(_):
+                assert valuesFrom(text, i) is None
+                return None
             case value.Found(given, end):
+                proof:
+                    others = valuesFrom(text, end)
+                    assert others is None implies valuesFrom(text, i) is None
+                    assert others is Some
+                        implies valuesFrom(text, i) == Some([given] + others.value)
                 items.push(given)
                 i = end
 
@@ -728,7 +755,3 @@ impl failureText(why: value.Value) -> bytes:
     match why:
         case value.String(text): return f"jiku: error: {text}\n"
         case _: return f"jiku: error (not a string): {value.write(why)}\n"
-
-lemma followedIsAssociative(a: Reply, b: Reply, c: Reply):
-    ensure followed(followed(a, b), c) == followed(a, followed(b, c))
-    pass

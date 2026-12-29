@@ -106,11 +106,14 @@ impl plainEnd(s: bytes, at: int) -> int:
         invariant plainEnd(s, at) == plainEnd(s, i)
         decreases len(s) - i
         if s[i] != '\\' or i + 1 >= len(s):
+            assert plainEnd(s, i) == plainEnd(s, i + 1)
             i += 1
         elif s[i + 1] == '(':
             break
         else:
+            assert plainEnd(s, i) == plainEnd(s, i + 2)
             i += 2
+    assert plainEnd(s, i) == i
     return i
 
 impl unescaped(s: bytes) -> Option[string]:
@@ -170,14 +173,8 @@ lemma parenthesizedIsTried():
     ensure parse("(.a)?", []) == Ok(Try(Binary(Index, Identity, textConstant("a")), Nothing))
     a = Binary(Index, Identity, textConstant("a"))
     source = Source("(.a)?".bytes, [], [])
-    assert pipeAt(source, 1, deepest - 2) == Ok(Parsed(a, 3))
     assert afterTerm(source, Parsed(a, 4), deepest - 1) == Ok(Parsed(Try(a, Nothing), 5))
-    assert termAt(source, 0, deepest) == Ok(Parsed(Try(a, Nothing), 5))
-    assert operationAt(source, 0, 0, deepest) == Ok(Parsed(Try(a, Nothing), 5))
-    assert boundAt(source, 0, deepest) == Ok(Parsed(Try(a, Nothing), 5))
-    assert afterComma(source, Parsed(Try(a, Nothing), 5), deepest) == Ok(Parsed(Try(a, Nothing), 5))
     assert pipeAt(source, 0, deepest) == Ok(Parsed(Try(a, Nothing), 5))
-    pass
 
 proof textsAreJoined():
     joinedTexts()
@@ -193,20 +190,10 @@ lemma joinedTexts():
         Plus, Binary(Plus, textConstant("a"), Unary(ToString, Identity)), textConstant("b")
     )
     source = Source("\"a\\(.)b\"".bytes, [], [])
-    assert pipeAt(source, 4, deepest - 3) == Ok(Parsed(Identity, 5))
-    assert textFrom(source, 1, textConstant(""), "text", deepest - 2) == Ok(Parsed(whole, 8))
-    assert primaryAt(source, tokenAt(source.text, 0), deepest - 1) == Ok(Parsed(whole, 8))
-    assert termAt(source, 0, deepest) == Ok(Parsed(whole, 8))
-    assert operationAt(source, 0, 0, deepest) == Ok(Parsed(whole, 8))
-    assert boundAt(source, 0, deepest) == Ok(Parsed(whole, 8))
-    assert afterComma(source, Parsed(whole, 8), deepest) == Ok(Parsed(whole, 8))
     assert pipeAt(source, 0, deepest) == Ok(Parsed(whole, 8))
-    pass
 
 impl variableAt(source: Source, token: Token) -> Result[Parsed, Problem]:
-    mut name: string = ""
-    if token.start < len(source.text):
-        name = textOf(source.text, token.start + 1, token.end)
+    name = afterSign(source.text, token.start, token.end)
     if name == "__loc__":
         return Ok(Parsed(Constant(placeOf(source.text, token.start)), token.end))
     if not name in source.variables:
@@ -218,7 +205,6 @@ impl linesIn(text: bytes, at: int) -> int:
         return 0
     mut n = 0
     for i in range(at):
-        invariant n == linesIn(text, i) and n <= i
         if text[i] == '\n':
             n += 1
     return n
@@ -384,9 +370,7 @@ impl keyAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
         case Binding:
             if isNext(source, token.end, ":"):
                 return variableAt(source, token)
-            mut name: string = ""
-            if token.start < len(source.text):
-                name = textOf(source.text, token.start + 1, token.end)
+            name = afterSign(source.text, token.start, token.end)
             return Ok(Parsed(textConstant(name), token.end))
         case Quote: return textFrom(source, token.end, textConstant(""), "text", depth - 1)
         case Format:
@@ -611,15 +595,18 @@ impl afterGaps(s: bytes, at: int) -> int:
         return at
     mut i = at
     while i < len(s):
-        invariant at <= i and i <= len(s)
         invariant afterGaps(s, at) == afterGaps(s, i)
+        invariant 0 <= i
         decreases len(s) - i
         if s[i] == ' ' or s[i] == '\t' or s[i] == '\n' or s[i] == '\r':
+            assert afterGaps(s, i) == afterGaps(s, i + 1)
             i += 1
         elif s[i] == '#':
+            assert afterGaps(s, i) == afterGaps(s, lineEnd(s, i + 1))
             i = lineEnd(s, i + 1)
         else:
             break
+    assert afterGaps(s, i) == i
     return i
 
 impl lineEnd(s: bytes, at: int) -> int:
@@ -630,7 +617,9 @@ impl lineEnd(s: bytes, at: int) -> int:
         invariant at <= i and i <= len(s)
         invariant lineEnd(s, at) == lineEnd(s, i)
         decreases len(s) - i
+        assert lineEnd(s, i) == lineEnd(s, i + 1)
         i += 1
+    assert lineEnd(s, i) == i
     return i
 
 impl nameEnd(s: bytes, at: int) -> int:
@@ -641,7 +630,9 @@ impl nameEnd(s: bytes, at: int) -> int:
         invariant at <= i and i <= len(s)
         invariant nameEnd(s, at) == nameEnd(s, i)
         decreases len(s) - i
+        assert nameEnd(s, i) == nameEnd(s, i + 1)
         i += 1
+    assert nameEnd(s, i) == i
     return i
 
 impl digitsEnd(s: bytes, at: int) -> int:
@@ -652,7 +643,9 @@ impl digitsEnd(s: bytes, at: int) -> int:
         invariant at <= i and i <= len(s)
         invariant digitsEnd(s, at) == digitsEnd(s, i)
         decreases len(s) - i
+        assert digitsEnd(s, i) == digitsEnd(s, i + 1)
         i += 1
+    assert digitsEnd(s, i) == i
     return i
 
 impl signSize(s: bytes, at: int, n: int) -> int:
@@ -670,8 +663,3 @@ fn tailStartsWith(s: bytes, at: int, sign: bytes) -> bool:
     if at > len(s):
         return s[len(s):].startsWith(sign)
     return s[at:].startsWith(sign)
-
-lemma textOfBeyond(s: bytes, start: int, end: int):
-    require len(s) <= start
-    ensure textOf(s, start, end) == ""
-    pass

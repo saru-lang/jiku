@@ -13,6 +13,7 @@ pub impl order(a: Value, b: Value) -> Order:
             if len(xs.list()) == 1 and len(ys.list()) == 1:
                 proof:
                     orderOfOneItem(xs.list()[0], ys.list()[0])
+                    assert xs == [xs[0]] and ys == [ys[0]]
                 return order(xs.list()[0], ys.list()[0])
             return orderOfItemsAsTheyAre(xs.list(), ys.list(), 0)
         case(Object(ms), Object(ns)):
@@ -31,7 +32,6 @@ lemma orderOfOneItem(x: Value, y: Value):
         assert orderOfSizes(1, 1) is Same
     else:
         assert orderOfItems([x], [y], 0) == order(x, y)
-    pass
 
 fn orderOfItemsAsTheyAre(xs: List[Value], ys: List[Value], i: int) -> Order:
     require 0 <= i and i <= len(xs) and i <= len(ys)

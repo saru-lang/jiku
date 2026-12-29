@@ -64,6 +64,7 @@ impl index(given: value.Value, key: value.Value) -> Result[value.Value, value.Va
         case _: return indexFailure(given, key)
 
 fn indexFailure(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    ensure result == failure("Cannot index " + typeName(given) + " with " + described(key))
     return failure("Cannot index " + typeName(given) + " with " + described(key))
 
 fn sliced(given: value.Value, bounds: Map[string, value.Value]) -> Result[value.Value, value.Value]:
@@ -135,6 +136,8 @@ impl hasKey(given: value.Value, key: value.Value) -> Result[value.Value, value.V
         case _: return keyFailure(given, key)
 
 fn keyFailure(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    ensure result
+        == failure("Cannot check whether " + typeName(given) + " has a " + typeName(key) + " key")
     return failure("Cannot check whether " + typeName(given) + " has a " + typeName(key) + " key")
 
 impl contains(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
@@ -171,24 +174,11 @@ impl isIn(b: value.Value, a: value.Value) -> bool:
                                 for j in range(i)
                             )
                         given = mine.getOr(name, missing)
-                        proof:
-                            objectPartsAreSmaller(other, i)
-                            assert name == other[i].key
-                            assert item == other[i].value
                         if not mine.has(name) or not isIn(item, given):
                             found = false
-                        else:
-                            proof:
-                                assert mine.has(other[i].key)
-                                    and isIn(other[i].value, mine.getOr(other[i].key, missing))
                     return found
                 case _: return value.order(a, b) is value.Same
         case _: return value.order(a, b) is value.Same
-
-lemma objectPartsAreSmaller(members: Map[string, value.Value], i: int):
-    require 0 <= i < len(members)
-    ensure size(members[i].value) < size(value.Object(value.Members.of(members)))
-    pass
 
 impl flat(items: List[value.Value], n: int, depth: int) -> List[value.Value]:
     if n <= 0 or n > len(items):
@@ -204,17 +194,21 @@ impl flat(items: List[value.Value], n: int, depth: int) -> List[value.Value]:
 lemma flatStep(items: List[value.Value], n: int, depth: int):
     require 0 <= n and n < len(items)
     ensure flat(items, n + 1, depth) == flat(items, n, depth) + flat([items[n]], 1, depth)
-    pass
+    assert flat([items[n]], 0, depth) == []
 
 fn flattenInto(mut out: List[value.Value], item: value.Value, depth: int):
     decreases depth
     ensure out == old(out) + flat([item], 1, depth)
+    assert flat([item], 0, depth) == []
     match item:
         case value.Array(inner):
             if depth > 0:
                 for j in range(len(inner.list())):
                     invariant out == old(out) + flat(inner, j, depth - 1)
+                    proof:
+                        flatStep(inner, j, depth - 1)
                     flattenInto(mut out, inner.list()[j], depth - 1)
                 return
             out.push(item.clone())
-        case _: out.push(item.clone())
+        case _:
+            out.push(item.clone())

@@ -78,7 +78,9 @@ fn appendQuotedAscii(mut out: bytes, s: bytes):
                 i += 1
             else:
                 proof:
-                    quotedFromLarge(s, i)
+                    assert quotedFrom(s, i, true)
+                        == escaped(s.charAt(i).value)
+                            + quotedFrom(s, i + max(s.charAt(i).size, 1), true)
                 found = s.charAt(i)
                 appendEscapedCode(mut out, found.value)
                 i += max(found.size, 1)
@@ -138,12 +140,6 @@ fn digitOf(d: int) -> int:
     if d < 10:
         return '0' + d
     return 'a' + d - 10
-
-lemma quotedFromLarge(s: bytes, at: int):
-    require 0 <= at and at < len(s) and s[at] >= 0x80
-    ensure quotedFrom(s, at, true)
-        == escaped(s.charAt(at).value) + quotedFrom(s, at + max(s.charAt(at).size, 1), true)
-    pass
 
 fn appendEscapedCode(mut out: bytes, code: int):
     ensure out == old(out) + escaped(code)

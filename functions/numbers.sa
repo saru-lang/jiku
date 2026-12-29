@@ -71,11 +71,9 @@ impl copies(text: string, n: int) -> string:
         assert text == ""
         proof:
             copiesOfEmpty(n)
-        assert copies(text, n) == ""
         return ""
     mut out: string = ""
-    for i in range(n):
-        invariant out == copies(text, i)
+    for _ in range(n):
         out.append(text)
     return out
 
@@ -153,14 +151,9 @@ lemma modByTwoPower(n: int):
 lemma negRemainderZero(n: int, by: int):
     require 0 < by and n < 0 and n % by == 0
     ensure -((-n) % by) == 0
-    assert (-n) % by == -n - by * ((-n) // by)
     assert (-n) // by == -(n // by)
-    pass
 
 lemma negRemainder(n: int, by: int):
     require 0 < by and n < 0 and n % by != 0
     ensure -((-n) % by) == (n % by) - by
-    assert (-n) % by == -n - by * ((-n) // by)
     assert (-n) // by == -(n // by) - 1
-    assert n % by == n - by * (n // by)
-    pass

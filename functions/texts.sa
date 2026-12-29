@@ -54,8 +54,6 @@ impl implodedFirst(items: List[value.Value], n: int) -> Result[value.Value, valu
         return Ok(value.String(""))
     mut out: string = ""
     for i in range(n):
-        invariant implodedFirst(items, i) == Ok(value.String(out))
-        invariant all(toFloat(items[k]) is Some for k in range(i))
         size = toFloat(items[i])
         if size is None:
             proof:
@@ -67,7 +65,6 @@ impl implodedFirst(items: List[value.Value], n: int) -> Result[value.Value, valu
         mut text = char.fromValid(0xfffd).text()
         if found is Some:
             text = found.value.text()
-        assert implodedFirst(items, i + 1) == Ok(value.String(f"{out}{text}"))
         out.append(text)
     return Ok(value.String(out))
 
@@ -82,13 +79,8 @@ lemma implodedFirstFails(items: List[value.Value], n: int, i: int):
     decreases n - i
     if i + 1 < n:
         implodedFirstFails(items, n - 1, i)
-        assert implodedFirst(items, n) == implodedFirst(items, n - 1)
     else:
         implodedFirstWorks(items, i)
-        assert implodedFirst(items, i + 1)
-            == failure(
-                described(items[i]) + " can't be imploded, unicode codepoint needs to be numeric"
-            )
 
 lemma implodedFirstWorks(items: List[value.Value], k: int):
     require 0 <= k and k <= len(items)
@@ -98,9 +90,6 @@ lemma implodedFirstWorks(items: List[value.Value], k: int):
     decreases k
     if k > 0:
         implodedFirstWorks(items, k - 1)
-        assert toFloat(items[k - 1]) is Some
-        assert implodedFirst(items, k - 1).value is value.String
-        assert implodedFirst(items, k) is Ok
 
 impl join(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
     items = try valuesOf(given)
@@ -127,8 +116,8 @@ impl joinedFirst(
             return plus(value.String(""), first)
     mut i = 1
     while i < n:
-        invariant joinedFirst(items, by, i) == Ok(value.String(out))
         invariant i <= n
+        invariant 1 <= i and joinedFirst(items, by, i) == Ok(value.String(out))
         decreases n - i
         word = wordOf(items[i])
         match word:
@@ -136,15 +125,21 @@ impl joinedFirst(
                 match by:
                     case value.String(gap):
                         proof:
+                            assert plus(value.String(out), by) == Ok(value.String(f"{out}{gap}"))
+                            assert joinedFirst(items, by, i + 1)
+                                == plus(value.String(f"{out}{gap}"), word)
                             grown = f"{out}{gap}{text}"
-                            joinedFirstGrows(items, by, i, out, gap, text)
+                            assert joinedFirst(items, by, i + 1)
+                                == Ok(value.String(f"{out}{gap}{text}"))
                         out.append(gap.clone())
                         out.append(text.clone())
                         assert out == grown
                     case value.Null:
                         proof:
+                            assert plus(value.String(out), by) == Ok(value.String(out))
+                            assert joinedFirst(items, by, i + 1) == plus(value.String(out), word)
                             grown = f"{out}{text}"
-                            joinedFirstGrowsWhenNull(items, by, i, out, text)
+                            assert joinedFirst(items, by, i + 1) == Ok(value.String(f"{out}{text}"))
                         out.append(text.clone())
                         assert out == grown
                     case _: return joinedStepFrom(items, by, n, i, out, word)
@@ -159,24 +154,6 @@ lemma joinedFirstPropagates(items: List[value.Value], by: value.Value, n: int, i
     decreases n - i
     pass
 
-lemma joinedFirstGrows(
-    items: List[value.Value], by: value.Value, i: int, out: string, gap: string, text: string
-):
-    require 1 <= i and i < len(items)
-    require joinedFirst(items, by, i) == Ok(value.String(out))
-    require by == value.String(gap) and wordOf(items[i]) == value.String(text)
-    ensure joinedFirst(items, by, i + 1) == Ok(value.String(f"{out}{gap}{text}"))
-    pass
-
-lemma joinedFirstGrowsWhenNull(
-    items: List[value.Value], by: value.Value, i: int, out: string, text: string
-):
-    require 1 <= i and i < len(items)
-    require joinedFirst(items, by, i) == Ok(value.String(out))
-    require by is value.Null and wordOf(items[i]) == value.String(text)
-    ensure joinedFirst(items, by, i + 1) == Ok(value.String(f"{out}{text}"))
-    pass
-
 fn joinedStepFrom(
     items: List[value.Value], by: value.Value, n: int, i: int, out: string, word: value.Value
 ) -> Result[value.Value, value.Value]:
@@ -188,8 +165,6 @@ fn joinedStepFrom(
     inner = plus(value.String(out.clone()), by)
     match move inner:
         case Ok(grown):
-            proof:
-                joinedFirstStepOk(items, by, i, out)
             assert plus(grown, word) == joinedFirst(items, by, i + 1)
             proof:
                 joinedFirstFailsAt(items, by, i, out)
@@ -198,23 +173,11 @@ fn joinedStepFrom(
                     joinedFirstPropagates(items, by, n, i + 1)
             return plus(grown, word)
         case Err(_):
-            proof:
-                joinedFirstStepErr(items, by, i, out)
             assert plus(value.String(out.clone()), by) == joinedFirst(items, by, i + 1)
-            proof:
-                joinedFirstFailsAt(items, by, i, out)
             if i + 1 < n:
                 proof:
                     joinedFirstPropagates(items, by, n, i + 1)
             return plus(value.String(out.clone()), by)
-
-lemma joinedFirstStepOk(items: List[value.Value], by: value.Value, i: int, out: string):
-    require 1 <= i and i < len(items)
-    require joinedFirst(items, by, i) == Ok(value.String(out))
-    require plus(value.String(out.clone()), by) is Ok
-    ensure joinedFirst(items, by, i + 1)
-        == plus(plus(value.String(out.clone()), by).value, wordOf(items[i]))
-    pass
 
 lemma joinedFirstFailsAt(items: List[value.Value], by: value.Value, i: int, out: string):
     require 1 <= i and i < len(items)
@@ -225,16 +188,11 @@ lemma joinedFirstFailsAt(items: List[value.Value], by: value.Value, i: int, out:
     inner = plus(value.String(out.clone()), by)
     match inner:
         case Ok(grown):
-            joinedFirstStepOk(items, by, i, out)
             plusOfStringOk(value.String(out.clone()), by)
             wordOfIsNeverNull(items[i])
             plusOfStringAndOther(grown, wordOf(items[i]))
-            assert joinedFirst(items, by, i + 1) is Err
         case Err(_):
-            joinedFirstStepErr(items, by, i, out)
             plusOfStringErr(value.String(out.clone()), by)
-            plusOfStringAndOther(value.String(out.clone()), by)
-            assert joinedFirst(items, by, i + 1) is Err
 
 lemma plusOfStringOk(a: value.Value, b: value.Value):
     require a is value.String and plus(a, b) is Ok
@@ -248,13 +206,6 @@ lemma wordOfIsNeverNull(given: value.Value):
 lemma plusOfStringErr(a: value.Value, b: value.Value):
     require a is value.String and plus(a, b) is Err
     ensure not b is value.String and not b is value.Null
-    pass
-
-lemma joinedFirstStepErr(items: List[value.Value], by: value.Value, i: int, out: string):
-    require 1 <= i and i < len(items)
-    require joinedFirst(items, by, i) == Ok(value.String(out))
-    require plus(value.String(out.clone()), by) is Err
-    ensure joinedFirst(items, by, i + 1) == plus(value.String(out.clone()), by)
     pass
 
 impl wordOf(given: value.Value) -> value.Value:
@@ -322,8 +273,3 @@ impl joined(cs: List[char]) -> string:
         invariant out == joined(cs[:i])
         out.append(c.text())
     return out
-
-lemma plusOfStringsAreOk(a: value.Value, b: value.Value):
-    require a is value.String and b is value.String
-    ensure plus(a, b) is Ok
-    pass

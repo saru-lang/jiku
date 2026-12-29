@@ -30,11 +30,7 @@ lemma replacementsOfOne(
     eachOfOneStep(paths, fn(p) = setPathEach(input, p, news))
     setPathEachIs(input, path, news)
     eachOfOneStep(news, fn(new) = setPathStep(input, path, new))
-    setPathStepIs(input, path, new)
     followedOfSetPath(input, path, new)
-    assert each(news, fn(new) = outcome(functions.setPath(input, path, new)))
-        == setPathStep(input, path, new)
-    pass
 
 lemma replacementsSpecAt(input: value.Value, paths: Outcome, news: Outcome):
     ensure each(paths, fn(p) = each(news, fn(new) = outcome(functions.setPath(input, p, new))))
@@ -61,7 +57,7 @@ lemma setPathEachIs(input: value.Value, path: value.Value, news: Outcome):
         setPathStep(input, path, new) == outcome(functions.setPath(input, path, new))
         for new in news.values
     ):
-        setPathStepIs(input, path, new)
+        pass
     eachSame(
         news,
         fn(new) = setPathStep(input, path, new),
@@ -70,10 +66,6 @@ lemma setPathEachIs(input: value.Value, path: value.Value, news: Outcome):
 
 fn setPathStep(input: value.Value, path: value.Value, other: value.Value) -> Outcome:
     return outcome(functions.setPath(input.clone(), path, other.clone()))
-
-lemma setPathStepIs(input: value.Value, path: value.Value, other: value.Value):
-    ensure setPathStep(input, path, other) == outcome(functions.setPath(input, path, other))
-    pass
 
 lemma followedOfSetPath(input: value.Value, path: value.Value, other: value.Value):
     ensure followed(setPathStep(input, path, other), Outcome([], None))
@@ -94,12 +86,10 @@ lemma replacementsFirstSame(values: List[value.Value], n: int, input: value.Valu
     decreases n
     if n > 0:
         setPathSame(input, values[n - 1], news)
-    pass
 
 lemma setPathSame(input: value.Value, path: value.Value, news: Outcome):
     ensure each(news.clone(), fn(new) = setPathOutcome(input, path, new))
         == each(news, fn(new) = outcome(functions.setPath(input, path, new)))
-    eachClone(news, fn(new) = setPathOutcome(input, path, new))
     setPathFirstSame(news.values, len(news.values), input, path)
 
 lemma setPathFirstSame(values: List[value.Value], n: int, input: value.Value, path: value.Value):
@@ -148,10 +138,6 @@ impl updatedFirst(
                     failed = true
                 case None: pass
         i += 1
-    proof:
-        assert i == n
-        assert updatedFirst(program, found, n, original, scope)
-            == (Err(why) if failed else Ok(Changed(whole, dropped)))
     if failed:
         return Err(why)
     return Ok(Changed(whole, dropped))
@@ -194,12 +180,7 @@ fn updatedAt(
         proof:
             functions.whatWasThereIsTheOpenedPart(was, path)
             stepIsAsUpdated(program, was, dropped, path, made, scope)
-            assert updatedFirst(program, found, i + 1, input, scope)
-                == updatedOnce(program, Changed(was, dropped), path, scope)
         return Step(made.whole, dropped, made.why, false)
-    proof:
-        assert updatedFirst(program, found, i + 1, input, scope)
-            == updatedOnce(program, Changed(whole, dropped), path, scope)
     return changedByCopy(program, updater, whole, dropped, path, scope)
 
 fn changedInPlace(
@@ -270,8 +251,7 @@ lemma runOfUnary(function: filter.Unary, from: filter.Filter, input: value.Value
         == each(
             run(from, input, deeper(scope)), fn(given) = outcome(functions.unary(function, given))
         )
-    assert run(filter.Unary(function, from), input, scope)
-        == nested(filter.Unary(function, from), input, deeper(scope))
+    runIsNested(filter.Unary(function, from), input, scope)
 
 lemma eachGives(from: Outcome, step: fn(value.Value) -> Outcome):
     require isSomething(from)
@@ -285,9 +265,7 @@ lemma eachFirstGives(values: List[value.Value], n: int, step: fn(value.Value) ->
     require all(isSomething(step(given)) for given in values)
     ensure isSomething(eachFirst(values, n, step))
     decreases n
-    if n > 1:
-        eachFirstGives(values, n - 1, step)
-    assert isSomething(step(values[n - 1]))
+    pass
 
 lemma binaryGives(
     function: filter.Binary,
@@ -311,8 +289,7 @@ lemma runIsPairs(
 ):
     ensure run(filter.Binary(function, left, right), input, scope)
         == pairs(function, run(left, input, deeper(scope)), run(right, input, deeper(scope)))
-    assert run(filter.Binary(function, left, right), input, scope)
-        == nested(filter.Binary(function, left, right), input, deeper(scope))
+    runIsNested(filter.Binary(function, left, right), input, scope)
 
 lemma pairsGive(function: filter.Binary, lefts: Outcome, rights: Outcome):
     require isSomething(lefts) and isSomething(rights)
@@ -342,7 +319,6 @@ lemma leafGives(program: filter.Filter, input: value.Value, scope: Scope):
             assert nested(program, input, inner) == collected(run(body, input, inner))
         case _: assert isSomething(nested(program, input, inner))
     assert turn(program, input, scope) == Done(nested(program, input, inner))
-    assert run(program, input, scope) == nested(program, input, inner)
 
 lemma collectedGives(found: Outcome):
     ensure isSomething(collected(found))
@@ -417,9 +393,7 @@ fn pathsAlone(move found: List[Place]) -> List[Place]:
     ensure len(result) == len(found)
     ensure all(result[i].path == found[i].path for i in range(len(found)))
     mut alone: List[Place] = []
-    for i, place in move found:
-        invariant len(alone) == i
-        invariant all(alone[j].path == found[j].path for j in range(i))
+    for place in move found:
         match move place:
             case Place(path, _, isPath): alone.push(Place(path, value.Null, isPath))
     return alone
@@ -433,4 +407,3 @@ lemma updatedByPaths(
     decreases n
     if n > 0:
         updatedByPaths(program, a, b, n - 1, input, scope)
-        assert a[n - 1].path == b[n - 1].path

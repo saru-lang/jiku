@@ -410,6 +410,7 @@ fn givesOne(program: filter.Filter) -> bool:
         case _: return false
 
 fn deeper(scope: Scope) -> Scope:
+    ensure result.calls == scope.calls
     return scope.with(depth = scope.depth - 1 if scope.depth > 0 else 0)
 
 fn functionNamed(functions: List[Function], name: string, n: int) -> Option[Function]:
@@ -477,6 +478,7 @@ fn cut(found: Outcome, wanted: int) -> Outcome:
     return found if len(found.values) < wanted else Outcome(found.values[:wanted], None)
 
 fn withValue(scope: Scope, name: string, given: value.Value) -> Scope:
+    ensure result.calls == scope.calls
     return scope.with(values = scope.values.put(name, given))
 
 fn built(members: List[filter.Pair], n: int, input: value.Value, scope: Scope) -> Outcome:

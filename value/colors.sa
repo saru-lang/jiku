@@ -100,8 +100,7 @@ fn appendNamesPainted(
         decreases n - i
         last = members.get(names[i])
         if last is None:
-            proof:
-                namesPaintedNone(members, names, i, style, colors, start)
+            pass
         else:
             proof:
                 namesPaintedSome(members, names, i, style, colors, start)
@@ -114,20 +113,6 @@ fn appendNamesPainted(
                 out.append(" ")
             appendPainted(mut out, last.value, style, colors, start)
         i += 1
-
-lemma namesPaintedNone(
-    members: Map[string, Value],
-    names: List[string],
-    i: int,
-    style: Style,
-    colors: Colors,
-    start: bytes
-):
-    require 0 <= i and i < len(names)
-    require members.get(names[i]) is None
-    ensure namesPainted(members, names, i + 1, style, colors, start)
-        == namesPainted(members, names, i, style, colors, start)
-    pass
 
 lemma namesPaintedSome(
     members: Map[string, Value],

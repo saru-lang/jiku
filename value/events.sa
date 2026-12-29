@@ -21,8 +21,6 @@ fn appendEvents(mut out: List[Value], given: Value, mut path: List[Value]):
             if count > 0:
                 appendMemberEvents(mut out, members.map(), mut path)
                 entries = members.map().entries()
-                proof:
-                    assert entries[count - 1] == members[count - 1]
                 path.push(String(entries[count - 1].key.clone()))
                 out.push(closing(path))
                 _ = path.pop()
@@ -39,9 +37,6 @@ fn appendItemEvents(mut out: List[Value], items: List[Value], mut path: List[Val
         path.push(Number(f64(i)))
         appendEvents(mut out, items[i], mut path)
         _ = path.pop()
-        proof:
-            assert eventsOfItems(items, i + 1, path)
-                == eventsOfItems(items, i, path) + eventsWithin(items[i], path + [Number(f64(i))])
 
 fn closing(path: List[Value]) -> Value:
     ensure result == Array([Array(path)])
@@ -54,15 +49,9 @@ fn appendMemberEvents(mut out: List[Value], members: Map[string, Value], mut pat
     for i in range(len(entries)):
         invariant path == old(path)
         invariant out == old(out) + eventsOfMembers(members, i, path)
-        proof:
-            assert entries[i] == members[i]
         path.push(String(entries[i].key.clone()))
         appendEvents(mut out, entries[i].value, mut path)
         _ = path.pop()
-        proof:
-            assert eventsOfMembers(members, i + 1, path)
-                == eventsOfMembers(members, i, path)
-                    + eventsWithin(members[i].value, path + [String(members[i].key)])
 
 impl event(path: List[Value], leaf: Value) -> Value:
     return Array(Items.of([Array(Items.of(path.clone())), leaf.clone()]))

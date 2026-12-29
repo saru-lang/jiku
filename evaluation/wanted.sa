@@ -13,8 +13,6 @@ fn limitedForEach(
     mut found = Outcome([], None)
     for i in range(len(counts)):
         invariant found == eachFirst(counts, i, fn(count) = limited(count, run(body, input, scope)))
-        proof:
-            runCloneInput(body, input, scope)
         found = followed(found, limitedResults(counts[i], body, input.clone(), scope))
     return found
 
@@ -34,8 +32,6 @@ fn firstResults(
     decreases scope.calls, size(program), 8, 0
     ensure result == cut(run(program, input, scope), wanted)
     if wanted <= 0:
-        proof:
-            cutOfZero(run(program, input.clone(), scope), wanted)
         return Outcome([], None)
     mut given: List[value.Value] = []
     proof:
@@ -54,11 +50,6 @@ fn firstResults(
             state = reached
             here = inner
             left -= len(more)
-    proof:
-        assert cut(run(program, first, scope), wanted)
-            == followed(Outcome(given, None), cut(run(now.whole(), state, here), left))
-        assert 0 <= here.calls < scope.calls
-            or here.calls == scope.calls and size(now) < size(program)
     while true:
         invariant cut(run(program, first, scope), wanted)
             == followed(Outcome(given, None), cut(run(now.whole(), state, here), left))
@@ -92,10 +83,6 @@ fn firstResults(
                 here = inner
                 left -= len(more)
 
-lemma cutOfZero(found: Outcome, n: int):
-    require n <= 0
-    ensure cut(found, n) == Outcome([], None)
-
 fn wanting(program: filter.Filter, input: value.Value, scope: Scope, wanted: int) -> step: Turn:
     require wanted >= 1
     decreases scope.calls, size(program), 7, 0
@@ -118,8 +105,6 @@ fn wanting(program: filter.Filter, input: value.Value, scope: Scope, wanted: int
             added = Function(name.clone(), parameters.clone(), body.clone(), scope.clone(), false)
             mut functions = scope.functions.clone()
             functions.add(added)
-            proof:
-                runOfDefine(name, parameters, body, rest, input.clone(), scope)
             return Next([], rest.clone(), input.clone(), scope.clone().with(functions = functions))
         case filter.Call(name, arguments):
             return wantingCall(program, name, arguments, input, scope, wanted)
@@ -170,9 +155,6 @@ fn wantingComma(
                 or step.here.calls == scope.calls and size(step.now) < size(program)
         )
     before = firstResults(first, input.clone(), deeper(scope), wanted)
-    proof:
-        assert before == cut(run(first, input.clone(), deeper(scope)), wanted)
-        runCloneInput(first, input, deeper(scope))
     if before.failure is Some:
         proof:
             cutOfCommaFailing(first, second.whole(), input, scope, wanted, before)
@@ -198,7 +180,6 @@ lemma cutOfCommaFailing(
     require before.failure is Some
     ensure cut(run(filter.Comma(first, second), input, scope), wanted) == before
     runOfCommaFailing(first, second, input, scope)
-    pass
 
 lemma runOfCommaFailing(
     first: filter.Filter, second: filter.Filter, input: value.Value, scope: Scope
@@ -223,7 +204,6 @@ lemma cutOfCommaEnough(
     else:
         runOfCommaWorking(first, second, input, scope)
         cutOfFollowedEnough(run(first, input, deeper(scope)), run(second, input, scope), wanted)
-    pass
 
 lemma runOfCommaWorking(
     first: filter.Filter, second: filter.Filter, input: value.Value, scope: Scope
@@ -250,37 +230,21 @@ lemma cutOfCommaShort(
     require len(before.values) < wanted and before.failure is None
     ensure cut(run(filter.Comma(first, second), input, scope), wanted)
         == followed(before, cut(run(second, input, scope), wanted - len(before.values)))
-    cutOfNoFailure(run(first, input, deeper(scope)), wanted)
+    cutLengthSmall(run(first, input, deeper(scope)), before, wanted)
     runOfCommaWorking(first, second, input, scope)
     cutOfFollowedShort(run(first, input, deeper(scope)), run(second, input, scope), wanted)
-    pass
 
-lemma cutOfNoFailure(found: Outcome, n: int):
-    require cut(found, n).failure is None
-    require len(cut(found, n).values) < n
-    ensure found.failure is None
+lemma cutLengthSmall(found: Outcome, part: Outcome, n: int):
+    require part == cut(found, n)
+    require len(part.values) < n
+    ensure len(found.values) < n
+    ensure part == found
+    pass
 
 lemma cutOfFollowedShort(a: Outcome, b: Outcome, n: int):
     require n >= 0
     require len(a.values) < n and a.failure is None
     ensure cut(followed(a, b), n) == followed(a, cut(b, n - len(a.values)))
-
-lemma runOfDefine(
-    name: string,
-    parameters: List[string],
-    body: filter.Part,
-    rest: filter.Part,
-    input: value.Value,
-    scope: Scope
-):
-    ensure run(filter.Define(name, parameters, body, rest), input, scope)
-        == run(
-            rest,
-            input,
-            scope.with(
-                functions = scope.functions + [Function(name, parameters, body, scope, false)]
-            )
-        )
 
 fn wantingCall(
     program: filter.Filter,
@@ -318,8 +282,6 @@ fn wantingCall(
                 [], function.body.clone(), input.clone(), called(function, arguments, scope)
             )
         case None:
-            proof:
-                runOfCallFailing(program, name, arguments, input.clone(), scope)
             return Done(outcome(functions.failure("Too many nested calls")))
 
 lemma runOfCallFailing(
@@ -377,9 +339,9 @@ fn wantingPipe(
         return Done(cut(run(program, input.clone(), scope), wanted))
     most = wanted + 1
     got = firstResults(first, input.clone(), inner, most)
-    proof:
-        runCloneInput(first, input, inner)
     if got.failure is None and len(got.values) == 1:
+        proof:
+            cutLengthSmall(run(first, input, inner), got, most)
         if program is filter.And or program is filter.Or:
             proof:
                 runOfAndOrOne(program, first, input, scope, got.values[0].clone())
@@ -391,6 +353,12 @@ fn wantingPipe(
     return Done(wantingPipeFrom(program, first, got, input, scope, wanted))
 
 fn firstOf(program: filter.Filter) -> filter.Filter:
+    ensure program is filter.Pipe
+            or program is filter.If
+            or program is filter.Bind
+            or program is filter.And
+            or program is filter.Or
+        implies size(result) < size(program)
     match program:
         case filter.Pipe(first, _)
                 | filter.If(first, _, _)
@@ -411,12 +379,19 @@ lemma runOfAndOrOne(
     require first == firstOf(program)
     require run(first, input, deeper(scope)) == one(given)
     ensure run(program, input, scope) == rest(program, given, input, deeper(scope))
-    assert run(program, input, scope) == nested(program, input, deeper(scope))
-    assert nested(program, input, deeper(scope))
-        == followed(restFirst(program, [given], 1, input, deeper(scope)), Outcome([], None))
-    assert restFirst(program, [given], 1, input, deeper(scope))
-        == rest(program, given, input, deeper(scope))
-    pass
+    none = Outcome([], None)
+    after = rest(program, given, input, deeper(scope))
+    assert one(given) == Outcome([given], None)
+    match program:
+        case filter.And(left, _) | filter.Or(left, _):
+            assert firstOf(program) == left
+            runIsNested(program, input, scope)
+            assert nested(program, input, deeper(scope))
+                == followed(restFirst(program, [given], 1, input, deeper(scope)), none)
+        case _: pass
+    assert restFirst(program, [given], 0, input, deeper(scope)) == none
+    assert restFirst(program, [given], 1, input, deeper(scope)) == followed(none, after)
+    assert followed(none, after) == after
 
 fn firstResultsOfRest(
     program: filter.Filter, given: value.Value, input: value.Value, scope: Scope, wanted: int
@@ -468,10 +443,13 @@ lemma runOfSecondOne(
     require step == passedOn(program, given, input, scope)
     ensure step is Next
     ensure run(program, input, scope) == run(step.now, step.value, step.here)
-    assert turn(program, input, scope) == passedOn(program, given, input, scope)
-    assert run(program, input, scope)
-        == followed(Outcome([], None), run(step.now, step.value, step.here))
-    pass
+    assert one(given) == Outcome([given], None)
+    match program:
+        case filter.Pipe(first, _) | filter.If(first, _, _) | filter.Bind(first, _, _):
+            assert firstOf(program) == first
+            assert turn(program, input, scope) == passedOn(program, given, input, scope)
+        case _: pass
+    assert passedOn(program, given, input, scope) is Next
 
 fn wantingPipeFrom(
     program: filter.Filter,
@@ -501,14 +479,10 @@ fn wantingPipeFrom(
     proof:
         found = run(first, input, deeper(scope))
         cutOfManyIsNotOne(found, got, wanted + 1)
-        assert done == cut(restFirst(program, found.values, at, input, deeper(scope)), wanted)
     while true:
         invariant done == cut(restFirst(program, found.values, at, input, deeper(scope)), wanted)
-        invariant done.failure is None
-        invariant len(done.values) < wanted
-        invariant 0 <= at and at <= len(found.values)
-        invariant here == cut(found, most)
-        invariant at <= len(here.values)
+        invariant done.failure is None and len(done.values) < wanted
+        invariant 0 <= at <= len(here.values) and here == cut(found, most)
         invariant 2 <= most and most < mostResults
         decreases mostResults - most
         proof:
@@ -524,16 +498,28 @@ fn wantingPipeFrom(
                     program, found.values, at, len(found.values), input, deeper(scope), wanted
                 )
                 runOfMany(program, first, input, scope, found)
+                whole = restFirst(program, found.values, len(found.values), input, deeper(scope))
+                cutEnough(whole, wanted)
+                cutOfFollowedEnough(whole, Outcome([], found.failure), wanted)
             return done
         if len(here.values) < most:
             proof:
                 cutLengthSmall(found, here, most)
                 runOfMany(program, first, input, scope, found)
+                whole = restFirst(program, found.values, len(found.values), input, deeper(scope))
+                cutLengthSmall(whole, done, wanted)
+                cutOfFollowedShort(whole, Outcome([], found.failure), wanted)
+                assert cut(Outcome([], found.failure), wanted - len(whole.values))
+                    == Outcome([], found.failure)
             return followed(done, Outcome([], here.failure))
         most = 2 * most
         if most >= mostResults:
             return cut(run(program, input.clone(), scope), wanted)
+        proof:
+            smaller = here
         here = firstResults(first, input.clone(), deeper(scope), most)
+        proof:
+            cutGrows(found, smaller, here, most // 2, most)
 
 lemma cutOfManyIsNotOne(found: Outcome, got: Outcome, most: int):
     require most >= 2
@@ -561,18 +547,7 @@ lemma restFirstDependsOnValues(
     ensure restFirst(program, a, n, input, scope) == restFirst(program, b, n, input, scope)
     decreases n
     if n > 0:
-        assert a[:n - 1] == b[:n - 1]
-        assert a[n - 1] == b[n - 1]
         restFirstDependsOnValues(program, a, b, n - 1, input, scope)
-        assert restFirst(program, a, n, input, scope)
-            == followed(
-                restFirst(program, a, n - 1, input, scope), rest(program, a[n - 1], input, scope)
-            )
-        assert restFirst(program, b, n, input, scope)
-            == followed(
-                restFirst(program, b, n - 1, input, scope), rest(program, b[n - 1], input, scope)
-            )
-    pass
 
 fn wantingPipeValues(
     program: filter.Filter,
@@ -609,11 +584,6 @@ fn wantingPipeValues(
         left = wanted - len(acc.values)
         acc = followed(acc, firstResultsOfRest(program, here.values[i], input, deeper(scope), left))
         proof:
-            assert restFirst(program, here.values, i + 1, input, deeper(scope))
-                == followed(
-                    restFirst(program, here.values, i, input, deeper(scope)),
-                    rest(program, here.values[i], input, deeper(scope))
-                )
             cutOfFollowedShort(
                 restFirst(program, here.values, i, input, deeper(scope)),
                 rest(program, here.values[i], input, deeper(scope)),
@@ -645,7 +615,13 @@ lemma restFirstMoreIsSame(
     ensure cut(restFirst(program, values, m, input, scope), wanted)
         == cut(restFirst(program, values, n, input, scope), wanted)
     decreases m - n
-    pass
+    if m > n:
+        restFirstMoreIsSame(program, values, n, m - 1, input, scope, wanted)
+        cutOfFollowedEnough(
+            restFirst(program, values, m - 1, input, scope),
+            rest(program, values[m - 1], input, scope),
+            wanted
+        )
 
 lemma runOfMany(
     program: filter.Filter, first: filter.Filter, input: value.Value, scope: Scope, found: Outcome
@@ -663,30 +639,38 @@ lemma runOfMany(
             restFirst(program, found.values, len(found.values), input, deeper(scope)),
             Outcome([], found.failure)
         )
+    others = followed(
+        restFirst(program, found.values, len(found.values), input, deeper(scope)),
+        Outcome([], found.failure)
+    )
     match program:
-        case filter.And(_, _) | filter.Or(_, _):
-            assert run(program, input, scope) == nested(program, input, deeper(scope))
-            assert nested(program, input, deeper(scope))
-                == followed(
-                    restFirst(program, found.values, len(found.values), input, deeper(scope)),
-                    Outcome([], found.failure)
-                )
-        case _:
-            assert turn(program, input, scope)
-                == Done(
-                    followed(
-                        restFirst(program, found.values, len(found.values), input, deeper(scope)),
-                        Outcome([], found.failure)
-                    )
-                )
+        case filter.And(left, _) | filter.Or(left, _):
+            assert firstOf(program) == left
+            runIsNested(program, input, scope)
+            assert nested(program, input, deeper(scope)) == others
+        case filter.Pipe(left, _) | filter.If(left, _, _) | filter.Bind(left, _, _):
+            assert firstOf(program) == left
+            assert turn(program, input, scope) == Done(others)
+        case _: pass
+
+lemma cutEnough(found: Outcome, n: int):
+    require n >= 0
+    require cut(found, n).failure is Some or len(cut(found, n).values) >= n
+    ensure len(found.values) >= n or found.failure is Some
     pass
 
-lemma cutLengthSmall(found: Outcome, part: Outcome, n: int):
-    require part == cut(found, n)
-    require len(part.values) < n
-    ensure len(found.values) < n
-    ensure part == found
-    pass
+lemma cutGrows(found: Outcome, small: Outcome, big: Outcome, most: int, twice: int):
+    require 0 <= most <= twice
+    require small == cut(found, most) and big == cut(found, twice)
+    ensure len(small.values) <= len(big.values)
+    if len(found.values) >= twice:
+        assert cut(found, twice) == Outcome(found.values[:twice], None)
+    else:
+        assert cut(found, twice) == found
+    if len(found.values) >= most:
+        assert cut(found, most) == Outcome(found.values[:most], None)
+    else:
+        assert cut(found, most) == found
 
 fn wantingAlternative(
     program: filter.Filter,
@@ -707,7 +691,6 @@ fn wantingAlternative(
     mut here = firstResults(left, input.clone(), inner, most)
     proof:
         found = run(left, input, inner)
-        assert here == cut(found, most)
     while true:
         invariant here == cut(found, most)
         invariant 2 <= most and most < mostResults
@@ -778,9 +761,13 @@ fn wantingFirst(
     proof:
         found = run(body, input, inner)
         runOfFirst(program, body, input, scope, found)
-        assert got == cut(found, 1)
     if len(got.values) == 0:
+        proof:
+            cutLengthSmall(found, got, 1)
         return Outcome([], got.failure)
+    proof:
+        cutIsPrefix(found, got, 1)
+    assert cut(one(got.values[0]), wanted) == one(got.values[0])
     return one(got.values[0].clone())
 
 lemma runOfFirst(
@@ -790,8 +777,7 @@ lemma runOfFirst(
     require found == run(body, input, deeper(scope))
     ensure len(found.values) == 0 implies run(program, input, scope) == found
     ensure len(found.values) > 0 implies run(program, input, scope) == one(found.values[0])
-    assert run(program, input, scope) == nested(program, input, deeper(scope))
-    pass
+    runIsNested(program, input, scope)
 
 fn wantingTry(
     program: filter.Filter,
@@ -813,14 +799,20 @@ fn wantingTry(
     proof:
         found = run(body, input, inner)
         runOfTry(program, body, handler, input, scope, found)
-        assert got == cut(found, most)
     if got.failure is None:
         if len(got.values) >= most:
             return Outcome(got.values[:wanted].clone(), None)
+        proof:
+            cutLengthSmall(found, got, most)
         return got
+    proof:
+        failedIsWhole(found, got, most)
     if len(got.values) >= wanted:
         return Outcome(got.values[:wanted].clone(), None)
     after = firstResults(handler, got.failure.value.clone(), inner, wanted - len(got.values))
+    proof:
+        caught = run(handler, got.failure.value, inner)
+        cutOfFollowedShort(Outcome(got.values, None), caught, wanted)
     return followed(Outcome(got.values, None), after)
 
 lemma runOfTry(
@@ -839,8 +831,15 @@ lemma runOfTry(
             == followed(
                 Outcome(found.values, None), run(handler, found.failure.value, deeper(scope))
             )
-    assert run(program, input, scope) == nested(program, input, deeper(scope))
-    pass
+    runIsNested(program, input, scope)
+
+lemma failedIsWhole(found: Outcome, part: Outcome, n: int):
+    require n >= 0 and part == cut(found, n) and part.failure is Some
+    ensure part == found
+    if len(found.values) >= n:
+        assert cut(found, n) == Outcome(found.values[:n], None)
+    else:
+        assert cut(found, n) == found
 
 fn wantingLimit(
     program: filter.Filter,
@@ -863,22 +862,13 @@ fn wantingLimit(
     mut at = 0
     proof:
         counts = run(count, input, inner)
-        runOfLimit(program, count, body, input, inner, scope, counts)
-        assert here == cut(counts, most)
-        assert done
-            == cut(
-                eachFirst(counts.values, at, fn(n) = limited(n, run(body, input, inner))), wanted
-            )
     while true:
         invariant done
             == cut(
                 eachFirst(counts.values, at, fn(n) = limited(n, run(body, input, inner))), wanted
             )
-        invariant done.failure is None
-        invariant len(done.values) < wanted
-        invariant 0 <= at and at <= len(counts.values)
-        invariant here == cut(counts, most)
-        invariant at <= len(here.values)
+        invariant done.failure is None and len(done.values) < wanted
+        invariant 0 <= at <= len(here.values) and here == cut(counts, most)
         invariant 2 <= most and most < mostResults
         decreases mostResults - most
         proof:
@@ -902,38 +892,32 @@ fn wantingLimit(
                     wanted
                 )
                 runOfLimit(program, count, body, input, inner, scope, counts)
+                whole = eachFirst(
+                    counts.values, len(counts.values), fn(n) = limited(n, run(body, input, inner))
+                )
+                cutEnough(whole, wanted)
+                cutOfFollowedEnough(whole, Outcome([], counts.failure), wanted)
             return done
         if len(here.values) < most:
             proof:
                 cutLengthSmall(counts, here, most)
                 runOfLimit(program, count, body, input, inner, scope, counts)
+                whole = eachFirst(
+                    counts.values, len(counts.values), fn(n) = limited(n, run(body, input, inner))
+                )
+                cutLengthSmall(whole, done, wanted)
+                cutOfFollowedShort(whole, Outcome([], counts.failure), wanted)
+                assert cut(Outcome([], counts.failure), wanted - len(whole.values))
+                    == Outcome([], counts.failure)
             return followed(done, Outcome([], here.failure))
         most = 2 * most
         if most >= mostResults:
             return cut(run(program, input.clone(), scope), wanted)
+        proof:
+            smaller = here
         here = firstResults(count, input.clone(), inner, most)
-
-lemma runOfLimit(
-    program: filter.Filter,
-    count: filter.Filter,
-    body: filter.Filter,
-    input: value.Value,
-    inner: Scope,
-    scope: Scope,
-    counts: Outcome
-):
-    require program == filter.Limit(count, body)
-    require inner == deeper(scope)
-    require counts == run(count, input, inner)
-    ensure run(program, input, scope)
-        == followed(
-            eachFirst(
-                counts.values, len(counts.values), fn(n) = limited(n, run(body, input, inner))
-            ),
-            Outcome([], counts.failure)
-        )
-    assert run(program, input, scope) == nested(program, input, inner)
-    pass
+        proof:
+            cutGrows(counts, smaller, here, most // 2, most)
 
 lemma eachFirstDependsOnValues(
     a: List[value.Value], b: List[value.Value], n: int, step: fn(value.Value) -> Outcome
@@ -943,12 +927,7 @@ lemma eachFirstDependsOnValues(
     ensure eachFirst(a, n, step) == eachFirst(b, n, step)
     decreases n
     if n > 0:
-        assert a[:n - 1] == b[:n - 1]
-        assert a[n - 1] == b[n - 1]
         eachFirstDependsOnValues(a, b, n - 1, step)
-        assert eachFirst(a, n, step) == followed(eachFirst(a, n - 1, step), step(a[n - 1]))
-        assert eachFirst(b, n, step) == followed(eachFirst(b, n - 1, step), step(b[n - 1]))
-    pass
 
 fn wantingLimitValues(
     program: filter.Filter,
@@ -1002,11 +981,6 @@ fn wantingLimitValues(
                 limited(here.values[i], run(body, input, inner)),
                 wanted
             )
-            assert acc
-                == cut(
-                    eachFirst(here.values, i + 1, fn(n) = limited(n, run(body, input, inner))),
-                    wanted
-                )
         i += 1
         if acc.failure is Some or len(acc.values) >= wanted:
             proof:
@@ -1049,6 +1023,27 @@ lemma eachFirstMoreIsSame(
     ensure cut(eachFirst(values, m, step), wanted) == cut(eachFirst(values, n, step), wanted)
     decreases m - n
     pass
+
+lemma runOfLimit(
+    program: filter.Filter,
+    count: filter.Filter,
+    body: filter.Filter,
+    input: value.Value,
+    inner: Scope,
+    scope: Scope,
+    counts: Outcome
+):
+    require program == filter.Limit(count, body)
+    require inner == deeper(scope)
+    require counts == run(count, input, inner)
+    ensure run(program, input, scope)
+        == followed(
+            eachFirst(
+                counts.values, len(counts.values), fn(n) = limited(n, run(body, input, inner))
+            ),
+            Outcome([], counts.failure)
+        )
+    assert run(program, input, scope) == nested(program, input, inner)
 
 fn wantingForeach(
     program: filter.Filter,
@@ -1109,11 +1104,6 @@ fn wantingForeach(
                     eachFirst(states.values, at, fn(state) = traced(program, found, state, inner)),
                     traced(program, found, states.values[at], inner)
                 )
-            cutOfFollowedShort(
-                eachFirst(states.values, at, fn(state) = traced(program, found, state, inner)),
-                traced(program, found, states.values[at], inner),
-                wanted
-            )
             assert done
                 == cut(
                     eachFirst(
@@ -1139,10 +1129,6 @@ fn wantingForeach(
                     ),
                     wanted
                 )
-                assert run(program, input, scope)
-                    == each(
-                        run(start, input, inner), fn(state) = traced(program, found, state, inner)
-                    )
                 assert each(
                     run(start, input, inner), fn(state) = traced(program, found, state, inner)
                 )
@@ -1181,12 +1167,6 @@ fn wantingForeach(
             done,
             wanted
         )
-        assert run(program, input, scope)
-            == each(run(start, input, inner), fn(state) = traced(program, found, state, inner))
-        assert eachFirst(
-            states.values, len(states.values), fn(state) = traced(program, found, state, inner)
-        )
-            == done
         assert followed(done, Outcome([], states.failure)).values == done.values
     return followed(done, Outcome([], states.failure))
 
@@ -1208,7 +1188,6 @@ lemma runOfForeach(
     ensure run(program, input, scope)
         == each(run(start, input, inner), fn(state) = traced(program, found, state, inner))
     assert run(program, input, scope) == nested(program, input, inner)
-    pass
 
 fn wantingForeachState(
     program: filter.Filter,
@@ -1273,7 +1252,6 @@ lemma cutOfTracedPrefix(
     assert traced(program, here, state, scope)
         == traced(program, Outcome(here.values, None), state, scope)
     cutOfTracedValues(program, found.values, here.values, state, scope, left, found.failure)
-    pass
 
 lemma cutOfTracedValues(
     program: filter.Filter,
@@ -1291,18 +1269,13 @@ lemma cutOfTracedValues(
         or len(cut(traced(program, Outcome(hereValues, None), state, scope), left).values) >= left
     ensure cut(traced(program, Outcome(values, why), state, scope), left)
         == cut(traced(program, Outcome(hereValues, None), state, scope), left)
-    assert traced(program, Outcome(values, None), state, scope)
-        == steps(program, values, len(values), state, scope).outcome
     assert traced(program, Outcome(hereValues, None), state, scope)
         == steps(program, hereValues, len(hereValues), state, scope).outcome
-    assert traced(program, Outcome(values, why), state, scope)
-        == followed(steps(program, values, len(values), state, scope).outcome, Outcome([], why))
     stepsDependsOnValues(program, values, hereValues, len(hereValues), state, scope)
     cutOfStepsMore(program, values, len(hereValues), state, scope, left)
     cutOfFollowedEnough(
         steps(program, values, len(values), state, scope).outcome, Outcome([], why), left
     )
-    pass
 
 lemma stepsDependsOnValues(
     program: filter.Filter,
@@ -1317,10 +1290,14 @@ lemma stepsDependsOnValues(
     ensure steps(program, a, n, start, scope) == steps(program, b, n, start, scope)
     decreases n
     if n > 0:
-        assert a[:n - 1] == b[:n - 1]
-        assert a[n - 1] == b[n - 1]
         stepsDependsOnValues(program, a, b, n - 1, start, scope)
-    pass
+        match program:
+            case filter.Reduce(_, _, _, _):
+                pass
+            case filter.Foreach(_, _, _, _, _):
+                pass
+            case _:
+                pass
 
 lemma cutOfStepsMore(
     program: filter.Filter,
@@ -1340,13 +1317,6 @@ lemma cutOfStepsMore(
     decreases len(values) - n
     if n < len(values):
         cutOfStepsMore(program, values, n + 1, start, scope, left)
-    pass
-
-lemma cutEnough(found: Outcome, n: int):
-    require n >= 0
-    require cut(found, n).failure is Some or len(cut(found, n).values) >= n
-    ensure len(found.values) >= n or found.failure is Some
-    pass
 
 fn wantingBinary(
     program: filter.Filter,
@@ -1371,17 +1341,6 @@ fn wantingBinary(
     proof:
         lefts = run(left, input, inner)
         rights = run(right, input, inner)
-        runOfBinary(program, function, left, right, input, inner, scope, lefts, rights)
-        assert here == cut(rights, most)
-        assert done
-            == cut(
-                eachFirst(
-                    rights.values,
-                    at,
-                    fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
-                ),
-                wanted
-            )
     while true:
         invariant done
             == cut(
@@ -1392,11 +1351,8 @@ fn wantingBinary(
                 ),
                 wanted
             )
-        invariant done.failure is None
-        invariant len(done.values) < wanted
-        invariant 0 <= at and at <= len(rights.values)
-        invariant here == cut(rights, most)
-        invariant at <= len(here.values)
+        invariant done.failure is None and len(done.values) < wanted
+        invariant 0 <= at <= len(here.values) and here == cut(rights, most)
         invariant 2 <= most and most < mostResults
         decreases mostResults - most
         proof:
@@ -1428,36 +1384,36 @@ fn wantingBinary(
                     wanted
                 )
                 runOfBinary(program, function, left, right, input, inner, scope, lefts, rights)
+                whole = eachFirst(
+                    rights.values,
+                    len(rights.values),
+                    fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
+                )
+                cutEnough(whole, wanted)
+                cutOfFollowedEnough(whole, Outcome([], rights.failure), wanted)
             return done
         if len(here.values) < most:
             proof:
                 cutLengthSmall(rights, here, most)
                 runOfBinary(program, function, left, right, input, inner, scope, lefts, rights)
+                whole = eachFirst(
+                    rights.values,
+                    len(rights.values),
+                    fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
+                )
+                cutLengthSmall(whole, done, wanted)
+                cutOfFollowedShort(whole, Outcome([], rights.failure), wanted)
+                assert cut(Outcome([], rights.failure), wanted - len(whole.values))
+                    == Outcome([], rights.failure)
             return followed(done, Outcome([], here.failure))
         most = 2 * most
         if most >= mostResults:
             return cut(run(program, input.clone(), scope), wanted)
+        proof:
+            smaller = here
         here = firstResults(right, input.clone(), inner, most)
-
-lemma runOfBinary(
-    program: filter.Filter,
-    function: filter.Binary,
-    left: filter.Filter,
-    right: filter.Filter,
-    input: value.Value,
-    inner: Scope,
-    scope: Scope,
-    lefts: Outcome,
-    rights: Outcome
-):
-    require program == filter.Binary(function, left, right)
-    require inner == deeper(scope)
-    require lefts == run(left, input, inner)
-    require rights == run(right, input, inner)
-    ensure run(program, input, scope)
-        == each(rights, fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b))))
-    assert run(program, input, scope) == nested(program, input, inner)
-    pass
+        proof:
+            cutGrows(rights, smaller, here, most // 2, most)
 
 fn wantingBinaryValues(
     function: filter.Binary,
@@ -1512,16 +1468,6 @@ fn wantingBinaryValues(
         invariant acc.failure is None
         invariant len(acc.values) < wanted
         decreases len(here.values) - i
-        proof:
-            cutLengthSmall(
-                eachFirst(
-                    here.values,
-                    i,
-                    fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b)))
-                ),
-                acc,
-                wanted
-            )
         leftCount = wanted - len(acc.values)
         more = wantingBinaryLeft(
             function, left, here.values[i].clone(), input, inner, scope, leftCount
@@ -1580,7 +1526,6 @@ fn wantingBinaryLeft(
     mut here = firstResults(left, input.clone(), inner, most)
     proof:
         lefts = run(left, input, inner)
-        assert here == cut(lefts, most)
     while true:
         invariant here == cut(lefts, most)
         invariant 2 <= most and most < mostResults
@@ -1639,17 +1584,11 @@ lemma cutOfEachPrefix(lefts: Outcome, here: Outcome, step: fn(value.Value) -> Ou
         or len(cut(eachFirst(here.values, len(here.values), step), wanted).values) >= wanted
     ensure cut(each(lefts, step), wanted)
         == cut(eachFirst(here.values, len(here.values), step), wanted)
-    assert each(lefts, step)
-        == followed(eachFirst(lefts.values, len(lefts.values), step), Outcome([], lefts.failure))
     eachFirstDependsOnValues(lefts.values, here.values, len(here.values), step)
     eachFirstMoreIsSame(lefts.values, len(here.values), len(lefts.values), step, wanted)
-    cutEnough(eachFirst(here.values, len(here.values), step), wanted)
-    assert cut(eachFirst(lefts.values, len(lefts.values), step), wanted).failure is Some
-        or len(cut(eachFirst(lefts.values, len(lefts.values), step), wanted).values) >= wanted
     cutOfFollowedEnough(
         eachFirst(lefts.values, len(lefts.values), step), Outcome([], lefts.failure), wanted
     )
-    pass
 
 lemma cutOfNextStep(
     values: List[value.Value],
@@ -1665,19 +1604,27 @@ lemma cutOfNextStep(
     require more == cut(step(values[n]), wanted - len(before.values))
     ensure followed(before, more) == cut(eachFirst(values, n + 1, step), wanted)
     cutLengthSmall(eachFirst(values, n, step), before, wanted)
-    eachFirstStep(values, n + 1, step)
     cutOfFollowedShort(eachFirst(values, n, step), step(values[n]), wanted)
-    pass
 
-lemma eachFirstStep(values: List[value.Value], n: int, step: fn(value.Value) -> Outcome):
-    require 1 <= n and n <= len(values)
-    ensure eachFirst(values, n, step)
-        == followed(eachFirst(values, n - 1, step), step(values[n - 1]))
-    pass
+lemma runOfBinary(
+    program: filter.Filter,
+    function: filter.Binary,
+    left: filter.Filter,
+    right: filter.Filter,
+    input: value.Value,
+    inner: Scope,
+    scope: Scope,
+    lefts: Outcome,
+    rights: Outcome
+):
+    require program == filter.Binary(function, left, right)
+    require inner == deeper(scope)
+    require lefts == run(left, input, inner)
+    require rights == run(right, input, inner)
+    ensure run(program, input, scope)
+        == each(rights, fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b))))
+    assert run(program, input, scope) == nested(program, input, inner)
 
-lemma cutPrefixOfCut(found: Outcome, small: Outcome, big: Outcome, most: int, twice: int):
-    require 0 <= most and most <= twice
-    require small == cut(found, most)
-    require big == cut(found, twice)
-    ensure big.values[:len(small.values)] == small.values
-    pass
+lemma cutOfZero(found: Outcome, n: int):
+    require n <= 0
+    ensure cut(found, n) == Outcome([], None)

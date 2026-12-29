@@ -40,12 +40,6 @@ impl steps(
                             acc = followed(acc, Outcome([], failure))
                 case filter.Foreach(_, _, _, update, extract):
                     found = run(update, state, inner)
-                    proof:
-                        eachSame(
-                            found,
-                            fn(s) = run(extract, s.clone(), inner),
-                            fn(s) = run(extract, s, inner)
-                        )
                     shown = each(found.clone(), fn(s) = run(extract, s.clone(), inner))
                     match move found:
                         case Outcome(values, _):
@@ -54,13 +48,7 @@ impl steps(
                 case _:
                     proof:
                         stepsOfOther(program, items, i + 1, i, first, scope)
-        else:
-            proof:
-                stepsStopsAfterFailure(program, items, i + 1, i, first, scope)
         i += 1
-    proof:
-        assert i == n
-        assert Steps(acc, state) == steps(program, items, n, first, scope)
     return Steps(acc, state)
 
 fn foldName(program: filter.Filter) -> string:
@@ -81,21 +69,8 @@ lemma stepsOfOther(
     require 0 <= i and i <= n and n <= len(items)
     ensure steps(program, items, n, start, scope) == steps(program, items, i, start, scope)
     decreases n - i
-    pass
-
-lemma stepsStopsAfterFailure(
-    program: filter.Filter,
-    items: List[value.Value],
-    n: int,
-    i: int,
-    start: value.Value,
-    scope: Scope
-):
-    require 0 <= i and i <= n and n <= len(items)
-    require steps(program, items, i, start, scope).outcome.failure is Some
-    ensure steps(program, items, n, start, scope) == steps(program, items, i, start, scope)
-    decreases n - i
-    pass
+    if n > i:
+        stepsOfOther(program, items, n - 1, i, start, scope)
 
 impl lastOf(move values: List[value.Value]) -> value.Value:
     mut rest = values

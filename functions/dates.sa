@@ -51,7 +51,6 @@ impl shiftOf(row: value.Value) -> Shift:
 lemma minutesAreOffsets(minutes: int):
     require -1440 < minutes < 1440
     ensure (minutes * time.minute).isOffset()
-    assert (minutes * time.minute).nanos == minutes * 60_000_000_000
     assert minutes * 60_000_000_000 % 60_000_000_000 == 0
 
 impl makeTime(given: value.Value) -> Result[value.Value, value.Value]:
@@ -107,44 +106,28 @@ impl shownFrom(moment: time.Moment, zone: string, layout: bytes, at: int) -> byt
         decreases len(layout) - i
         if layout[i] != '%' or i + 1 >= len(layout):
             proof:
-                shownFromPlain(moment, zone, layout, i)
+                assert shownFrom(moment, zone, layout, i)
+                    == [layout[i]] + shownFrom(moment, zone, layout, i + 1)
             out.append([layout[i]])
             i += 1
         elif layout[i + 1] == '-' and i + 2 < len(layout):
             proof:
-                shownFromPadded(moment, zone, layout, i)
+                assert shownFrom(moment, zone, layout, i)
+                    == unpadded(pieceIn(moment, zone, layout[i + 2])).bytes
+                        + shownFrom(moment, zone, layout, i + 3)
             out.append(unpadded(pieceIn(moment, zone, layout[i + 2])).bytes)
             i += 3
         else:
             proof:
-                shownFromPiece(moment, zone, layout, i)
+                assert shownFrom(moment, zone, layout, i)
+                    == pieceIn(moment, zone, layout[i + 1]).bytes
+                        + shownFrom(moment, zone, layout, i + 2)
             out.append(pieceIn(moment, zone, layout[i + 1]).bytes)
             i += 2
+    assert shownFrom(moment, zone, layout, i) == ""
     return out
 
 proof momentsAreShown():
-    pass
-
-lemma shownFromPlain(moment: time.Moment, zone: string, layout: bytes, i: int):
-    require moment.isValid() and 0 <= i and i < len(layout)
-    require layout[i] != '%' or i + 1 >= len(layout)
-    ensure shownFrom(moment, zone, layout, i)
-        == [layout[i]] + shownFrom(moment, zone, layout, i + 1)
-    pass
-
-lemma shownFromPadded(moment: time.Moment, zone: string, layout: bytes, i: int):
-    require moment.isValid() and 0 <= i and i + 2 < len(layout)
-    require layout[i] == '%' and layout[i + 1] == '-'
-    ensure shownFrom(moment, zone, layout, i)
-        == unpadded(pieceIn(moment, zone, layout[i + 2])).bytes
-            + shownFrom(moment, zone, layout, i + 3)
-    pass
-
-lemma shownFromPiece(moment: time.Moment, zone: string, layout: bytes, i: int):
-    require moment.isValid() and 0 <= i and i + 1 < len(layout) and layout[i] == '%'
-    require not (layout[i + 1] == '-' and i + 2 < len(layout))
-    ensure shownFrom(moment, zone, layout, i)
-        == pieceIn(moment, zone, layout[i + 1]).bytes + shownFrom(moment, zone, layout, i + 2)
     pass
 
 impl pieceIn(moment: time.Moment, zone: string, letter: int) -> string:
@@ -152,13 +135,9 @@ impl pieceIn(moment: time.Moment, zone: string, letter: int) -> string:
         return zone.clone()
     return piece(moment, letter)
 
-proof weeksAreThoseOfTheStandard():
-    pass
-
 impl unpadded(text: string) -> string:
     mut out = text.clone()
     while len(out.bytes) > 1 and (out.bytes[0] == '0' or out.bytes[0] == ' '):
-        invariant unpadded(text) == unpadded(out)
         decreases len(out.bytes)
         proof:
             unpaddedStep(out)
@@ -213,7 +192,8 @@ impl readFrom(s: bytes, layout: bytes, at: int, before: Reading) -> Option[Readi
                 assert readFrom(s, layout, i, state) is None
                 return None
             proof:
-                readFromSign(s, layout, i, state)
+                assert readFrom(s, layout, i, state)
+                    == readFrom(s, layout, i + 1, state.with(at = state.at + 1))
             state = state.with(at = state.at + 1)
             i += 1
         else:
@@ -226,6 +206,7 @@ impl readFrom(s: bytes, layout: bytes, at: int, before: Reading) -> Option[Readi
                         readFromPiece(s, layout, i, state, next)
                     state = next
                     i += 2
+    assert readFrom(s, layout, i, state) == Some(state)
     return Some(state)
 
 proof timesAreRead():
@@ -237,14 +218,6 @@ lemma readFromBlank(s: bytes, layout: bytes, i: int, before: Reading):
         == readFrom(s, layout, i + 1, before.with(at = afterBlanks(s, before.at)))
     pass
 
-lemma readFromSign(s: bytes, layout: bytes, i: int, before: Reading):
-    require 0 <= i and i < len(layout) and not isBlank(layout[i])
-    require layout[i] != '%' or i + 1 >= len(layout)
-    require 0 <= before.at and before.at < len(s) and s[before.at] == layout[i]
-    ensure readFrom(s, layout, i, before)
-        == readFrom(s, layout, i + 1, before.with(at = before.at + 1))
-    pass
-
 lemma readFromPiece(s: bytes, layout: bytes, i: int, before: Reading, next: Reading):
     require 0 <= i and i + 1 < len(layout) and layout[i] == '%'
     require readPiece(s, layout[i + 1], before) == Some(next)
@@ -254,7 +227,6 @@ lemma readFromPiece(s: bytes, layout: bytes, i: int, before: Reading, next: Read
 impl afterBlanks(s: bytes, at: int) -> end: int:
     mut i = at
     while i >= 0 and i < len(s) and isBlank(s[i]):
-        invariant at <= i and (at <= len(s) implies i <= len(s))
         invariant afterBlanks(s, i) == afterBlanks(s, at)
         decreases len(s) - i
         proof:
@@ -271,7 +243,6 @@ impl digitsEnd(s: bytes, at: int, width: int) -> end: int:
     mut i = at
     mut left = width
     while left > 0 and i >= 0 and i < len(s) and '0' <= s[i] <= '9':
-        invariant at <= i and (at <= len(s) implies i <= len(s))
         invariant digitsEnd(s, i, left) == digitsEnd(s, at, width)
         decreases left
         proof:
@@ -293,7 +264,6 @@ impl hasWord(s: bytes, at: int, word: string) -> bool:
 impl wordEnd(s: bytes, at: int) -> end: int:
     mut i = at
     while i >= 0 and i < len(s) and not isBlank(s[i]):
-        invariant at <= i
         invariant wordEnd(s, i) == wordEnd(s, at)
         decreases len(s) - i
         proof:

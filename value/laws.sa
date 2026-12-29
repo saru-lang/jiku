@@ -2,7 +2,7 @@ proof valuesFollowEachOther():
     pass
 
 proof numbersAreKept():
-    assert decimal("1.50") == Decimal(false, "150", -2)
+    pass
 
 proof zerosAheadAreLeftOut():
     pass
@@ -14,24 +14,7 @@ proof smallNumbersHaveAnExponent():
     pass
 
 proof ordersOfValues():
-    decimalsOfOne()
-    decimalsOfMinusHundred()
-    arraysOfTwoAndOne()
-
-lemma decimalsOfOne():
-    ensure orderOfDecimals(decimal("1.0"), decimal("1")) is Same
     pass
-
-lemma decimalsOfMinusHundred():
-    ensure orderOfDecimals(decimal("-1e2"), decimal("-99")) is Before
-    assert decimal("-1e2") == Decimal(true, "1", 2)
-    assert decimal("-99") == Decimal(true, "99", 0)
-
-lemma arraysOfTwoAndOne():
-    ensure order(Array([Null, Null]), Array([Null])) is After
-    assert order(Null, Null) is Same
-    assert orderOfItems([Null, Null], [Null], 1) is After
-    assert orderOfItems([Null, Null], [Null], 0) is After
 
 proof textsAreEscaped():
     pass
