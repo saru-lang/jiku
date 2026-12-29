@@ -1,8 +1,11 @@
-"""Counts the instructions of jiku for each filter of costs.txt, at a size N and at 4 N, beside those of jq and jaq.
+"""Counts the instructions of jiku for each filter of costs.txt, at a size N and at 4 N.
 
-A line has N, a filter of jq that makes the input or "-" for none, and the filter. A filter that takes more than
-GROWTH times as much for 4 N does not grow in step with N, and fails. The others are stopped after LIMIT seconds, shown as "-". One that is known to do so has the number of its
-issue at the end of the line, and fails when it is repaired, so that the number goes.
+A line has N, a filter that makes the input or "-" for none, and the filter. A filter that takes more than GROWTH times
+as much for 4 N does not grow in step with N, and fails. One that is known to do so has the number of its issue at the
+end of the line, and fails when it is repaired, so that the number goes.
+
+With --beside, other programs are counted too, such as jq, jaq or the jiku before a change. They decide nothing, and are
+stopped after LIMIT seconds, shown as "-".
 """
 
 import argparse
@@ -84,17 +87,17 @@ def measure(options, directory, idle, case):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--jiku", required=True)
-    parser.add_argument("--jq", default="jq")
-    parser.add_argument("--jaq")
+    parser.add_argument("--jq", default="jq", help="makes the inputs")
+    parser.add_argument("--beside", action="append", default=[], metavar="PROGRAM")
     options = parser.parse_args()
     lines = [line.split("\t") for line in (HERE / "costs.txt").read_text().splitlines() if line]
     cases = list(enumerate((int(size), source, text, "".join(known)) for size, source, text, *known in lines))
-    programs = [name for name in (options.jiku, options.jq, options.jaq) if name]
+    programs = [options.jiku, *options.beside]
     idle = {name: least(name, ["-n", "1"]) for name in programs}
     with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(4) as pool:
         results = list(pool.map(lambda case: measure(options, Path(directory), idle, case), cases))
     print("Millions of instructions, and how many times those of a quarter of the size\n")
-    print("| Filter | N | " + " | ".join(["jiku", "jq", "jaq"][: len(programs)]) + " | grows |")
+    print("| Filter | N | " + " | ".join(["jiku", *(Path(name).name for name in options.beside)]) + " | grows |")
     print("| --- " * (len(programs) + 3) + "|")
     print(f"| start | | {' | '.join(f'{count / 1e6:.1f}' for count in idle.values())} | |")
     print("\n".join(line for line, _ in results))

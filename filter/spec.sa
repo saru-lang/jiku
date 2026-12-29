@@ -167,6 +167,12 @@ pub type Unary = Negate
     | Mantissa
     | Parts
     | Fail
+    | Below
+    | ToPlace
+    | GivenAt
+    | PathTo
+    | PartsOfPlace
+    | BelowPlace
     | Real(function: Real) implements Clone
 
 pub type Binary = Plus
@@ -211,7 +217,13 @@ pub type Binary = Plus
     | LocalTime
     | FormatLocalTime
     | Formatted
+    | StepTo
+    | FollowPath
+    | PlaceWith
+    | Refused
     | RealOfTwo(function: RealOfTwo) implements Clone
+
+pub type Ternary = Cut | CutPlace | Replace implements Clone
 
 pub type Real = Floor
     | Ceil
@@ -751,6 +763,15 @@ fn fromLibrary(
 ) -> Result[Parsed, Problem]:
     decreases depth, 12
     title = titleOf(name, len(arguments))
+    given = edited(title, arguments)
+    if given is Some:
+        return withLibrary(at, "_sub/2", name, given.value, end, depth)
+    return withLibrary(at, title, name, arguments, end, depth)
+
+fn withLibrary(
+    at: int, title: string, name: string, arguments: List[Filter], end: int, depth: int
+) -> Result[Parsed, Problem]:
+    decreases depth, 11
     text = libraryText(title)
     if text is None:
         return Err(Undefined(at, name, len(arguments)))
@@ -758,8 +779,22 @@ fn fromLibrary(
         return Err(TooDeep(at))
     library = Source(text.value, [], [])
     function = try functionAt(library, tokenAt(library.text, 0).end, depth - 1)
-    rest = Call(title, arguments)
-    return Ok(Parsed(Define(title, function.parameters, function.body, rest), end))
+    rest = Call(function.name, arguments)
+    return Ok(Parsed(Define(function.name, function.parameters, function.body, rest), end))
+
+fn edited(title: string, arguments: List[Filter]) -> Option[List[Filter]]:
+    if len(arguments) < 2 or len(arguments) > 3:
+        return None
+    flags = arguments[2] if len(arguments) == 3 else Constant(value.Null)
+    match title:
+        case "sub/2" | "sub/3":
+            return Some([editsOf(arguments[0], flags), arguments[1]])
+        case "gsub/2" | "gsub/3":
+            return Some([editsOf(arguments[0], globally(flags)), arguments[1]])
+        case _: return None
+
+fn editsOf(expression: Filter, flags: Filter) -> Filter:
+    return Binary(Edits, Identity, thenFlags(expression, flags))
 
 fn libraryText(title: string) -> Option[string]:
     match title:
@@ -771,7 +806,7 @@ fn libraryText(title: string) -> Option[string]:
         case "until/2": return Some("def until(c; f): def r: if c then . else f | r end; r;")
         case "walk/1":
             return Some(
-                "def walk(f): def w: if type == \"array\" then map(w) | f elif type == \"object\" then map_values(w) | f else f end; w;"
+                "def walk(f): def w: if type == \"array\" then [.[] | w] | f elif type == \"object\" then map_values(w) | f else f end; w;"
             )
         case "combinations/0":
             return Some(
@@ -791,13 +826,14 @@ fn libraryText(title: string) -> Option[string]:
             return Some(
                 "def truncate_stream(stream): . as $n | null | stream | . as $input | if (.[0] | length) > $n then setpath([0]; .[0][$n:]) else empty end;"
             )
-        case "sub/3":
+        case "range/3":
             return Some(
-                "def sub($re; s; $flags): _edits([$re, $flags]) as $found | [$found.edits[] | .gap as $gap | [.captures | s | $gap + .]] as $rows | (range($rows | map(length) | max // 0) as $i | ([$rows[][$i]] | add) + $found.rest) // .;"
+                "def range($from; $upto; $by): if [$from, $upto, $by | type == \"number\" and (isnan | not)] | all then _range($from; $upto; $by) elif $by > 0 then $from | while(. < $upto; . + $by) elif $by < 0 then $from | while(. > $upto; . + $by) else empty end;"
             )
-        case "sub/2": return Some("def sub($re; s): sub($re; s; null);")
-        case "gsub/2": return Some("def gsub($re; s): sub($re; s; \"g\");")
-        case "gsub/3": return Some("def gsub($re; s; $flags): sub($re; s; $flags + \"g\");")
+        case "_sub/2":
+            return Some(
+                "def _sub(found; s): found as $found | [$found.edits[] | .gap as $gap | [.captures | s | $gap + .]] as $rows | (range($rows | map(length) | max // 0) as $i | ([$rows[][$i]] | add) + $found.rest) // .;"
+            )
         case "finites/0": return Some("def finites: select(isinfinite | not);")
         case "normals/0": return Some("def normals: select(isnormal);")
         case _: return textOfJoin(title)
@@ -903,7 +939,7 @@ fn definition(name: string, arguments: List[Filter]) -> Option[Filter]:
         case 2: return definitionOfTwo(name, arguments[0], arguments[1])
         case 3:
             return Some(Range(arguments[0], arguments[1], arguments[2]))
-                if name == "range"
+                if name == "_range"
                 else None
         case _: return None
 
@@ -1065,7 +1101,7 @@ fn definitionOfOne(name: string, argument: Filter) -> Option[Filter]:
     match name:
         case "map": return Some(map(argument))
         case "select": return Some(select(argument))
-        case "error": return Some(Unary(Fail, argument))
+        case "error": return Some(Pipe(argument, Unary(Fail, Identity)))
         case "strflocaltime":
             layout = Collect(Comma(Variable("*layout"), Variable("*zone")))
             shown = Binary(FormatLocalTime, Identity, layout)
@@ -1123,21 +1159,28 @@ fn binaryNamed(name: string) -> Option[Binary]:
         case "strftime": return Some(FormatTime)
         case "strptime": return Some(ParseTime)
         case "format": return Some(Formatted)
-        case "_edits": return Some(Edits)
         case _: return None
 
 fn everywhere(function: Binary, expression: Filter, flags: Filter) -> Filter:
     return Iterate(Binary(function, Identity, thenFlags(expression, flags)))
 
 fn withFlags(expression: Filter, flags: Filter) -> Filter:
+    if expression is Constant and flags is Constant:
+        return Constant(value.Array([expression.value, flags.value]))
     both = Collect(Comma(Variable("*expression"), Variable("*flags")))
     return Bind(flags, "*flags", Bind(expression, "*expression", both))
 
 fn thenFlags(expression: Filter, flags: Filter) -> Filter:
+    if expression is Constant and flags is Constant:
+        return Constant(value.Array([expression.value, flags.value]))
     both = Collect(Comma(Variable("*expression"), Variable("*flags")))
     return Bind(expression, "*expression", Bind(flags, "*flags", both))
 
 fn globally(flags: Filter) -> Filter:
+    if flags is Constant and flags.value is value.Null:
+        return textConstant("g")
+    if flags is Constant and flags.value is value.String:
+        return textConstant(flags.value.text + "g")
     return Binary(Plus, flags, textConstant("g"))
 
 fn lastOf(body: Filter) -> Filter:

@@ -62,13 +62,14 @@ impl implodedFirst(items: List[value.Value], n: int) -> Result[value.Value, valu
                 described(items[i]) + " can't be imploded, unicode codepoint needs to be numeric"
             )
         found = char.from(whole(size.value))
-        mut text = char.fromValid(0xfffd).text()
+        mut one = char.fromValid(0xfffd)
         if found is Some:
-            text = found.value.text()
+            one = found.value
         proof:
+            text = one.text()
             assert implodedFirst(items, i + 1) == plus(value.String(out), value.String(text))
             assert implodedFirst(items, i + 1) == Ok(value.String(out + text))
-        out.append(text)
+        out.push(one)
     return Ok(value.String(out))
 
 lemma implodedFirstFails(items: List[value.Value], n: int, i: int):

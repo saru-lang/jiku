@@ -20,8 +20,14 @@ const smallestNormal = 2.2250738585072014e-308
 
 type Entry(key: value.Value, item: value.Value) implements Clone
 
-type Search(text: string, pattern: regex.Pattern, flags: string):
+type Search(text: string, pattern: Shared[regex.Pattern], flags: string):
     invariant len(self.text.bytes) <= longestText
+
+type Ready(pattern: Shared[regex.Pattern], flags: string) implements Clone
+
+type Sought(value: value.Value) implements Clone:
+    fn of(value: value.Value) -> Sought:
+        ensure result == Sought(value)
 
 type Clock(
     year: int, month: int, day: int, yearDay: int, hour: int, minute: int, second: int, isLate: bool
@@ -94,6 +100,12 @@ fn unary(function: filter.Unary, given: value.Value) -> Result[value.Value, valu
         case filter.Mantissa: return ofNumber(given, fn(x) = mantissa(x))
         case filter.Parts: return ofNumber(given, fn(x) = parts(x))
         case filter.Fail: return Err(given)
+        case filter.Below: return Ok(value.Array(partsBelow(given)))
+        case filter.ToPlace: return Ok(placeAt([], given))
+        case filter.GivenAt: return Ok(givenAt(given))
+        case filter.PathTo: return pathTo(given)
+        case filter.PartsOfPlace: return partsOfPlace(given)
+        case filter.BelowPlace: return belowPlace(given)
         case filter.Real(of): return rounded(given, fn(x) = real(of, x))
 
 fn json(given: value.Value) -> string:
@@ -782,28 +794,24 @@ fn binary(
         case filter.DeletePaths: return deletePaths(a, b)
         case filter.Indices: return indices(a, b)
         case filter.Search: return search(a, b)
-        case filter.IsMatch: return isMatch(a, b)
-        case filter.Matches: return matches(a, b)
-        case filter.Captures: return captures(a, b)
-        case filter.Scan: return scan(a, b)
-        case filter.Pieces: return pieces(a, b)
-        case filter.Edits: return edits(a, b)
+        case filter.IsMatch | filter.Matches | filter.Captures: return searchedBy(function, a, b)
+        case filter.Scan | filter.Pieces | filter.Edits: return searchedBy(function, a, b)
         case filter.Renew: return renewed(a, b)
         case filter.FormatTime: return formatTime(a, b)
         case filter.ParseTime: return parseTime(a, b)
         case filter.LocalTime: return localTime(a, b)
         case filter.FormatLocalTime: return formatLocalTime(a, b)
         case filter.Formatted: return formatted(a, b)
+        case filter.StepTo: return stepTo(a, b)
+        case filter.FollowPath: return followPath(a, b)
+        case filter.PlaceWith: return Ok(placeWith(a, b))
+        case filter.Refused: return Err(b)
         case filter.RealOfTwo(of): return ofNumbers(a, b, fn(x, y) = realOfTwo(of, x, y))
 
 pub law typeIsATest(given: value.Value, name: string):
     ensure unary(filter.TypeName, given) == Ok(value.String(typeName(given)))
     ensure binary(filter.Equal, value.String(typeName(given)), value.String(name))
         == Ok(value.Bool(isOfType(given, name)))
-
-fn isMatch(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
-    search = try searchOf(given, sought)
-    return Ok(value.Bool(len(matchesOf(search)) > 0))
 
 fn localTime(given: value.Value, zone: value.Value) -> Result[value.Value, value.Value]:
     size = toFloat(given)
@@ -851,6 +859,187 @@ fn powerOf(size: f64) -> power: int:
         return mostPower
     return max(-mostPower, min(f64.trunc(size), mostPower))
 
+fn ternary(
+    function: filter.Ternary, given: value.Value, a: value.Value, b: value.Value
+) -> Result[value.Value, value.Value]:
+    match function:
+        case filter.Cut: return slice(given, a, b)
+        case filter.CutPlace: return stepTo(given, value.pairOf("start", a, "end", b))
+        case filter.Replace: return setPath(given, b, a)
+
+fn placeAt(keys: List[value.Value], given: value.Value) -> value.Value:
+    return value.Array(keys + [given])
+
+pub law pathsAreKept(keys: List[value.Value], given: value.Value):
+    ensure unary(filter.PathTo, placeAt(keys, given)) == Ok(value.Array(keys))
+
+fn withoutPlace(given: value.Value) -> value.Value:
+    return value.Object([Map.Entry("", given)])
+
+fn givenAt(place: value.Value) -> value.Value:
+    match place:
+        case value.Array(items): return items[len(items) - 1] if len(items) > 0 else value.Null
+        case value.Object(members): return members.getOr("", value.Null)
+        case _: return value.Null
+
+pub law rootHasTheValue(given: value.Value):
+    ensure givenAt(placeAt([], given)) == given
+    ensure unary(filter.GivenAt, placeAt([], given)) == Ok(given)
+    ensure unary(filter.ToPlace, given) == Ok(placeAt([], given))
+
+fn hasPath(place: value.Value) -> bool:
+    return place is value.Array and len(place.items) > 0
+
+fn keysTo(place: value.Value) -> List[value.Value]:
+    return place.items[:len(place.items) - 1] if hasPath(place) else []
+
+fn pathTo(place: value.Value) -> Result[value.Value, value.Value]:
+    if not hasPath(place):
+        return failure("Invalid path expression with result " + shown(givenAt(place)))
+    return Ok(value.Array(keysTo(place)))
+
+fn partsOfPlace(place: value.Value) -> Result[value.Value, value.Value]:
+    if not hasPath(place):
+        return withoutPath(givenAt(place))
+    keys = keysTo(place)
+    match givenAt(place):
+        case value.Array(items):
+            return Ok(
+                value.Array(
+                    [placeAt(keys + [value.Number(f64(i))], items[i]) for i in range(len(items))]
+                )
+            )
+        case value.Object(members):
+            return Ok(
+                value.Array([placeAt(keys + [value.String(m.key)], m.value) for m in members])
+            )
+        case _: return failure("Cannot iterate over " + described(givenAt(place)))
+
+fn withoutPath(given: value.Value) -> Result[value.Value, value.Value]:
+    return failure("Invalid path expression near attempt to iterate through " + shown(given))
+
+fn belowPlace(place: value.Value) -> Result[value.Value, value.Value]:
+    given = givenAt(place)
+    if hasPath(place):
+        return Ok(value.Array(placesBelow(keysTo(place), given)))
+    if given is value.Array or given is value.Object:
+        return withoutPath(given)
+    return Ok(value.Array([]))
+
+fn placesBelow(keys: List[value.Value], given: value.Value) -> List[value.Value]:
+    decreases size(given), 1, 0
+    match given:
+        case value.Array(items): return placesOfItems(keys, items, len(items))
+        case value.Object(members): return placesOfMembers(keys, members, len(members))
+        case _: return []
+
+fn placesOfItems(keys: List[value.Value], items: List[value.Value], n: int) -> List[value.Value]:
+    decreases size(items), 0, n
+    if n <= 0 or n > len(items):
+        return []
+    path = keys + [value.Number(f64(n - 1))]
+    last = [placeAt(path, items[n - 1])] + placesBelow(path, items[n - 1])
+    return placesOfItems(keys, items, n - 1) + last
+
+fn placesOfMembers(
+    keys: List[value.Value], members: Map[string, value.Value], n: int
+) -> List[value.Value]:
+    decreases size(members), 0, n
+    if n <= 0 or n > len(members):
+        return []
+    path = keys + [value.String(members[n - 1].key)]
+    last = [placeAt(path, members[n - 1].value)] + placesBelow(path, members[n - 1].value)
+    return placesOfMembers(keys, members, n - 1) + last
+
+fn partsBelow(given: value.Value) -> List[value.Value]:
+    decreases size(given), 1, 0
+    match given:
+        case value.Array(items): return partsOfItems(items, len(items))
+        case value.Object(members): return partsOfMembers(members, len(members))
+        case _: return []
+
+fn partsOfItems(items: List[value.Value], n: int) -> List[value.Value]:
+    decreases size(items), 0, n
+    if n <= 0 or n > len(items):
+        return []
+    return partsOfItems(items, n - 1) + [items[n - 1]] + partsBelow(items[n - 1])
+
+fn partsOfMembers(members: Map[string, value.Value], n: int) -> List[value.Value]:
+    decreases size(members), 0, n
+    if n <= 0 or n > len(members):
+        return []
+    last = members[n - 1].value
+    return partsOfMembers(members, n - 1) + [last] + partsBelow(last)
+
+fn stepTo(place: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    if hasPath(place):
+        part = try index(givenAt(place), key)
+        return Ok(placeAt(keysTo(place) + [key], part))
+    text = "Invalid path expression near attempt to access element " + shown(key)
+    return failure(text + " of " + shown(givenAt(place)))
+
+fn followPath(place: value.Value, path: value.Value) -> Result[value.Value, value.Value]:
+    if path is not value.Array:
+        return failure("Path must be specified as an array")
+    part = try getPath(givenAt(place), path)
+    return Ok(placeAt(keysTo(place) + path.items, part) if hasPath(place) else withoutPlace(part))
+
+fn placeWith(place: value.Value, given: value.Value) -> value.Value:
+    isSame = match (givenAt(place), given):
+        case(value.Null, value.Null): true
+        case(value.Bool(first), value.Bool(second)): first == second
+        case _: false
+    return place if isSame and hasPath(place) else withoutPlace(given)
+
+law placesAreFollowed():
+    root = placeAt([], value.Array([value.Bool(true)]))
+    zero = value.Number(0.0)
+    ensure givenAt(root) == value.Array([value.Bool(true)]) and pathTo(root) == Ok(value.Array([]))
+    ensure stepTo(root, zero) == Ok(value.Array([zero, value.Bool(true)]))
+    ensure partsOfPlace(root) == Ok(value.Array([value.Array([zero, value.Bool(true)])]))
+    ensure placeWith(root, value.Null) == withoutPlace(value.Null)
+    ensure pathTo(withoutPlace(value.Null)) is Err
+
+fn canBeKey(key: value.Value) -> bool:
+    match key:
+        case value.String(_) | value.Number(_) | value.Literal(_) | value.Object(_): return true
+        case _: return false
+
+fn isSearch(function: filter.Binary) -> bool:
+    match function:
+        case filter.IsMatch | filter.Matches | filter.Captures: return true
+        case filter.Scan | filter.Pieces | filter.Edits: return true
+        case _: return false
+
+fn found(
+    function: filter.Binary, given: value.Value, sought: Shared[Sought]
+) -> Result[value.Value, value.Value]:
+    return binary(function, given, sought.value.value)
+
+fn foundAgain(
+    mut last: Option[Shared[Sought]],
+    function: filter.Binary,
+    given: value.Value,
+    sought: value.Value
+) -> made: Result[value.Value, value.Value]:
+    ensure made == binary(function, given, sought)
+    ensure last is Some and last.value.value == Sought(sought)
+
+fn searchedBy(
+    function: filter.Binary, given: value.Value, sought: value.Value
+) -> Result[value.Value, value.Value]:
+    return Ok(shownBy(function, try searchOf(given, sought)))
+
+fn shownBy(function: filter.Binary, search: Search) -> value.Value:
+    match function:
+        case filter.IsMatch: return value.Bool(len(matchesOf(search)) > 0)
+        case filter.Matches: return matches(search)
+        case filter.Captures: return captures(search)
+        case filter.Scan: return value.Array([scanned(search.text, m) for m in matchesOf(search)])
+        case filter.Pieces: return pieces(search)
+        case filter.Edits: return edits(search)
+        case _: return value.Null
+
 fn withMember(
     object: value.Value, key: value.Value, given: value.Value
 ) -> Result[value.Value, value.Value]:
@@ -892,21 +1081,23 @@ fn formatted(given: value.Value, name: value.Value) -> Result[value.Value, value
     return unary(function.value, given)
 
 fn searchOf(given: value.Value, sought: value.Value) -> Result[Search, value.Value]:
-    match sought:
-        case value.String(_): return searchWith(given, sought, value.Null)
-        case value.Array(items):
-            if len(items) > 1:
-                return searchWith(given, items[0], items[1])
-            if len(items) == 1:
-                return searchWith(given, items[0], value.Null)
-        case _: pass
-    return Err(value.String(typeName(sought) + " not a string or array"))
-
-fn searchWith(
-    given: value.Value, expression: value.Value, flags: value.Value
-) -> Result[Search, value.Value]:
+    if sought is not value.String and not (sought is value.Array and len(sought.items) > 0):
+        return Err(value.String(typeName(sought) + " not a string or array"))
     if given is not value.String:
         return Err(value.String(described(given) + " cannot be matched, as it is not a string"))
+    if len(given.text.bytes) > longestText:
+        return Err(value.String("The text is too long for a regular expression"))
+    ready = try readyOf(sought)
+    return Ok(Search(given.text, ready.pattern, ready.flags))
+
+fn readyOf(sought: value.Value) -> Result[Ready, value.Value]:
+    match sought:
+        case value.Array(items):
+            expression = items[0] if len(items) > 0 else value.Null
+            return readyWith(expression, items[1] if len(items) > 1 else value.Null)
+        case _: return readyWith(sought, value.Null)
+
+fn readyWith(expression: value.Value, flags: value.Value) -> Result[Ready, value.Value]:
     if expression is not value.String:
         return Err(value.String(described(expression) + " is not a string"))
     if flags is not value.String and flags is not value.Null:
@@ -914,10 +1105,8 @@ fn searchWith(
     letters = flags.text if flags is value.String else ""
     if not all(byte in knownFlags for byte in letters.bytes):
         return Err(value.String(letters + " is not a valid modifier string"))
-    if len(given.text.bytes) > longestText:
-        return Err(value.String("The text is too long for a regular expression"))
     match regex.compile(expressionOf(expression.text, letters)):
-        case Ok(pattern): return Ok(Search(given.text, pattern, letters))
+        case Ok(pattern): return Ok(Ready(Shared.new(pattern), letters))
         case Err(regex.Malformed(_)):
             return Err(value.String("Regex failure: " + expression.text + " is malformed"))
         case Err(regex.TooLong):
@@ -953,12 +1142,12 @@ fn lineEnd(s: bytes, at: int) -> end: int:
 
 fn matchesOf(search: Search) -> List[regex.Match]:
     if not 'g' in search.flags.bytes and not 'n' in search.flags.bytes:
-        first = search.pattern.find(search.text)
+        first = search.pattern.value.find(search.text)
         return [first.value] if first is Some else []
     skipsEmpty = 'n' in search.flags.bytes
     found = [
         m
-        for m in search.pattern.findAll(search.text)
+        for m in search.pattern.value.findAll(search.text)
         if not skipsEmpty or spanOf(m, 0).start < spanOf(m, 0).end
     ]
     return found if 'g' in search.flags.bytes else found[:1]
@@ -968,10 +1157,9 @@ fn spanOf(found: regex.Match, group: int) -> regex.Span:
         return regex.Span(0, 0)
     return found.groups[group].value
 
-fn matches(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
-    search = try searchOf(given, sought)
-    names = search.pattern.names()
-    return Ok(value.Array([matchShown(search.text, m, names) for m in matchesOf(search)]))
+fn matches(search: Search) -> value.Value:
+    names = search.pattern.value.names()
+    return value.Array([matchShown(search.text, m, names) for m in matchesOf(search)])
 
 fn matchShown(text: string, found: regex.Match, names: List[string]) -> value.Value:
     span = spanOf(found, 0)
@@ -1024,10 +1212,9 @@ fn nameShown(names: List[string], group: int) -> value.Value:
         return value.Null
     return value.String(names[group])
 
-fn captures(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
-    search = try searchOf(given, sought)
-    names = search.pattern.names()
-    return Ok(value.Array([namedParts(search.text, m, names) for m in matchesOf(search)]))
+fn captures(search: Search) -> value.Value:
+    names = search.pattern.value.names()
+    return value.Array([namedParts(search.text, m, names) for m in matchesOf(search)])
 
 fn namedParts(text: string, found: regex.Match, names: List[string]) -> value.Value:
     return value.Object(namedFirst(text, found, names, min(len(names), len(found.groups))))
@@ -1048,20 +1235,15 @@ fn groupShown(text: string, found: regex.Match, group: int) -> value.Value:
         return value.Null
     return value.String(partOf(text, found.groups[group].value))
 
-fn scan(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
-    search = try searchOf(given, sought)
-    return Ok(value.Array([scanned(search.text, m) for m in matchesOf(search)]))
-
 fn scanned(text: string, found: regex.Match) -> value.Value:
     if len(found.groups) <= 1:
         return value.String(partOf(text, spanOf(found, 0)))
     return value.Array([groupShown(text, found, i) for i in range(1, len(found.groups))])
 
-fn pieces(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
-    search = try searchOf(given, sought)
+fn pieces(search: Search) -> value.Value:
     found = matchesOf(search)
     gaps = [value.String(gapAhead(search.text, found, i)) for i in range(len(found))]
-    return Ok(value.Array(gaps + [value.String(rest(search.text, found))]))
+    return value.Array(gaps + [value.String(rest(search.text, found))])
 
 fn gapAhead(text: string, found: List[regex.Match], i: int) -> string:
     require 0 <= i < len(found)
@@ -1072,10 +1254,9 @@ fn rest(text: string, found: List[regex.Match]) -> string:
     start = spanOf(found[len(found) - 1], 0).end if len(found) > 0 else 0
     return partOf(text, regex.Span(start, len(text.bytes)))
 
-fn edits(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
-    search = try searchOf(given, sought)
+fn edits(search: Search) -> value.Value:
     found = matchesOf(search)
-    names = search.pattern.names()
+    names = search.pattern.value.names()
     each = [
         value.pairOf(
             "gap",
@@ -1085,9 +1266,7 @@ fn edits(given: value.Value, sought: value.Value) -> Result[value.Value, value.V
         )
         for i in range(len(found))
     ]
-    return Ok(
-        value.pairOf("edits", value.Array(each), "rest", value.String(rest(search.text, found)))
-    )
+    return value.pairOf("edits", value.Array(each), "rest", value.String(rest(search.text, found)))
 
 fn flatten(given: value.Value, depth: value.Value) -> Result[value.Value, value.Value]:
     if value.order(depth, value.Number(0.0)) is value.Before:
@@ -1133,6 +1312,17 @@ fn getPath(given: value.Value, path: value.Value) -> Result[value.Value, value.V
         case value.Array(keys): return valueAt(given, keys, 0)
         case _: return failure("Path must be specified as an array")
 
+pub law stepsAreTaken(keys: List[value.Value], given: value.Value, key: value.Value):
+    require canBeKey(key)
+    part = getPath(given, value.Array([key]))
+    ensure binary(filter.StepTo, placeAt(keys, given), key)
+        == (Ok(placeAt(keys + [key], part.value)) if part is Ok else part)
+
+pub law pathsJoin(given: value.Value, first: List[value.Value], second: List[value.Value]):
+    part = getPath(given, value.Array(first))
+    ensure getPath(given, value.Array(first + second))
+        == (getPath(part.value, value.Array(second)) if part is Ok else part)
+
 fn valueAt(given: value.Value, keys: List[value.Value], i: int) -> Result[value.Value, value.Value]:
     decreases len(keys) - i
     if i < 0 or i >= len(keys) or given is value.Null:
@@ -1148,6 +1338,9 @@ fn deletePaths(given: value.Value, paths: value.Value) -> Result[value.Value, va
                 return Ok(value.Null)
             return withoutPaths(given, keys, 0, longest(keys, len(keys)))
         case _: return failure("Paths must be specified as an array")
+
+pub law nothingIsDeleted(given: value.Value):
+    ensure deletePaths(given, value.Array([])) == Ok(given)
 
 fn keysOfFirst(paths: List[value.Value], n: int) -> Result[List[List[value.Value]], value.Value]:
     decreases n
@@ -1570,6 +1763,11 @@ law partsAreReplaced():
     made = setPath(value.Null, value.Array([value.String("a"), value.String("b")]), value.Null)
     ensure made == Ok(value.Object([Map.Entry("a", value.Object([Map.Entry("b", value.Null)]))]))
 
+fn changedAt(
+    given: value.Value, path: value.Value, step: fn(value.Value) -> Result[value.Value, value.Value]
+) -> Result[value.Value, value.Value]:
+    return setPath(given, path, try step(try getPath(given, path)))
+
 fn opened(given: value.Value, path: value.Value) -> Opened:
     require canOpen(given, path)
     keys = path.items if path is value.Array else []
@@ -1624,6 +1822,8 @@ fn withValueAt(
     if i < 0 or i >= len(keys):
         return Ok(new)
     part = try index(given, keys[i])
+    if keys[i] is value.Array:
+        return withPart(given, keys[i], part)
     return withPart(given, keys[i], try withValueAt(part, keys, i + 1, new))
 
 fn keysAt(given: value.Value) -> List[value.Value]:

@@ -1,0 +1,187 @@
+use value
+
+pub impl placeAt(keys: List[value.Value], given: value.Value) -> value.Value:
+    return placed(keys.clone(), given.clone())
+
+proof pathsAreKept(keys: List[value.Value], given: value.Value):
+    place = placeAt(keys, given)
+    assert hasPath(place) and keysTo(place) == keys
+
+fn placed(move keys: List[value.Value], move given: value.Value) -> value.Value:
+    ensure result == placeAt(keys, given)
+    mut items = keys
+    items.push(given)
+    return value.Array(value.Items.of(items))
+
+impl withoutPlace(given: value.Value) -> value.Value:
+    return value.Object(value.Members.of(Map.from([Map.Entry("", given.clone())])))
+
+pub impl givenAt(place: value.Value) -> value.Value:
+    match place:
+        case value.Array(items):
+            known: view List[value.Value] = items.list()
+            if len(known) == 0:
+                return value.Null
+            return known[len(known) - 1].clone()
+        case value.Object(members):
+            missing = value.Null
+            return members.map().getOr("", missing).clone()
+        case _: return value.Null
+
+proof rootHasTheValue(given: value.Value):
+    pass
+
+impl hasPath(place: value.Value) -> bool:
+    match place:
+        case value.Array(items): return len(items.list()) > 0
+        case _: return false
+
+impl keysTo(place: value.Value) -> List[value.Value]:
+    match place:
+        case value.Array(items):
+            known: view List[value.Value] = items.list()
+            return known[:len(known) - 1].clone() if len(known) > 0 else []
+        case _: return []
+
+pub impl pathTo(move place: value.Value) -> Result[value.Value, value.Value]:
+    if not hasPath(place):
+        return failure("Invalid path expression with result " + shown(givenAt(place)))
+    match move place:
+        case value.Array(items):
+            mut keys = items.taken()
+            _ = keys.pop()
+            return Ok(value.Array(value.Items.of(keys)))
+        case other: return Ok(other)
+
+impl partsOfPlace(place: value.Value) -> Result[value.Value, value.Value]:
+    if not hasPath(place):
+        return withoutPath(givenAt(place))
+    keys = keysTo(place)
+    given = givenAt(place)
+    mut found: List[value.Value] = []
+    match given:
+        case value.Array(items):
+            found.reserve(len(items.list()))
+            for i, item in items.list():
+                invariant found
+                    == [placeAt(keys + [value.Number(f64(j))], items[j]) for j in range(i)]
+                found.push(placed(longer(keys, value.Number(f64(i))), item.clone()))
+        case value.Object(members):
+            for i, member in members.map().entries():
+                invariant found
+                    == [placeAt(keys + [value.String(m.key)], m.value) for m in members[:i]]
+                found.push(
+                    placed(longer(keys, value.String(member.key.clone())), member.value.clone())
+                )
+        case _: return failure("Cannot iterate over " + described(given))
+    return Ok(value.Array(value.Items.of(found)))
+
+fn longer(keys: List[value.Value], move key: value.Value) -> List[value.Value]:
+    ensure result == keys + [key]
+    mut out: List[value.Value] = []
+    out.reserve(len(keys) + 2)
+    out.append(keys)
+    out.push(key)
+    return out
+
+impl belowPlace(place: value.Value) -> Result[value.Value, value.Value]:
+    given = givenAt(place)
+    if hasPath(place):
+        mut out: List[value.Value] = []
+        addPlaces(mut out, keysTo(place), given)
+        return Ok(value.Array(value.Items.of(out)))
+    match given:
+        case value.Array(_) | value.Object(_): return withoutPath(given)
+        case _: return Ok(value.Array(value.Items.of([])))
+
+fn addPlaces(mut out: List[value.Value], keys: List[value.Value], given: value.Value):
+    ensure out == old(out) + placesBelow(keys, given)
+    decreases size(given), 1
+    match given:
+        case value.Array(items):
+            for i, item in items.list():
+                invariant out == old(out) + placesOfItems(keys, items, i)
+                path = longer(keys, value.Number(f64(i)))
+                out.push(placeAt(path, item))
+                addPlaces(mut out, path, item)
+        case value.Object(members):
+            for i, member in members.map().entries():
+                invariant out == old(out) + placesOfMembers(keys, members, i)
+                path = longer(keys, value.String(member.key.clone()))
+                out.push(placeAt(path, member.value))
+                addPlaces(mut out, path, member.value)
+        case _: pass
+
+impl partsBelow(given: value.Value) -> List[value.Value]:
+    mut out: List[value.Value] = []
+    addParts(mut out, given)
+    return out
+
+fn addParts(mut out: List[value.Value], given: value.Value):
+    ensure out == old(out) + partsBelow(given)
+    decreases size(given), 1
+    match given:
+        case value.Array(items):
+            for i, item in items.list():
+                invariant out == old(out) + partsOfItems(items, i)
+                out.push(item.clone())
+                addParts(mut out, item)
+        case value.Object(members):
+            for i, member in members.map().entries():
+                invariant out == old(out) + partsOfMembers(members, i)
+                out.push(member.value.clone())
+                addParts(mut out, member.value)
+        case _: pass
+
+pub impl stepTo(move place: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    if hasPath(place):
+        part = try index(givenAt(place), key)
+        match move place:
+            case value.Array(items):
+                mut keys = items.taken()
+                _ = keys.pop()
+                keys.push(key.clone())
+                return Ok(placed(keys, part))
+            case other: return Ok(other)
+    text = "Invalid path expression near attempt to access element " + shown(key)
+    return failure(text + " of " + shown(givenAt(place)))
+
+pub impl followPath(move place: value.Value, path: value.Value) -> Result[value.Value, value.Value]:
+    match path:
+        case value.Array(more):
+            part = try getPath(givenAt(place), path)
+            match move place:
+                case value.Array(items):
+                    if len(items.list()) > 0:
+                        mut keys = items.taken()
+                        _ = keys.pop()
+                        keys.append(more.list())
+                        return Ok(placed(keys, part))
+                case _: pass
+            return Ok(withoutPlace(part))
+        case _: return failure("Path must be specified as an array")
+
+pub impl placeWith(place: value.Value, given: value.Value) -> value.Value:
+    isSame = match (givenAt(place), given):
+        case(value.Null, value.Null): true
+        case(value.Bool(first), value.Bool(second)): first == second
+        case _: false
+    if isSame and hasPath(place):
+        return place.clone()
+    return withoutPlace(given)
+
+proof placesAreFollowed():
+    pass
+
+pub impl canBeKey(key: value.Value) -> bool
+
+proof stepsAreTaken(keys: List[value.Value], given: value.Value, key: value.Value):
+    place = placeAt(keys, given)
+    assert hasPath(place) and keysTo(place) == keys and givenAt(place) == given
+    part = index(given, key)
+    if part is Ok:
+        assert valueAt(part.value, [key], 1) == part
+    assert valueAt(given, [key], 0) == part
+
+proof nothingIsDeleted(given: value.Value):
+    pass

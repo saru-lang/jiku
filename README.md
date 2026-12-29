@@ -8,7 +8,7 @@ It is written in [Saru](https://github.com/saru-lang/saru), whose compiler prove
 - each filter ends,
 - nothing outside of the data is read, and no number overflows unnoticed.
 
-That jq gives the same is no proof but [a comparison](tests/jq.sa), of 700 commands on 73 inputs each and of jq's own tests.
+That jq gives the same is no proof but [a comparison](tests/jq.sa), of 750 commands on 73 inputs each and of jq's own tests.
 
 ## Install
 
@@ -52,15 +52,16 @@ salt, tea
 - The whole input is read before the first result is written, so jiku cannot follow a stream that goes on, and `--unbuffered` changes nothing.
 - An argument that is no UTF-8 is refused. jq puts `�` in place of what it cannot read.
 - jq stops with an error at values that nest 10,000 levels deep, and jiku goes on.
-- `path(. as [$a] | .b)` and an assignment to such a filter work. jq refuses them.
+- `path(. as [$a] | .b)`, `path(reduce …)` and `path(foreach …)` work, as does an assignment to such a filter. jq refuses most of them.
+- Within `path(…)`, a value that a filter has made stands nowhere. jq takes it for what stands at the path if both are the same, as in `null | path(1 | null)`. It also refuses to take such a value apart where jiku does not mind, as in `path(1 | .a?)`, which gives nothing here, and `path(error([.] | map(.)))`, which fails with the message.
+- `reduce` goes through its input for each value that it may begin with. jq knows the input only for the first, so `[5] | reduce .[] as $x ((1, 2); . + $x)` fails there.
 - A whole number of more than 15 digits is compared by all its digits, as in jq, but one that was computed is not.
 - `gamma` is the logarithm of the gamma function on every system, as in jq on Linux, and there is no `fma`.
 - `ldexp(1; infinite)` and `ldexp(1; nan)` give on every system what jq gives on ARM. With jq on Intel both are 0.
 - `--seq` takes each mark RS in the input as a space. `--stream` reads a whole value before its first event. So a key that an object has twice comes once, and a value that ends too soon gives nothing. There is no `--stream-errors`.
 - The last digit of `sin`, `exp`, `hypot` and the like can be another one, as it can between two builds of jq.
 - A range has at most 100,000,000 numbers. Inputs nest at most 1000 levels deep, and brackets in a filter about 500.
-- Calls nest until 3,000,000 filters wait for a result, and then end with `Too many nested calls`. `def f: 1 + f; f` has taken 0.3 GB of memory by then, and `def f($n): [f($n + 1)]; f(0)` 0.9 GB. What a filter does last waits for nothing, so `def f: if . > 1000000 then . else . + 1 | f end; 0 | f` may go on for as long as it likes. A call with arguments keeps the names of its caller even then: `def f($n): f($n + 1); f(0)` takes more and more memory, and once some 5,000,000 of these calls end together, jiku stops with `the stack ran out`.
-- In a filter with `..`, `path`, `paths`, `del`, `pick`, `setpath`, `INDEX`, `tostream` or an assignment, at most 1000 filters wait, so a function of its own that goes through a value ends with that error at some 400 levels.
+- Calls nest until 3,000,000 filters wait for a result, and then end with `Too many nested calls`. `def f: 1 + f; f` has taken 0.3 GB of memory by then, `def f($n): [f($n + 1)]; f(0)` 0.9 GB, and `def f: (.a |= f); f` 1.4 GB. What a filter does last waits for nothing, so `def f: if . > 1000000 then . else . + 1 | f end; 0 | f` may go on for as long as it likes. A call with arguments keeps the names of its caller even then: `def f($n): f($n + 1); f(0)` takes more and more memory, and once some 5,000,000 of these calls end together, jiku stops with `the stack ran out`.
 
 ### Regular expressions
 
@@ -95,7 +96,11 @@ Milliseconds and megabytes for 200,000 records in 32 MB, on an Apple silicon Mac
 | `group_by(.owner.login) \| map({login: .[0].owner.login, count: length})` | 325 ms, 328 MB | 854 ms, 362 MB | 413 ms, 452 MB |
 | `sort_by(.name) \| .[0]` | 311 ms, 329 MB | 832 ms, 373 MB | 416 ms, 443 MB |
 
-Functions that call themselves, `reduce`, `foreach`, `[ ]` and `{ }` take fewer instructions than with jaq, but not in a filter with `..`, `path` or an assignment: there `[1 | until(. > 1000000; . + 1)]` takes one and a half times those of jq, and `first` and `limit` may ask a filter that never ends several times. `walk` with a filter that does little, such as `walk(.)`, takes more than with jaq. A text within an object is copied each time it grows, as with `.a += "abc"`. So is a text in a variable, for [each variable bound after it](https://github.com/saru-lang/jiku/issues/27). `test` on many short texts takes a tenth more instructions than with jaq, since the expression is read again for each. `todate` and `fromdate` take about twice those of jaq.
+Counted in instructions, functions that call themselves, `reduce`, `foreach`, `[ ]`, `{ }`, `path` and assignments take less than with jaq, and many of them less than half. `python3 tests/cost.py` shows it for each filter of [costs.txt](tests/costs.txt). A few take more:
+
+- `walk(.)` two fifths more. Here `walk` is a function in the language of jq, with two calls for each value, and in jaq it is part of the program. With a filter that changes something it takes a quarter of what jaq does.
+- `todate | fromdate` a sixth more, since each date goes through its layout letter by letter.
+- `.[].a += 1` a tenth more. The list of places holds each object until its turn, so the change copies it once.
 
 ## Development
 
@@ -106,11 +111,11 @@ git config core.hooksPath .githooks
 saru check --strict .
 saru build -o jiku .
 saru test .
-python3 tests/cost.py --jiku ./jiku
+python3 tests/cost.py --jiku ./jiku --beside jq --beside jaq
 tests/measure.sh ./jiku
 ```
 
-The last three need jq 1.8.2, and `measure.sh` also jaq and hyperfine.
+The last three need jq 1.8.2, the last two also jaq, and `measure.sh` hyperfine.
 
 ## License
 

@@ -35,7 +35,7 @@
 20000	"abcdefghij" * N	split("e") | length
 20000	"abcdefghij" * N	explode | implode | length
 2000	-	reduce range(N) as $i ({}; .["\($i % 10)"] += [$i])
-2000	-	reduce range(N) as $i ({a: ""}; .a += "abc")	saru-lang/saru#522
+2000	-	reduce range(N) as $i ({a: ""}; .a += "abc")
 2000	-	reduce range(N) as $i ({a: {b: [[]]}}; .a.b[0] |= . + [$i])
 2000	[range(N) | {id: ., name: "gamma \(. * 7919 % 9973) alpha", price: (. * 31 % 100000 / 100), tags: ["a", "b", "c"], active: (. % 2 == 0), owner: {login: "beta\(. % 97)", email: null}}]	.
 2000	[range(N) | {id: ., name: "gamma \(. * 7919 % 9973) alpha", price: (. * 31 % 100000 / 100), tags: ["a", "b", "c"], active: (. % 2 == 0), owner: {login: "beta\(. % 97)", email: null}}]	.[].owner.login
@@ -76,3 +76,28 @@
 10000	-	reduce (range(N) | select(. % 2 == 0)) as $i (0; if $i > 5 then . + $i else . end)
 2000	-	[foreach range(N) as $i ([]; . + [$i]; length)] | length
 2000	-	[foreach range(N) as $i ([]; . + [$i | select(. > 1)]; length, 1)] | length
+5000	-	[range(N) | {a: [., {b: 1}]}] | [..] | length
+5000	-	[range(N) | {a: [., {b: 1}]}] | [paths] | length
+5000	-	[range(N) | {a: [., {b: 1}]}] | [paths(type == "number")] | length
+5000	-	range(N) | {a: [., {b: 1}]} | [..] | length
+5000	-	range(N) | {a: [., {b: 1}]} | [paths] | length
+5000	-	[range(N)] | del(.[range(0; N; 2)]) | length
+5000	-	range(N) | {a: ., b: 1} | del(.b)
+5000	-	[range(N) | {a: ., b: 1}] | map(to_entries | .[0].value) | add
+5000	-	range(N) | {a: ., b: 1} | with_entries(.value += 1)
+5000	-	[range(N)] | .[] |= . + 1 | length
+5000	-	[range(N) | {a: .}] | .[].a |= . + 1 | length
+5000	-	[range(N) | {a: .}] | .[].a += 1 | length
+5000	-	[range(N) | {a: .}] | map(.a |= if . > 5 then . else 0 end) | length
+5000	-	[range(N) | {a: [.]}] | map(.a |= map(. + 1)) | length
+5000	-	[range(N)] | .[] |= select(. % 2 == 0) | length
+5000	-	[range(N) | [., "a"]] | (.. | numbers) |= . + 1 | length
+5000	-	range(N) | {a: ., b: 1} | .a = 5
+5000	-	[range(N) | {}] | map(setpath(["a", "b"]; 1)) | length
+5000	-	range(N) | {a: {b: .}, c: 1} | pick(.a.b)
+5000	-	[range(N) | {a: .}] | walk(if type == "object" then .a += 1 else . end) | length
+5000	-	range(N) | [., {a: .}] | walk(if type == "object" then .a += 1 else . end)
+2000	-	reduce range(N) as $i ({a: []}; .a |= (. + [$i] | if true then . else 1 end))
+2000	-	([range(N) | "abc"] | add) as $text | [range(N) as $i | $i] | length
+5000	-	[range(N) | "user\(.)" | sub("[0-9]+"; "x")] | length
+5000	-	"^u" as $re | [range(N) | "user\(.)" | select(test($re))] | length

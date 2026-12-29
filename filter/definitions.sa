@@ -43,7 +43,7 @@ impl definition(name: string, move arguments: List[Filter]) -> Option[Filter]:
             third = rest.pop()
             second = rest.pop()
             first = rest.pop()
-            if name == "range":
+            if name == "_range":
                 return Some(Range(first, second, third))
             return None
         case _: return None
@@ -80,7 +80,7 @@ impl definitionOfOne(name: string, move argument: Filter) -> Option[Filter]:
     match name:
         case "map": return Some(map(argument))
         case "select": return Some(select(argument))
-        case "error": return Some(Unary(Fail, argument))
+        case "error": return Some(Pipe(argument, Part.of(Unary(Fail, Identity))))
         case "strflocaltime":
             layout = Collect(Comma(Variable("*layout"), Part.of(Variable("*zone"))))
             shown = Binary(FormatLocalTime, Identity, layout)
@@ -122,18 +122,30 @@ impl definitionOfOne(name: string, move argument: Filter) -> Option[Filter]:
         case _: return None
 
 impl withFlags(expression: Filter, flags: Filter) -> Filter:
+    if expression is Constant and flags is Constant:
+        return constantPair(expression.value, flags.value)
     both = Collect(Comma(Variable("*expression"), Part.of(Variable("*flags"))))
     return Bind(
         flags.clone(), "*flags", Part.of(Bind(expression.clone(), "*expression", Part.of(both)))
     )
 
+fn constantPair(first: value.Value, second: value.Value) -> Filter:
+    ensure result == Constant(value.Array([first, second]))
+    return Constant(value.Array(value.Items.of([first.clone(), second.clone()])))
+
 impl thenFlags(expression: Filter, flags: Filter) -> Filter:
+    if expression is Constant and flags is Constant:
+        return constantPair(expression.value, flags.value)
     both = Collect(Comma(Variable("*expression"), Part.of(Variable("*flags"))))
     return Bind(
         expression.clone(), "*expression", Part.of(Bind(flags.clone(), "*flags", Part.of(both)))
     )
 
 impl globally(flags: Filter) -> Filter:
+    if flags is Constant and flags.value is value.Null:
+        return textConstant("g")
+    if flags is Constant and flags.value is value.String:
+        return textConstant(flags.value.text + "g")
     return Binary(Plus, flags.clone(), textConstant("g"))
 
 impl lastOf(body: Filter) -> Filter:
