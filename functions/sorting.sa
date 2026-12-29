@@ -1,5 +1,7 @@
 use value
 
+const fewestUnwrapped = 16
+
 impl inOrder(items: List[value.Value]) -> List[value.Value]:
     places = placesByKey(items, items)
     return [items[p].clone() for p in places]
@@ -9,19 +11,81 @@ fn placesByKey(items: List[value.Value], by: List[value.Value]) -> List[int]:
     ensure all(0 <= p < min(len(items), len(by)) for p in result)
     ensure [entries[p] for p in result] == sortedEntries(items, by)
     ensure [items[p] for p in result] == [e.item for e in sortedEntries(items, by)]
-    places = sortedPlaces(by, entriesOf(items, by), 0, min(len(items), len(by)))
+    n = min(len(items), len(by))
+    if n >= fewestUnwrapped and areSingle(by):
+        firsts = firstsOf(by)
+        proof:
+            firstsStandFor(by, firsts, entries)
+        places = sortedPlaces(firsts, entriesOf(items, by), 0, n)
+        assert [items[p] for p in places] == [entries[p].item for p in places]
+        return places
+    places = sortedPlaces(by, entriesOf(items, by), 0, n)
     assert [items[p] for p in places] == [entries[p].item for p in places]
     return places
 
 fn entriesOf(items: List[value.Value], by: List[value.Value]) -> List[Entry]:
     return [Entry(by[i], items[i]) for i in range(min(len(items), len(by)))]
 
+fn areSingle(keys: List[value.Value]) -> bool:
+    ensure result == all(key is value.Array and len(key.items) == 1 for key in keys)
+    for i, key in keys:
+        invariant all(x is value.Array and len(x.items) == 1 for x in keys[:i])
+        match key:
+            case value.Array(items):
+                if len(items.list()) != 1:
+                    return false
+            case _: return false
+    return true
+
+fn firstsOf(keys: List[value.Value]) -> List[value.Value]:
+    require all(key is value.Array and len(key.items) == 1 for key in keys)
+    ensure len(result) == len(keys)
+    ensure all(keys[i] == value.Array([result[i]]) for i in range(len(keys)))
+    mut out: List[value.Value] = []
+    out.reserve(len(keys))
+    for i, key in keys:
+        invariant len(out) == i
+        invariant all(keys[j] == value.Array([out[j]]) for j in range(i))
+        match key:
+            case value.Array(items): out.push(items.list()[0].clone())
+            case _: pass
+    return out
+
+lemma firstsStandFor(by: List[value.Value], firsts: List[value.Value], entries: List[Entry]):
+    require len(firsts) == len(by) and len(entries) <= len(by)
+    require all(by[i] == value.Array([firsts[i]]) for i in range(len(by)))
+    require all(entries[i].key == by[i] for i in range(len(entries)))
+    ensure standFor(firsts, entries)
+    assert all(
+        all(
+            value.order(entries[i].key, entries[j].key) == value.order(firsts[i], firsts[j])
+            for j in range(len(entries))
+        )
+        for i in range(len(entries))
+    ):
+        assert all(
+            value.order(entries[i].key, entries[j].key) == value.order(firsts[i], firsts[j])
+            for j in range(len(entries))
+        ):
+            assert entries[i].key == value.Array([firsts[i]])
+            assert entries[j].key == value.Array([firsts[j]])
+            value.oneItemDecides(firsts[i], firsts[j])
+
+fn standFor(keys: List[value.Value], entries: List[Entry]) -> bool:
+    return all(
+        all(
+            value.order(entries[i].key, entries[j].key) == value.order(keys[i], keys[j])
+            for j in range(len(entries))
+        )
+        for i in range(len(entries))
+    )
+
 fn sortedPlaces(
     keys: List[value.Value], ghost entries: List[Entry], from: int, to: int
 ) -> List[int]:
     require 0 <= from <= to <= len(entries)
     require len(entries) <= len(keys)
-    require all(entries[i].key == keys[i] for i in range(len(entries)))
+    require standFor(keys, entries)
     ensure all(from <= p < to for p in result)
     ensure [entries[p] for p in result] == sortedByKey(entries[from:to])
     decreases to - from
@@ -49,11 +113,12 @@ fn mergedPlaces(
 ) -> List[int]:
     require 0 <= from and to <= len(entries) and len(entries) <= len(keys)
     require all(from <= p < to for p in left) and all(from <= p < to for p in right)
-    require all(entries[i].key == keys[i] for i in range(len(entries)))
+    require standFor(keys, entries)
     ensure [entries[p] for p in result]
         == merged([entries[p] for p in left], [entries[p] for p in right])
     ensure all(from <= p < to for p in result)
     mut out: List[int] = []
+    out.reserve(len(left) + len(right))
     mut i = 0
     mut j = 0
     while i < len(left) and j < len(right):
@@ -63,6 +128,9 @@ fn mergedPlaces(
         invariant 0 <= i <= len(left) and 0 <= j <= len(right)
         invariant all(from <= p < to for p in out)
         decreases len(left) - i + len(right) - j
+        proof:
+            assert value.order(entries[right[j]].key, entries[left[i]].key)
+                == value.order(keys[right[j]], keys[left[i]])
         if value.order(keys[right[j]], keys[left[i]]) is value.Before:
             proof:
                 rightComesFirst(entries, left[i:], right[j:])
@@ -129,7 +197,7 @@ fn groupPlaces(
 ) -> List[List[int]]:
     require all(0 <= p < len(entries) for p in places)
     require len(entries) <= len(keys)
-    require all(entries[i].key == keys[i] for i in range(len(entries)))
+    require standFor(keys, entries)
     ensure [[entries[p] for p in g] for g in result] == groups([entries[p] for p in places])
     ensure all(0 < len(g) and all(0 <= p < len(entries) for p in g) for g in result)
     if len(places) == 0:
@@ -141,6 +209,9 @@ fn groupPlaces(
             == groups([entries[p] for p in places[:i]])
         invariant all(0 < len(g) and all(0 <= p < len(entries) for p in g) for g in found)
         invariant 0 < len(current) and all(0 <= p < len(entries) for p in current)
+        proof:
+            assert value.order(entries[places[i - 1]].key, entries[places[i]].key)
+                == value.order(keys[places[i - 1]], keys[places[i]])
         if value.order(keys[places[i - 1]], keys[places[i]]) is value.Same:
             proof:
                 groupsAppendSame([entries[p] for p in places[:i]], entries[places[i]])

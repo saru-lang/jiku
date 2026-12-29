@@ -60,6 +60,12 @@ impl transposed() -> Filter:
     places = Range(numberConstant(0.0), Variable("*width"), numberConstant(1.0))
     return Bind(width, "*width", Part.of(Collect(Bind(places, "*column", Part.of(column)))))
 
+impl mapValues(body: Filter) -> Filter:
+    isObject = Binary(Equal, Unary(TypeName, Identity), textConstant("object"))
+    news = Collect(Pipe(Iterate(Identity), Part.of(Collect(First(body.clone())))))
+    others = Collect(Pipe(Iterate(Identity), Part.of(First(body.clone()))))
+    return If(isObject, Part.of(Binary(Renew, Identity, news)), Part.of(others))
+
 impl pathsWhere(move body: Filter) -> Filter:
     isDeep = Binary(Greater, Unary(Length, Identity), numberConstant(0.0))
     return Pipe(PathsOf(body), Part.of(select(isDeep)))
@@ -82,7 +88,7 @@ impl definitionOfOne(name: string, move argument: Filter) -> Option[Filter]:
         case "path": return Some(PathsOf(argument))
         case "paths": return Some(pathsWhere(Pipe(Descendants, Part.of(select(argument)))))
         case "del": return Some(Binary(DeletePaths, Identity, Collect(PathsOf(argument))))
-        case "map_values": return Some(Update(Iterate(Identity), argument))
+        case "map_values": return Some(mapValues(argument))
         case "pick": return Some(picked(argument))
         case "add": return Some(Unary(Add, Collect(argument)))
         case "match": return Some(Iterate(Binary(Matches, Identity, argument)))

@@ -59,7 +59,8 @@ salt, tea
 - `--seq` takes each mark RS in the input as a space. `--stream` reads a whole value before its first event. So a key that an object has twice comes once, and a value that ends too soon gives nothing. There is no `--stream-errors`.
 - The last digit of `sin`, `exp`, `hypot` and the like can be another one, as it can between two builds of jq.
 - A range has at most 100,000,000 numbers. Inputs nest at most 1000 levels deep, and brackets in a filter about 500.
-- Calls of functions nest at most 1000 levels deep, counted with the filters around them, so `walk` ends with an error at values of some 400 levels. A call that comes last does not count: `def f: if . > 1000000 then . else . + 1 | f end; 0 | f` works.
+- Calls nest until 10,000,000 filters wait for a result, and then end with `Too many nested calls`. `def f: 1 + f; f` has taken 1.1 GB of memory by then, and `def f($n): [f($n + 1)]; f(0)` 2.8 GB. What a filter does last waits for nothing, so `def f: if . > 1000000 then . else . + 1 | f end; 0 | f` may go on for as long as it likes. A call with arguments keeps the names of its caller even then: `def f($n): f($n + 1); f(0)` takes more and more memory, and once some 5,000,000 of these calls end together, jiku stops with `the stack ran out`.
+- In a filter with `..`, `path`, `paths`, `del`, `pick`, `setpath`, `INDEX`, `tostream` or an assignment, at most 1000 filters wait, so a function of its own that goes through a value ends with that error at some 400 levels.
 
 ### Regular expressions
 
@@ -94,7 +95,7 @@ Milliseconds and megabytes for 200,000 records in 32 MB, on an Apple silicon Mac
 | `group_by(.owner.login) \| map({login: .[0].owner.login, count: length})` | 325 ms, 328 MB | 854 ms, 362 MB | 413 ms, 452 MB |
 | `sort_by(.name) \| .[0]` | 311 ms, 329 MB | 832 ms, 373 MB | 416 ms, 443 MB |
 
-jiku loses where a function calls itself: `[1 | until(. > 1000000; . + 1)]` takes twice the instructions of jq. `first` and `limit` may ask a filter that never ends several times: `first(1 | recurse(. + 1) | select(. > 100000))` takes five times the instructions of jq. A text within an object is copied each time it grows, as with `.a += "abc"`. So is a text in a variable, for [each variable bound after it](https://github.com/saru-lang/jiku/issues/27). `test` on many short texts takes a tenth more instructions than with jaq, since the expression is read again for each. `todate`, `fromdate` and `strftime` take up to twice those of jaq.
+Functions that call themselves, `reduce`, `foreach`, `[ ]` and `{ }` take fewer instructions than with jaq, but not in a filter with `..`, `path` or an assignment: there `[1 | until(. > 1000000; . + 1)]` takes one and a half times those of jq, and `first` and `limit` may ask a filter that never ends several times. `walk` with a filter that does little, such as `walk(.)`, takes more than with jaq. A text within an object is copied each time it grows, as with `.a += "abc"`. So is a text in a variable, for [each variable bound after it](https://github.com/saru-lang/jiku/issues/27). `test` on many short texts takes a tenth more instructions than with jaq, since the expression is read again for each. `todate` and `fromdate` take about twice those of jaq.
 
 ## Development
 

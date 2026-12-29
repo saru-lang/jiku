@@ -10,9 +10,11 @@ What no promise can say is that jq does the same. `tests/jq.sa` runs both on `te
 
 ## What runs a filter
 
-Two things do, until [the machine](https://github.com/saru-lang/jiku/issues/25) knows every kind of filter. `compiled` in `evaluation/spec.sa` gives code for a filter that has only kinds which the machine in `machine/` knows, and the evaluator runs any other. Both are proved to give `run`. So a change of what such a kind means is made in `run`, in `machine/` and in the evaluator, and a filter of `tests/` reaches only one of the two: within `[ ]`, it is the evaluator.
+Two things do, until [the machine](https://github.com/saru-lang/jiku/issues/25) knows `Descendants`, `PathsOf`, `SetPath` and `Update`. `isKnown` in `evaluation/spec.sa` says whether a filter has none of these. The machine in `machine/` runs such a filter, and the evaluator any other. Both are proved to give `run`. So a change of what another kind means is made in `run`, in `codeOf`, in `machine/` and in the evaluator, and a filter of `tests/` reaches the evaluator only with one of these four somewhere in it, as in `(..|empty), FILTER`.
 
-A filter means a `Trace` to the machine, and each step of the machine takes one `Step` or one result off it. That is why its loop ends, and why its proofs are equations: a new kind says in `traced` where its steps are, one for each time that the loop goes around.
+A filter means a `Trace` to the machine, and each round of its loops takes a `Step` or a result off it. That is why they end, and why the proofs are equations: a new kind says in `traced` where its steps are. What its first step leads to is a `Moved`: `Going` on with code or a value that never touches the list of work, `Stopped` where the list has what comes next, `Entering` a level, or `Failing`. A level is work that others wait for until it ends, as `[ ]` and `reduce` do, and its `Kind` says what becomes of each result.
+
+The names that a filter sees are one list, `Entries` to `run` and `Env` to the machine, and `envOf` leads from the first to the second. A call pays for the filters that wait around it, which `codeOf` knows beforehand, so the machine counts nothing else.
 
 ## What is easily broken
 

@@ -46,7 +46,9 @@ impl places(program: filter.Filter, at: Place, scope: Scope) -> Places:
             )
         case filter.Bind(source, name, body):
             found = run(source, at.given.clone(), inner)
-            return placesFor(found, fn(v) = places(body.whole(), at, withValue(inner, name, v)))
+            return placesFor(
+                found, fn(v) = places(body.whole(), at, withValue(inner, name.clone(), v.clone()))
+            )
         case filter.Iterate(from):
             return eachPlace(places(from, at, inner), fn(p) = partsOf(p))
         case filter.Binary(filter.Index, from, key):
@@ -85,21 +87,14 @@ impl places(program: filter.Filter, at: Place, scope: Scope) -> Places:
             failure = placeOf(at, found.failure.value.clone())
             return placesFollowed(Places(found.found, None), places(handler, failure, inner))
         case filter.Define(name, parameters, defined, rest):
-            added = Function(
-                name.clone(), parameters.clone(), defined.clone(), inner.clone(), false
-            )
-            mut functions = inner.functions.clone()
-            functions.add(added)
-            return places(rest.whole(), at, inner.with(functions = functions))
+            inside = withFunction(inner, name.clone(), parameters.clone(), defined.whole())
+            return places(rest.whole(), at, inside)
         case filter.Call(name, arguments):
-            found = functionNamed(scope.functions.list(), name, len(scope.functions.list()))
-            if found is None or scope.calls <= 0 or scope.depth <= 0:
+            found = functionNamed(scope.entries, name)
+            if found.value is Top or scope.calls < costOf(scope.waits):
                 return Places([], Some(value.String("Too many nested calls")))
-            match move found:
-                case Some(function):
-                    body = function.body.clone()
-                    return places(body.whole(), at, called(function, arguments, inner))
-                case None: return Places([], Some(value.String("Too many nested calls")))
+            body = partOf(found.value)
+            return places(body.whole(), at, called(found, arguments, scope))
         case _:
             found = run(program, at.given.clone(), inner)
             return Places([placeOf(at, given) for given in found.values], found.failure)

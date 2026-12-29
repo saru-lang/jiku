@@ -13,6 +13,24 @@ proof largeNumbersHaveAnExponent():
 proof smallNumbersHaveAnExponent():
     pass
 
+proof oneItemDecides(x: Value, y: Value):
+    if order(x, y) is Same:
+        assert orderOfItems([x], [y], 1) == orderOfSizes(1, 1)
+
+proof sameTextsAreEqual(a: string, b: string):
+    sameFrom(a.bytes, b.bytes, 0)
+
+lemma sameFrom(a: bytes, b: bytes, i: int):
+    require 0 <= i <= len(a) and i <= len(b) and a[:i] == b[:i]
+    ensure (orderOfBytesFrom(a, b, i) is Same) == (a == b)
+    decreases len(a) - i
+    if i < len(a) and i < len(b):
+        if a[i] == b[i]:
+            assert a[:i + 1] == a[:i] + [a[i]] and b[:i + 1] == b[:i] + [b[i]]
+            sameFrom(a, b, i + 1)
+    else:
+        assert a[:len(a)] == a and b[:len(b)] == b
+
 proof ordersOfValues():
     pass
 

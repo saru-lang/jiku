@@ -12,7 +12,9 @@ pub type Expression = Same
     | Chained(first: Expression, second: Expression)
     | Tested(from: Expression)
     | Chosen(condition: Expression, then: Expression, otherwise: Expression)
-    | Fallback(left: Expression, right: Expression) implements Clone
+    | Fallback(left: Expression, right: Expression)
+    | Listed(parts: List[Expression])
+    | Extended(object: Expression, key: Expression, value: Expression) implements Clone
 
 pub type Code = Direct(expression: Expression)
     | Nothing
@@ -35,41 +37,71 @@ pub type Code = Direct(expression: Expression)
     | Tried(body: Expression, handler: Shared[Code])
     | Few(count: int, body: Shared[Code])
     | Limit(count: Shared[Code], body: Shared[Code])
-    | Range(from: Shared[Code], to: Shared[Code], step: Shared[Code]) implements Clone
+    | Range(from: Shared[Code], to: Shared[Code], step: Shared[Code])
+    | Gather(body: Shared[Code])
+    | Extend(object: Shared[Code], key: Shared[Code], value: Shared[Code])
+    | Fold(source: Shared[Code], start: Shared[Code], round: Round)
+    | Define(body: Shared[Code], count: int, rest: Shared[Code])
+    | Invoke(at: int, arguments: List[Shared[Code]], cost: int) implements Clone
 
-pub type Env = Bottom | Held(value: value.Value, rest: Shared[Env]) implements Clone
+pub type Round(update: Shared[Code], extract: Option[Shared[Code]]) implements Clone
+
+pub type Env = Bottom
+    | Held(value: value.Value, rest: Shared[Env])
+    | Function(body: Shared[Code], count: int, rest: Shared[Env])
+    | Argument(body: Shared[Code], home: Shared[Env], rest: Shared[Env]) implements Clone
+
+pub type Here(env: Shared[Env], calls: int) implements Clone
 
 pub type Trace = Ended
     | Failed(why: value.Value)
     | Step(rest: Trace)
     | Made(value: value.Value, rest: Trace)
 
-pub type Frame = PipeTo(code: Shared[Code], env: Shared[Env])
+pub type Frame = PipeTo(code: Shared[Code], here: Here)
     | Spread
     | UnaryOf(function: filter.Unary)
     | TruthOf
     | RightIs(function: filter.Binary, right: value.Value)
     | PartBetween(start: value.Value, end: value.Value)
     | CountBy(from: value.Value, to: value.Value)
-    | Rest(code: Shared[Code], input: value.Value, env: Shared[Env])
-    | After(
-        code: Shared[Code], first: value.Value, input: value.Value, env: Shared[Env]
-    ) implements Clone
+    | MemberOf(object: value.Value, key: value.Value)
+    | Rest(code: Shared[Code], input: value.Value, here: Here)
+    | After(kept: Shared[Kept]) implements Clone
+
+pub type Kept(
+    code: Shared[Code], first: value.Value, input: value.Value, here: Here
+) implements Clone
 
 pub type Next = End | Link(frame: Frame, more: Shared[Next]) implements Clone
 
 pub type Kind = Limited(left: int)
-    | Guarded(handler: Shared[Code], env: Shared[Env])
-    | Otherwise(
-        right: Shared[Code], input: value.Value, env: Shared[Env], hasFound: bool
+    | Guarded(handler: Shared[Code], here: Here)
+    | Otherwise(right: Shared[Code], input: value.Value, here: Here, hasFound: bool)
+    | Gathering(items: List[value.Value])
+    | Folding(by: Shared[Folded], state: value.Value)
+    | Updating(
+        by: Shared[Folded], env: Shared[Env], last: value.Value, source: List[Task]
     ) implements Clone
 
-pub type Task = Run(code: Shared[Code], input: value.Value, env: Shared[Env], next: Shared[Next])
+pub type Folded(round: Round, here: Here) implements Clone
+
+pub type Task = Run(code: Shared[Code], input: value.Value, here: Here, next: Shared[Next])
     | Give(value: value.Value, next: Shared[Next])
     | Break(why: value.Value)
     | Items(items: List[value.Value], at: int, next: Shared[Next])
     | Count(at: f64, end: f64, by: f64, left: int, next: Shared[Next])
-    | Within(kind: Kind, work: List[Task], next: Shared[Next])
+    | Within(kind: Kind, work: List[Task], next: Shared[Next]) implements Clone
+
+type Now = Running(code: Shared[Code], input: value.Value, here: Here)
+    | Giving(value: value.Value) implements Clone
+
+type Moved = Going(now: Now, next: Shared[Next])
+    | Entering(opening: Shared[Option[Opening]])
+    | Stopped
+    | Failing(why: value.Value)
+
+type Opening(kind: Kind, now: Now, next: Shared[Next]) implements Clone
 
 pub type Level(kind: Kind, below: List[Task], next: Shared[Next])
 
@@ -77,8 +109,8 @@ pub type Machine(outer: List[Level], work: List[Task])
 
 pub type Answer = Found(value: value.Value) | Finished | Broken(why: value.Value) | Working
 
-fn start(code: Shared[Code], input: value.Value, env: Shared[Env]) -> Machine:
-    ensure whole(result) == traced(code.value, input, env)
+fn start(code: Shared[Code], input: value.Value, here: Here) -> Machine:
+    ensure whole(result) == traced(code.value, input, here)
 
 fn next(mut run: Machine) -> answer: Answer:
     ensure answer is not Working
@@ -88,10 +120,12 @@ fn next(mut run: Machine) -> answer: Answer:
     ensure answer is Found implies size(whole(run)) < size(whole(old(run)))
 
 fn step(mut run: Machine) -> answer: Answer:
-    ensure answer is Working implies whole(old(run)) == Step(whole(run))
-    ensure answer is Found implies whole(old(run)) == Made(answer.value, whole(run))
-    ensure answer is Finished implies whole(old(run)) == Ended
-    ensure answer is Broken implies whole(old(run)) == Failed(answer.why)
+    before = whole(old(run))
+    ensure answer is Working implies settled(before) == settled(whole(run))
+    ensure answer is Found implies settled(before) == Made(answer.value, whole(run))
+    ensure answer is Finished implies settled(before) == Ended
+    ensure answer is Broken implies settled(before) == Failed(answer.why)
+    ensure answer is Working or answer is Found implies size(whole(run)) < size(before)
 
 pub fn settled(trace: Trace) -> Trace:
     decreases size(trace)
@@ -105,7 +139,7 @@ fn around(outer: List[Level], trace: Trace) -> Trace:
     if len(outer) == 0:
         return trace
     level = outer[len(outer) - 1]
-    given = forward(level.next.value, within(level.kind, trace))
+    given = forward(level.next.value, inside(level.kind, trace))
     return around(outer[:len(outer) - 1], followed(given, traceOf(level.below, len(level.below))))
 
 fn forward(next: Next, trace: Trace) -> Trace:
@@ -113,6 +147,14 @@ fn forward(next: Next, trace: Trace) -> Trace:
     match next:
         case End: return trace
         case Link(frame, more): return forward(more.value, through(trace, frame))
+
+fn inside(kind: Kind, trace: Trace) -> Trace:
+    decreases size(kind), 0
+    match kind:
+        case Updating(by, env, last, source):
+            return updated(by.value, env, traceOf(source, len(source)), last, trace)
+        case Folding(by, state): return folded(by.value, state, trace)
+        case _: return within(kind, trace)
 
 fn traceOf(work: List[Task], n: int) -> Trace:
     decreases size(work), n
@@ -123,14 +165,15 @@ fn traceOf(work: List[Task], n: int) -> Trace:
 fn traceOfTask(task: Task) -> Trace:
     decreases size(task), 0
     match task:
-        case Run(code, input, env, next): return forward(next.value, traced(code.value, input, env))
+        case Run(code, input, here, next):
+            return forward(next.value, traced(code.value, input, here))
         case Give(given, next): return forward(next.value, made(given))
         case Break(why): return Failed(why)
         case Items(items, at, next): return forward(next.value, listed(items, at))
         case Count(at, end, by, left, next):
             return forward(next.value, counted(at, end, by, left))
         case Within(kind, work, next):
-            return Step(forward(next.value, within(kind, traceOf(work, len(work)))))
+            return Step(forward(next.value, inside(kind, traceOf(work, len(work)))))
 
 pub fn followed(first: Trace, second: Trace) -> Trace:
     decreases size(first)
@@ -148,69 +191,90 @@ pub fn told(found: Result[value.Value, value.Value]) -> Trace:
         case Ok(given): return made(given)
         case Err(why): return Failed(why)
 
-pub fn traced(code: Code, input: value.Value, env: Shared[Env]) -> Trace:
-    decreases size(code) + 1, 7, 0
+pub fn traced(code: Code, input: value.Value, here: Here) -> Trace:
+    decreases callsOf(here), size(code) + 1, 7, 0, 0, 0
     match code:
-        case Direct(expression): return told(direct(expression, input, env.value))
+        case Direct(expression): return told(direct(expression, input, here.env.value))
         case Nothing: return Step(Ended)
         case Then(first, second):
-            return Step(through(traced(first.value, input, env), PipeTo(second, env)))
+            return Step(through(traced(first.value, input, here), PipeTo(second, here)))
         case Onto(first, second):
-            match direct(first, input, env.value):
+            match direct(first, input, here.env.value):
                 case Err(why): return Step(Failed(why))
-                case Ok(given): return Step(traced(second.value, given, env))
+                case Ok(given): return Step(traced(second.value, given, here))
         case Name(source, body):
-            match direct(source, input, env.value):
+            match direct(source, input, here.env.value):
                 case Err(why): return Step(Failed(why))
                 case Ok(given):
-                    return Step(traced(body.value, input, Shared.new(Held(given, env))))
+                    return Step(traced(body.value, input, bound(here, given)))
         case Both(first, second):
-            return Step(followed(traced(first.value, input, env), traced(second.value, input, env)))
+            return Step(
+                followed(traced(first.value, input, here), traced(second.value, input, here))
+            )
         case Unary(function, from):
-            return Step(through(traced(from.value, input, env), UnaryOf(function)))
-        case Each(from): return Step(through(traced(from.value, input, env), Spread))
+            return Step(through(traced(from.value, input, here), UnaryOf(function)))
+        case Each(from): return Step(through(traced(from.value, input, here), Spread))
         case Scattered(from):
-            match direct(from, input, env.value):
+            match direct(from, input, here.env.value):
                 case Err(why): return Step(Failed(why))
                 case Ok(given): return Step(listedOf(itemsOf(given)))
-        case Truth(from): return Step(through(traced(from.value, input, env), TruthOf))
+        case Truth(from): return Step(through(traced(from.value, input, here), TruthOf))
         case Let(first, _)
                 | Binary(_, _, first)
                 | Slice(_, first, _)
                 | Choice(first, _, _)
                 | Limit(first, _)
-                | Range(first, _, _):
+                | Range(first, _, _)
+                | Extend(first, _, _)
+                | Fold(_, first, _):
             return Step(
-                through(traced(first.value, input, env), Rest(Shared.new(code), input, env))
+                through(traced(first.value, input, here), Rest(Shared.new(code), input, here))
             )
         case Test(condition, then, otherwise):
-            match direct(condition, input, env.value):
+            match direct(condition, input, here.env.value):
                 case Err(why): return Step(Failed(why))
                 case Ok(given):
                     if functions.isTrue(given):
-                        return Step(traced(then.value, input, env))
-                    return Step(traced(otherwise.value, input, env))
+                        return Step(traced(then.value, input, here))
+                    return Step(traced(otherwise.value, input, here))
         case Other(left, right):
-            kind = Otherwise(right, input, env, false)
-            return Step(Step(within(kind, traced(left.value, input, env))))
+            kind = Otherwise(right, input, here, false)
+            return Step(Step(within(kind, traced(left.value, input, here))))
         case Preferred(left, right):
-            match direct(left, input, env.value):
+            match direct(left, input, here.env.value):
                 case Err(why): return Step(Failed(why))
                 case Ok(given):
                     if functions.isTrue(given):
                         return Step(made(given))
-                    return Step(traced(right.value, input, env))
+                    return Step(traced(right.value, input, here))
         case Attempt(body, handler):
-            return Step(Step(within(Guarded(handler, env), traced(body.value, input, env))))
+            return Step(Step(within(Guarded(handler, here), traced(body.value, input, here))))
         case Tried(body, handler):
-            match direct(body, input, env.value):
-                case Err(why): return Step(traced(handler.value, why, env))
+            match direct(body, input, here.env.value):
+                case Err(why): return Step(traced(handler.value, why, here))
                 case Ok(given): return Step(made(given))
         case Few(count, body):
-            return Step(Step(within(Limited(count), traced(body.value, input, env))))
+            return Step(Step(within(Limited(count), traced(body.value, input, here))))
+        case Gather(body):
+            return Step(Step(within(Gathering([]), traced(body.value, input, here))))
+        case Define(body, count, rest):
+            known = Here(Shared.new(Function(body, count, here.env)), here.calls)
+            return Step(traced(rest.value, input, known))
+        case Invoke(at, arguments, cost):
+            if cost < 1 or here.calls < cost:
+                return Step(told(tooDeep()))
+            found = entryAt(here.env, at)
+            left = here.calls - cost
+            match found.value:
+                case Function(body, count, _):
+                    known = withArguments(found, arguments, count, here.env)
+                    return Step(traced(body.value, input, Here(known, left)))
+                case Argument(body, home, _):
+                    return Step(traced(body.value, input, Here(home, left)))
+                case _: return Step(told(tooDeep()))
 
 fn direct(expression: Expression, input: value.Value, env: Env) -> Result[value.Value, value.Value]:
-    decreases size(expression)
+    decreases size(expression), 0
     match expression:
         case Same: return Ok(input)
         case Fixed(given): return Ok(given)
@@ -228,51 +292,33 @@ fn direct(expression: Expression, input: value.Value, env: Env) -> Result[value.
         case Fallback(left, right):
             given = try direct(left, input, env)
             return Ok(given) if functions.isTrue(given) else direct(right, input, env)
+        case Listed(parts):
+            return Ok(value.Array(try listedFirst(parts, len(parts), input, env)))
+        case Extended(object, key, part):
+            whole = try direct(object, input, env)
+            name = try direct(key, input, env)
+            return functions.withMember(whole, name, try direct(part, input, env))
 
 fn valueAt(env: Env, at: int) -> value.Value:
     decreases size(env)
     match env:
         case Bottom: return value.Null
         case Held(given, rest): return given if at <= 0 else valueAt(rest.value, at - 1)
+        case Function(_, _, rest) | Argument(_, _, rest):
+            return value.Null if at <= 0 else valueAt(rest.value, at - 1)
 
-pub fn below(env: Env) -> Env:
-    return env.rest.value if env is Held else Bottom
+fn listedFirst(
+    parts: List[Expression], n: int, input: value.Value, env: Env
+) -> Result[List[value.Value], value.Value]:
+    decreases size(parts), n
+    if n <= 0 or n > len(parts):
+        return Ok([])
+    before = try listedFirst(parts, n - 1, input, env)
+    return Ok(before + [try direct(parts[n - 1], input, env)])
 
-pub fn through(trace: Trace, frame: Frame) -> Trace:
-    decreases size(frame.code) + 2
-        if frame is PipeTo
-        else size(frame.code) + 1
-        if frame is Rest
-        else size(frame.code) + 1
-        if frame is After
-        else 0,
-        6 if frame is Rest else 3,
-        size(trace)
-    match trace:
-        case Ended | Failed(_): return trace
-        case Step(rest): return Step(through(rest, frame))
-        case Made(given, rest): return followed(local(frame, given), through(rest, frame))
-
-pub fn local(frame: Frame, given: value.Value) -> Trace:
-    decreases size(frame.code) + 2
-        if frame is PipeTo
-        else size(frame.code) + 1
-        if frame is Rest
-        else size(frame.code) + 1
-        if frame is After
-        else 0,
-        5 if frame is Rest else 2,
-        0
-    match frame:
-        case PipeTo(code, env): return Step(traced(code.value, given, env))
-        case Spread: return Step(listedOf(itemsOf(given)))
-        case UnaryOf(function): return Step(told(functions.unary(function, given)))
-        case TruthOf: return Step(made(value.Bool(functions.isTrue(given))))
-        case RightIs(function, right): return Step(told(functions.binary(function, given, right)))
-        case PartBetween(start, end): return Step(told(functions.slice(given, start, end)))
-        case CountBy(from, to): return Step(numbered(from, to, given))
-        case Rest(code, input, env): return Step(rest(code, given, input, env))
-        case After(code, first, input, env): return Step(last(code, first, given, input, env))
+fn bound(here: Here, given: value.Value) -> Here:
+    ensure result.calls == here.calls
+    return Here(Shared.new(Held(given, here.env)), here.calls)
 
 fn itemsOf(given: value.Value) -> Result[List[value.Value], value.Value]:
     match given:
@@ -281,40 +327,127 @@ fn itemsOf(given: value.Value) -> Result[List[value.Value], value.Value]:
         case _:
             return Err(value.String("Cannot iterate over " + functions.described(given)))
 
-pub fn rest(code: Shared[Code], given: value.Value, input: value.Value, env: Shared[Env]) -> Trace:
-    decreases size(code) + 1, 4, 0
+fn entryAt(env: Shared[Env], at: int) -> Shared[Env]:
+    decreases size(env)
+    if at <= 0:
+        return env
+    match env.value:
+        case Bottom: return env
+        case Held(_, rest) | Function(_, _, rest) | Argument(_, _, rest):
+            return entryAt(rest, at - 1)
+
+fn withArguments(
+    known: Shared[Env], arguments: List[Shared[Code]], n: int, home: Shared[Env]
+) -> Shared[Env]:
+    decreases n
+    if n <= 0:
+        return known
+    body = arguments[n - 1] if n <= len(arguments) else Shared.new(Direct(Same))
+    return Shared.new(Argument(body, home, withArguments(known, arguments, n - 1, home)))
+
+pub fn callsOf(here: Here) -> int:
+    return max(here.calls, 0)
+
+pub fn tooDeep() -> Result[value.Value, value.Value]:
+    return functions.failure("Too many nested calls")
+
+pub fn through(trace: Trace, frame: Frame) -> Trace:
+    decreases callsWith(frame),
+        size(frame.code) + 2
+            if frame is PipeTo
+            else size(frame.code) + 1
+            if frame is Rest
+            else size(frame.kept.value.code) + 1
+            if frame is After
+            else 0,
+        6 if frame is Rest else 3,
+        size(trace),
+        0,
+        0
+    match trace:
+        case Ended | Failed(_): return trace
+        case Step(rest): return Step(through(rest, frame))
+        case Made(given, rest): return followed(local(frame, given), through(rest, frame))
+
+fn callsWith(frame: Frame) -> int:
+    match frame:
+        case PipeTo(_, here) | Rest(_, _, here): return callsOf(here)
+        case After(kept): return callsOf(kept.value.here)
+        case _: return 0
+
+pub fn local(frame: Frame, given: value.Value) -> Trace:
+    decreases callsWith(frame),
+        size(frame.code) + 2
+            if frame is PipeTo
+            else size(frame.code) + 1
+            if frame is Rest
+            else size(frame.kept.value.code) + 1
+            if frame is After
+            else 0,
+        5 if frame is Rest else 2,
+        0,
+        0,
+        0
+    match frame:
+        case PipeTo(code, here): return Step(traced(code.value, given, here))
+        case Spread: return Step(listedOf(itemsOf(given)))
+        case UnaryOf(function): return Step(told(functions.unary(function, given)))
+        case TruthOf: return Step(made(value.Bool(functions.isTrue(given))))
+        case RightIs(function, right): return Step(told(functions.binary(function, given, right)))
+        case PartBetween(start, end): return Step(told(functions.slice(given, start, end)))
+        case CountBy(from, to): return Step(numbered(from, to, given))
+        case MemberOf(object, key): return Step(told(functions.withMember(object, key, given)))
+        case Rest(code, input, here): return Step(rest(code, given, input, here))
+        case After(kept):
+            known = kept.value
+            return Step(last(known.code, known.first, given, known.input, known.here))
+
+pub fn rest(code: Shared[Code], given: value.Value, input: value.Value, here: Here) -> Trace:
+    decreases callsOf(here), size(code) + 1, 4, 0, 0, 0
     match code.value:
-        case Let(_, body): return traced(body.value, input, Shared.new(Held(given, env)))
+        case Let(_, body): return traced(body.value, input, bound(here, given))
         case Choice(_, then, otherwise):
             if functions.isTrue(given):
-                return traced(then.value, input, env)
-            return traced(otherwise.value, input, env)
+                return traced(then.value, input, here)
+            return traced(otherwise.value, input, here)
         case Binary(function, left, _):
-            return through(traced(left.value, input, env), RightIs(function, given))
-        case Slice(_, _, second) | Range(_, second, _):
-            return through(traced(second.value, input, env), After(code, given, input, env))
+            return through(traced(left.value, input, here), RightIs(function, given))
+        case Slice(_, _, second) | Range(_, second, _) | Extend(_, second, _):
+            return through(
+                traced(second.value, input, here), After(Shared.new(Kept(code, given, input, here)))
+            )
         case Limit(_, body):
             match countWanted(given):
                 case Err(why): return Failed(why)
                 case Ok(wanted):
                     if wanted <= 0:
                         return Ended
-                    return Step(within(Limited(wanted), traced(body.value, input, env)))
+                    return Step(within(Limited(wanted), traced(body.value, input, here)))
+        case Fold(source, _, round):
+            by = Folded(round, here)
+            return Step(folded(by, given, traced(source.value, input, here)))
         case _: return Ended
 
+fn countWanted(count: value.Value) -> wanted: Result[int, value.Value]:
+    ensure wanted is Ok implies wanted.value >= 0
+    size = functions.toFloat(count)
+    if size is None:
+        return Err(value.String("Invalid arguments to limit"))
+    if not size.value >= 0.0:
+        return Err(value.String("limit doesn't support negative count"))
+    return Ok(max(0, functions.whole(f64.ceil(size.value))))
+
 pub fn last(
-    code: Shared[Code],
-    first: value.Value,
-    second: value.Value,
-    input: value.Value,
-    env: Shared[Env]
+    code: Shared[Code], first: value.Value, second: value.Value, input: value.Value, here: Here
 ) -> Trace:
-    decreases size(code) + 1, 1, 0
+    decreases callsOf(here), size(code) + 1, 1, 0, 0, 0
     match code.value:
         case Slice(from, _, _):
-            return through(traced(from.value, input, env), PartBetween(first, second))
+            return through(traced(from.value, input, here), PartBetween(first, second))
         case Range(_, _, by):
-            return through(traced(by.value, input, env), CountBy(first, second))
+            return through(traced(by.value, input, here), CountBy(first, second))
+        case Extend(_, _, part):
+            return through(traced(part.value, input, here), MemberOf(first, second))
         case _: return Ended
 
 pub fn listedOf(found: Result[List[value.Value], value.Value]) -> Trace:
@@ -327,15 +460,6 @@ pub fn listed(items: List[value.Value], at: int) -> Trace:
     if at < 0 or at >= len(items):
         return Step(Ended)
     return Made(items[at], listed(items, at + 1))
-
-fn countWanted(count: value.Value) -> wanted: Result[int, value.Value]:
-    ensure wanted is Ok implies wanted.value >= 0
-    size = functions.toFloat(count)
-    if size is None:
-        return Err(value.String("Invalid arguments to limit"))
-    if not size.value >= 0.0:
-        return Err(value.String("limit doesn't support negative count"))
-    return Ok(max(0, functions.whole(f64.ceil(size.value))))
 
 pub fn numbered(from: value.Value, to: value.Value, step: value.Value) -> Trace:
     start = functions.toFloat(from)
@@ -354,23 +478,27 @@ pub fn counted(at: f64, end: f64, by: f64, left: int) -> Trace:
     return Made(value.Number(at), counted(at + by, end, by, left - 1))
 
 pub fn within(kind: Kind, trace: Trace) -> Trace:
-    decreases size(kind.handler) + 2
-        if kind is Guarded
-        else size(kind.right) + 2
-        if kind is Otherwise
-        else 0,
+    decreases callsWithin(kind),
+        size(kind.handler) + 2
+            if kind is Guarded
+            else size(kind.right) + 2
+            if kind is Otherwise
+            else 0,
         3,
-        size(trace)
+        size(trace),
+        0,
+        0
     match trace:
         case Step(rest): return Step(within(kind, rest))
         case Ended:
             match kind:
-                case Otherwise(right, input, env, false):
-                    return Step(traced(right.value, input, env))
+                case Otherwise(right, input, here, false):
+                    return Step(traced(right.value, input, here))
+                case Gathering(items): return Step(made(value.Array(items)))
                 case _: return Step(Ended)
         case Failed(why):
             match kind:
-                case Guarded(handler, env): return Step(traced(handler.value, why, env))
+                case Guarded(handler, here): return Step(traced(handler.value, why, here))
                 case _: return Step(Failed(why))
         case Made(given, rest):
             match kind:
@@ -379,8 +507,49 @@ pub fn within(kind: Kind, trace: Trace) -> Trace:
                         return Step(made(given))
                     return Step(Made(given, Step(within(Limited(left - 1), rest))))
                 case Guarded(_, _): return Step(Made(given, Step(within(kind, rest))))
-                case Otherwise(right, input, env, _):
+                case Otherwise(right, input, here, _):
                     if functions.isTrue(given):
-                        found = Otherwise(right, input, env, true)
+                        found = Otherwise(right, input, here, true)
                         return Step(Made(given, Step(within(found, rest))))
                     return Step(within(kind, rest))
+                case Gathering(items): return Step(within(Gathering(items + [given]), rest))
+                case _: return Ended
+
+fn callsWithin(kind: Kind) -> int:
+    match kind:
+        case Guarded(_, here) | Otherwise(_, _, here, _): return callsOf(here)
+        case _: return 0
+
+pub fn folded(by: Folded, state: value.Value, trace: Trace) -> Trace:
+    decreases callsOf(by.here), size(by.round) + 2, 3, size(trace), 0, 0
+    match trace:
+        case Ended: return Step(Ended if by.round.extract is Some else made(state))
+        case Failed(why): return Step(Failed(why))
+        case Step(rest): return Step(folded(by, state, rest))
+        case Made(given, rest):
+            here = bound(by.here, given)
+            if by.round.update.value is Direct:
+                new = direct(by.round.update.value.expression, state, here.env.value)
+                if new is Err:
+                    return Step(Failed(new.why))
+                return Step(shown(by, here.env, new.value, folded(by, new.value, rest)))
+            begun = traced(by.round.update.value, state, here)
+            return Step(Step(updated(by, here.env, rest, value.Null, begun)))
+
+pub fn updated(
+    by: Folded, env: Shared[Env], source: Trace, last: value.Value, trace: Trace
+) -> Trace:
+    decreases callsOf(by.here), size(by.round) + 2, 3, size(source), 1, size(trace)
+    match trace:
+        case Ended: return Step(folded(by, last, source))
+        case Failed(why): return Step(Failed(why))
+        case Step(rest): return Step(updated(by, env, source, last, rest))
+        case Made(given, rest):
+            return Step(shown(by, env, given, updated(by, env, source, given, rest)))
+
+pub fn shown(by: Folded, env: Shared[Env], state: value.Value, more: Trace) -> Trace:
+    decreases callsOf(by.here), size(by.round) + 2, 2, 0, 0, 0
+    if by.round.extract is None:
+        return more
+    here = Here(env, by.here.calls)
+    return followed(traced(by.round.extract.value.value, state, here), Step(more))
