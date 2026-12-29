@@ -5,6 +5,35 @@ pub impl getPath(given: value.Value, path: value.Value) -> Result[value.Value, v
         case value.Array(keys): return valueAt(given, keys.list(), 0)
         case _: return failure("Path must be specified as an array")
 
+proof pathsJoin(given: value.Value, first: List[value.Value], second: List[value.Value]):
+    valuesJoin(given, first, second, 0)
+
+lemma valuesJoin(given: value.Value, first: List[value.Value], second: List[value.Value], i: int):
+    require 0 <= i <= len(first)
+    part = valueAt(given, first, i)
+    ensure valueAt(given, first + second, i)
+        == (valueAt(part.value, second, 0) if part is Ok else part)
+    decreases len(first) - i
+    if i == len(first):
+        restIsSecond(given, first, second, i)
+    elif given is not value.Null:
+        assert (first + second)[i] == first[i]
+        inner = index(given, first[i])
+        if inner is Ok:
+            valuesJoin(inner.value, first, second, i + 1)
+    else:
+        assert valueAt(value.Null, second, 0) == Ok(value.Null)
+
+lemma restIsSecond(given: value.Value, first: List[value.Value], second: List[value.Value], i: int):
+    require len(first) <= i <= len(first) + len(second)
+    ensure valueAt(given, first + second, i) == valueAt(given, second, i - len(first))
+    decreases len(first) + len(second) - i
+    if i < len(first) + len(second) and given is not value.Null:
+        assert (first + second)[i] == second[i - len(first)]
+        inner = index(given, second[i - len(first)])
+        if inner is Ok:
+            restIsSecond(inner.value, first, second, i + 1)
+
 impl valueAt(
     given: value.Value, keys: List[value.Value], i: int
 ) -> Result[value.Value, value.Value]:
@@ -19,28 +48,23 @@ pub impl deletePaths(
     match paths:
         case value.Array(found):
             ordered = inOrder(found.list())
-            keys = try keysOfFirst(ordered, len(ordered))
+            mut keys: List[List[value.Value]] = []
+            mut i = 0
+            while i < len(ordered):
+                invariant keysOfFirst(ordered, i) == Ok(keys)
+                decreases len(ordered) - i
+                match ordered[i]:
+                    case value.Array(path): keys.push(path.list().clone())
+                    case _:
+                        proof:
+                            keysOfFirstBad(ordered, len(ordered), i)
+                        text = "Path must be specified as array, not " + typeName(ordered[i])
+                        return Err(value.String(text))
+                i += 1
             if len(keys) > 0 and len(keys[0]) == 0:
                 return Ok(value.Null)
             return withoutPaths(given, keys, 0, longest(keys, len(keys)))
         case _: return failure("Paths must be specified as an array")
-
-impl keysOfFirst(paths: List[value.Value], n: int) -> Result[List[List[value.Value]], value.Value]:
-    if n <= 0 or n > len(paths):
-        return Ok([])
-    mut out: List[List[value.Value]] = []
-    mut i = 0
-    while i < n:
-        decreases n - i
-        match paths[i]:
-            case value.Array(keys): out.push(keys.list().clone())
-            case _:
-                proof:
-                    keysOfFirstBad(paths, n, i)
-                text = "Path must be specified as array, not " + typeName(paths[i])
-                return Err(value.String(text))
-        i += 1
-    return Ok(out)
 
 lemma keysOfFirstBad(paths: List[value.Value], n: int, i: int):
     require 0 <= i and i < n and n <= len(paths)
@@ -342,6 +366,122 @@ pub impl setPath(
         case value.Array(keys): return withValueAt(given, keys.list(), 0, new)
         case _: return failure("Path must be specified as an array")
 
+pub impl changedAt(
+    move given: value.Value,
+    path: value.Value,
+    step: fn(move value.Value) -> Result[value.Value, value.Value]
+) -> Result[value.Value, value.Value]:
+    match path:
+        case value.Array(keys): return changedFrom(given, keys.list(), 0, step)
+        case _: return failure("Path must be specified as an array")
+
+fn changedFrom(
+    move given: value.Value,
+    keys: List[value.Value],
+    i: int,
+    step: fn(move value.Value) -> Result[value.Value, value.Value]
+) -> Result[value.Value, value.Value]:
+    require i >= 0
+    ensure result == stepped(given, keys, i, step)
+    decreases len(keys) - i, 1
+    if i >= len(keys):
+        return step(given)
+    proof:
+        was = given
+    match move given:
+        case value.Object(members):
+            if keys[i] is value.String:
+                return changedMember(members.taken(), keys[i].text, keys, i, step)
+            return changedBySteps(value.Object(members), keys, i, step)
+        case value.Array(items):
+            at = placeOf(items.list(), keys[i])
+            isNumber = keys[i] is value.Number or keys[i] is value.Literal
+            if isNumber and 0 <= at < len(items.list()) and at <= largestPlace:
+                proof:
+                    known = items
+                    assert was == value.Array(known)
+                    assert itemAt(known, wholeOf(keys[i])) == known[at]
+                    assert index(value.Array(known), keys[i]) == Ok(known[at])
+                mut out = items.taken()
+                part = out[at].replace(value.Null)
+                inner = try changedFrom(part, keys, i + 1, step)
+                proof:
+                    kept = inner
+                _ = out[at].replace(inner)
+                proof:
+                    partInArray(known, keys[i], at, kept)
+                    assert withPart(was, keys[i], kept) == Ok(value.Array(out))
+                return Ok(value.Array(value.Items.of(out)))
+            return changedBySteps(value.Array(items), keys, i, step)
+        case other: return changedBySteps(other, keys, i, step)
+
+fn stepped(
+    given: value.Value,
+    keys: List[value.Value],
+    i: int,
+    step: fn(value.Value) -> Result[value.Value, value.Value]
+) -> Result[value.Value, value.Value]:
+    return withValueAt(given, keys, i, try step(try valueAt(given, keys, i)))
+
+fn changedMember(
+    move members: Map[string, value.Value],
+    name: string,
+    keys: List[value.Value],
+    i: int,
+    step: fn(move value.Value) -> Result[value.Value, value.Value]
+) -> Result[value.Value, value.Value]:
+    require 0 <= i < len(keys) and keys[i] == value.String(name)
+    given = value.Object(members)
+    ensure result == stepped(given, keys, i, step)
+    decreases len(keys) - i, 0
+    proof:
+        was = members
+    mut out = members
+    match out.index(name):
+        case Some(at):
+            proof:
+                assert index(value.Object(was), keys[i]) == Ok(was[at].value)
+            part = out.replaceValue(at, value.Null)
+            inner = try changedFrom(part, keys, i + 1, step)
+            proof:
+                kept = inner
+            out.setValue(at, inner)
+            proof:
+                assert out == was.put(name, kept)
+                assert withPart(value.Object(was), keys[i], kept) == Ok(value.Object(out))
+        case None:
+            proof:
+                assert index(value.Object(was), keys[i]) == Ok(value.Null)
+                assert valueAt(value.Null, keys, i + 1) == Ok(value.Null)
+            new = try step(value.Null)
+            inner = try withValueAt(value.Null, keys, i + 1, new)
+            proof:
+                kept = inner
+            out.put(name.clone(), inner)
+            proof:
+                assert withPart(value.Object(was), keys[i], kept) == Ok(value.Object(out))
+    return Ok(value.Object(value.Members.of(out)))
+
+fn changedBySteps(
+    move given: value.Value,
+    keys: List[value.Value],
+    i: int,
+    step: fn(move value.Value) -> Result[value.Value, value.Value]
+) -> Result[value.Value, value.Value]:
+    require i >= 0
+    ensure result == stepped(given, keys, i, step)
+    part = try valueAt(given, keys, i)
+    new = try step(part)
+    return withValueAt(given, keys, i, new)
+
+lemma partInArray(items: List[value.Value], key: value.Value, at: int, part: value.Value):
+    require key is value.Number or key is value.Literal
+    require at == (wholeOf(key) + len(items) if wholeOf(key) < 0 else wholeOf(key))
+    require 0 <= at and at < len(items) and at <= largestPlace
+    ensure withPart(value.Array(items), key, part)
+        == Ok(value.Array(items[:at] + [part] + items[at + 1:]))
+    pass
+
 pub impl opened(move given: value.Value, path: value.Value) -> Opened:
     match path:
         case value.Array(keys): return openedAt(given, keys.list(), 0)
@@ -378,8 +518,7 @@ fn openedMember(move members: Map[string, value.Value], keys: List[value.Value],
             mut out = members
             if place is Some:
                 at = place.value
-                part = out.entries()[at].value.clone()
-                out.setValue(at, value.Null)
+                part = out.replaceValue(at, value.Null)
                 inner = openedAt(part, keys, i + 1)
                 match move inner:
                     case Opened(whole, found):
@@ -500,18 +639,11 @@ lemma indexOfHole(items: List[value.Value], key: value.Value, hole: value.Value)
 lemma stepInto(
     given: value.Value, keys: List[value.Value], i: int, part: value.Value, new: value.Value
 ):
-    require 0 <= i < len(keys) and index(given, keys[i]) == Ok(part)
+    require 0 <= i < len(keys) and keys[i] is not value.Array
+    require index(given, keys[i]) == Ok(part)
     made = withValueAt(part, keys, i + 1, new)
     whole = withValueAt(given, keys, i, new)
     ensure whole == (withPart(given, keys[i], made.value) if made is Ok else made)
-    pass
-
-lemma partInArray(items: List[value.Value], key: value.Value, at: int, part: value.Value):
-    require key is value.Number or key is value.Literal
-    require at == (wholeOf(key) + len(items) if wholeOf(key) < 0 else wholeOf(key))
-    require 0 <= at and at < len(items) and at <= largestPlace
-    ensure withPart(value.Array(items), key, part)
-        == Ok(value.Array(items[:at] + [part] + items[at + 1:]))
     pass
 
 proof whatWasThereIsTheOpenedPart(given: value.Value, path: value.Value):
@@ -597,6 +729,8 @@ fn withPartChanged(
     ensure result == withValueAt(given, keys, i, new)
     decreases len(keys) - i, 0
     part = try index(given, keys[i])
+    if keys[i] is value.Array:
+        return withPart(given, keys[i], part)
     inner = try withValueAt(part, keys, i + 1, new)
     return withPart(given, keys[i], inner)
 
@@ -615,8 +749,7 @@ fn withMemberChanged(
                     was = members
                     assert index(value.Object(was), keys[i]) == Ok(was[at].value)
                 mut out = members
-                part = out.entries()[at].value.clone()
-                out.setValue(at, value.Null)
+                part = out.replaceValue(at, value.Null)
                 inner = try withValueAt(part, keys, i + 1, new)
                 proof:
                     kept = inner

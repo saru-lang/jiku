@@ -10,18 +10,25 @@ What no promise can say is that jq does the same. `tests/jq.sa` runs both on `te
 
 ## What runs a filter
 
-Two things do, until [the machine](https://github.com/saru-lang/jiku/issues/25) knows `Descendants`, `PathsOf`, `SetPath` and `Update`. `isKnown` in `evaluation/spec.sa` says whether a filter has none of these. The machine in `machine/` runs such a filter, and the evaluator any other. Both are proved to give `run`. So a change of what another kind means is made in `run`, in `codeOf`, in `machine/` and in the evaluator, and a filter of `tests/` reaches the evaluator only with one of these four somewhere in it, as in `(..|empty), FILTER`.
+`run` in `evaluation/spec.sa` is the one meaning of a filter. `codeOf` makes the code for it, and the machine in `machine/` runs that code. A new kind is a case in each of the three, and the proof in `evaluation/code.sa` says that they agree.
 
 A filter means a `Trace` to the machine, and each round of its loops takes a `Step` or a result off it. That is why they end, and why the proofs are equations: a new kind says in `traced` where its steps are. What its first step leads to is a `Moved`: `Going` on with code or a value that never touches the list of work, `Stopped` where the list has what comes next, `Entering` a level, or `Failing`. A level is work that others wait for until it ends, as `[ ]` and `reduce` do, and its `Kind` says what becomes of each result.
+
+A filter within `path(…)`, or ahead of `|=`, runs on places instead of values. A place is a value too: an array of the keys that lead there, and behind them what is there. So the machine knows nothing of paths, and only a few functions in `functions/places.sa` do. `ofPlaces` says which of the two `run` and `codeOf` mean. A function and an argument have the code for both, because the same `f` may be called from either side.
+
+An `Expression` is a filter that gives one result at once, without the list of work. Most of what is fast is fast because `codeOf` could make one, so a new kind that can be one gets a case there.
 
 The names that a filter sees are one list, `Entries` to `run` and `Env` to the machine, and `envOf` leads from the first to the second. A call pays for the filters that wait around it, which `codeOf` knows beforehand, so the machine counts nothing else.
 
 ## What is easily broken
 
 - Arrays and objects are in a `Shared` (`value/items.sa`). One with a single owner is changed in place, and any other is copied by the first change. So a clone that is still alive while a value changes makes a `reduce` take quadratic time, and no proof shows it. `tests/cost.py` finds it, for the filters of `tests/costs.txt`: it counts the instructions at a size and at four times that size. A filter that builds something gets a line there.
+- `match` compares the cases one after another, so in `begin`, `keep` and `deliver` the frequent ones stand first.
+- Saru puts a function in the place of its call as long as little code comes together that way. `step` is just below that limit, and above it every result costs 50 to 100 instructions more, which `tests/cost.py` shows on nearly all lines at once. What helps is to call a function in one place only, and `if` in place of a `match` whose `case _` stands for many cases, since its code is made for each of them.
+- A `Task` and a `Level` are copied word by word in each step. So what only a rare `Kind` needs is behind one `Shared`.
 - `saru check` finds the proof of a function too long when much is known at once. A part with a name and a promise of its own helps, as `withPartChanged` in `functions/paths.sa`.
 - `saru check` finds most invariants by itself. For half of the functions that costs under 0.1 seconds, and for the others up to 4, which its count of steps shows. So an invariant is written only where `saru check --json --only FUNCTION .` counts over 100,000 steps more without it.
-- The spec is written for the proof, and following it literally takes quadratic time in many places. The `impl` is where a function is fast, so run `tests/cost.py` after a change, with the jiku before it as `--jq`.
+- The spec is written for the proof, and following it literally takes quadratic time in many places. The `impl` is where a function is fast, so run `tests/cost.py` after a change, with `--beside` and the jiku before it.
 
 ## Release
 

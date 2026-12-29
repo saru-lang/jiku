@@ -54,6 +54,12 @@ pub impl unary(function: filter.Unary, given: value.Value) -> Result[value.Value
         case filter.Mantissa: return ofNumber(given, fn(x) = mantissa(x))
         case filter.Parts: return ofNumber(given, fn(x) = parts(x))
         case filter.Fail: return Err(given.clone())
+        case filter.Below: return Ok(value.Array(value.Items.of(partsBelow(given))))
+        case filter.ToPlace: return Ok(placeAt([], given))
+        case filter.GivenAt: return Ok(givenAt(given))
+        case filter.PathTo: return pathTo(given.clone())
+        case filter.PartsOfPlace: return partsOfPlace(given)
+        case filter.BelowPlace: return belowPlace(given)
         case filter.Real(of): return rounded(given, fn(x) = real(of, x))
 
 pub impl isOfType(given: value.Value, name: string) -> bool:
@@ -332,19 +338,27 @@ pub impl binary(
         case filter.DeletePaths: return deletePaths(a.clone(), b)
         case filter.Indices: return indices(a, b)
         case filter.Search: return search(a, b)
-        case filter.IsMatch: return isMatch(a, b)
-        case filter.Matches: return matches(a, b)
-        case filter.Captures: return captures(a, b)
-        case filter.Scan: return scan(a, b)
-        case filter.Pieces: return pieces(a, b)
-        case filter.Edits: return edits(a, b)
+        case filter.IsMatch | filter.Matches | filter.Captures: return searchedBy(function, a, b)
+        case filter.Scan | filter.Pieces | filter.Edits: return searchedBy(function, a, b)
         case filter.Renew: return renewed(a, b)
         case filter.FormatTime: return formatTime(a, b)
         case filter.ParseTime: return parseTime(a, b)
         case filter.LocalTime: return localTime(a, b)
         case filter.FormatLocalTime: return formatLocalTime(a, b)
         case filter.Formatted: return formatted(a, b)
+        case filter.StepTo: return stepTo(a.clone(), b)
+        case filter.FollowPath: return followPath(a.clone(), b)
+        case filter.PlaceWith: return Ok(placeWith(a, b))
+        case filter.Refused: return Err(b.clone())
         case filter.RealOfTwo(of): return ofNumbers(a, b, fn(x, y) = realOfTwo(of, x, y))
+
+pub impl ternary(
+    function: filter.Ternary, move given: value.Value, move a: value.Value, move b: value.Value
+) -> Result[value.Value, value.Value]:
+    match function:
+        case filter.Cut: return slice(given, a, b)
+        case filter.CutPlace: return stepTo(given, value.pairOf("start", a, "end", b))
+        case filter.Replace: return setPath(given, b, a)
 
 impl formatted(given: value.Value, name: value.Value) -> Result[value.Value, value.Value]:
     if name is not value.String:

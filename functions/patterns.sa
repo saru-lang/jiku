@@ -2,22 +2,127 @@ use filter
 use std::regex
 use value
 
-impl searchOf(given: value.Value, sought: value.Value) -> Result[Search, value.Value]:
-    match sought:
-        case value.String(_): return searchWith(given, sought, value.Null)
-        case value.Array(items):
-            if len(items.list()) > 1:
-                return searchWith(given, items.list()[0], items.list()[1])
-            if len(items.list()) == 1:
-                return searchWith(given, items.list()[0], value.Null)
-        case _: pass
-    return Err(value.String(typeName(sought) + " not a string or array"))
+pub impl Sought:
+    value: value.Value
+    ready: Option[Ready]
 
-impl searchWith(
-    given: value.Value, expression: value.Value, flags: value.Value
-) -> Result[Search, value.Value]:
+    represents Sought(self.value)
+    invariant self.ready is Some implies readyOf(self.value) == Ok(self.ready.value)
+
+    pub impl of(move value: value.Value) -> Sought:
+        match readyOf(value):
+            case Ok(ready): return Sought(value, Some(ready))
+            case Err(_): return Sought(value, None)
+
+    fn holds(self, sought: value.Value) -> bool:
+        ensure result implies self.value == sought
+        return isSameText(self.value, sought)
+
+    fn find(self, function: filter.Binary, given: value.Value) -> Result[value.Value, value.Value]:
+        ensure result == binary(function, given, self.value)
+        if self.ready is Some and isSearch(function) and given is value.String:
+            if len(given.text.bytes) <= longestText and isPattern(self.value):
+                pattern = self.ready.value.pattern.clone()
+                search = Search(given.text.clone(), pattern, self.ready.value.flags.clone())
+                proof:
+                    assert searchOf(given, self.value) == Ok(search)
+                    searchesAreSearched(function, given, self.value)
+                return Ok(shownBy(function, search))
+        return binary(function, given, self.value)
+
+fn isSameText(a: value.Value, b: value.Value) -> bool:
+    ensure result implies a == b
+    match a:
+        case value.Null: return b is value.Null
+        case value.String(first): return b is value.String and b.text == first
+        case value.Array(firsts):
+            match b:
+                case value.Array(seconds):
+                    one: view List[value.Value] = firsts.list()
+                    two: view List[value.Value] = seconds.list()
+                    if len(one) != 2 or len(two) != 2:
+                        return false
+                    return isSamePart(one[0], two[0]) and isSamePart(one[1], two[1])
+                case _: return false
+        case _: return false
+
+fn isSamePart(a: value.Value, b: value.Value) -> bool:
+    ensure result implies a == b
+    match a:
+        case value.Null: return b is value.Null
+        case value.String(first): return b is value.String and b.text == first
+        case _: return false
+
+fn isPattern(sought: value.Value) -> bool:
+    ensure result == (sought is value.String or sought is value.Array and len(sought.items) > 0)
+    match sought:
+        case value.String(_): return true
+        case value.Array(items): return len(items.list()) > 0
+        case _: return false
+
+lemma searchesAreSearched(function: filter.Binary, given: value.Value, sought: value.Value):
+    require isSearch(function)
+    ensure binary(function, given, sought) == searchedBy(function, given, sought)
+    pass
+
+pub impl isSearch(function: filter.Binary) -> bool
+
+pub impl found(
+    function: filter.Binary, given: value.Value, sought: Shared[Sought]
+) -> Result[value.Value, value.Value]:
+    return sought.value.find(function, given)
+
+pub impl foundAgain(
+    mut last: Option[Shared[Sought]],
+    function: filter.Binary,
+    given: value.Value,
+    sought: value.Value
+) -> Result[value.Value, value.Value]:
+    if last is not Some or not last.value.value.holds(sought):
+        last = Some(Shared.new(Sought.of(sought.clone())))
+    match last:
+        case Some(known): return known.value.find(function, given)
+        case None: return binary(function, given, sought)
+
+impl searchedBy(
+    function: filter.Binary, given: value.Value, sought: value.Value
+) -> Result[value.Value, value.Value]:
+    return Ok(shownBy(function, try searchOf(given, sought)))
+
+impl shownBy(function: filter.Binary, search: Search) -> value.Value:
+    match function:
+        case filter.IsMatch: return value.Bool(len(matchesOf(search)) > 0)
+        case filter.Matches: return matches(search)
+        case filter.Captures: return captures(search)
+        case filter.Scan:
+            return value.Array(value.Items.of([scanned(search.text, m) for m in matchesOf(search)]))
+        case filter.Pieces: return pieces(search)
+        case filter.Edits: return edits(search)
+        case _: return value.Null
+
+impl searchOf(given: value.Value, sought: value.Value) -> Result[Search, value.Value]:
+    if not isPattern(sought):
+        return Err(value.String(typeName(sought) + " not a string or array"))
     if given is not value.String:
         return Err(value.String(described(given) + " cannot be matched, as it is not a string"))
+    if len(given.text.bytes) > longestText:
+        return Err(value.String("The text is too long for a regular expression"))
+    ready = try readyOf(sought)
+    return Ok(Search(given.text.clone(), ready.pattern.clone(), ready.flags.clone()))
+
+impl readyOf(sought: value.Value) -> Result[Ready, value.Value]:
+    missing = value.Null
+    match sought:
+        case value.Array(items):
+            known: view List[value.Value] = items.list()
+            if len(known) == 0:
+                return readyWith(missing, missing)
+            if len(known) == 1:
+                return readyWith(known[0], missing)
+            return readyWith(known[0], known[1])
+        case _: return readyWith(sought, missing)
+
+impl readyWith(expression: value.Value, flags: value.Value) -> Result[Ready, value.Value]:
     if expression is not value.String:
         return Err(value.String(described(expression) + " is not a string"))
     if flags is not value.String and flags is not value.Null:
@@ -27,10 +132,8 @@ impl searchWith(
         letters = flags.text.clone()
     if not all(byte in knownFlags for byte in letters.bytes):
         return Err(value.String(letters + " is not a valid modifier string"))
-    if len(given.text.bytes) > longestText:
-        return Err(value.String("The text is too long for a regular expression"))
     match regex.compile(expressionOf(expression.text, letters)):
-        case Ok(pattern): return Ok(Search(given.text.clone(), pattern, letters))
+        case Ok(pattern): return Ok(Ready(Shared.new(pattern), letters))
         case Err(regex.Malformed(_)):
             return Err(value.String("Regex failure: " + expression.text + " is malformed"))
         case Err(regex.TooLong):
@@ -86,14 +189,14 @@ proof layoutIsLeftOut():
 
 impl matchesOf(search: Search) -> List[regex.Match]:
     if not 'g' in search.flags.bytes and not 'n' in search.flags.bytes:
-        first = search.pattern.find(search.text)
+        first = search.pattern.value.find(search.text)
         match move first:
             case Some(found): return [found]
             case None: return []
     skipsEmpty = 'n' in search.flags.bytes
     found = [
         m.clone()
-        for m in search.pattern.findAll(search.text)
+        for m in search.pattern.value.findAll(search.text)
         if not skipsEmpty or spanOf(m, 0).start < spanOf(m, 0).end
     ]
     if 'g' in search.flags.bytes:
@@ -102,9 +205,8 @@ impl matchesOf(search: Search) -> List[regex.Match]:
         return []
     return found[:1].clone()
 
-impl matches(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
-    search = try searchOf(given, sought)
-    names = search.pattern.names()
+impl matches(search: Search) -> value.Value:
+    names = search.pattern.value.names()
     found = matchesOf(search)
     mut out: List[value.Value] = []
     mut cut = 0
@@ -118,7 +220,7 @@ impl matches(given: value.Value, sought: value.Value) -> Result[value.Value, val
         if cut < span.end and span.end <= len(search.text.bytes):
             cut = span.end
             base = endAt
-    return Ok(value.Array(value.Items.of(out)))
+    return value.Array(value.Items.of(out))
 
 fn countedFrom(s: bytes, middle: int, before: int, end: int) -> int:
     require 0 <= middle <= len(s) and before == charactersTo(s, middle)
@@ -231,13 +333,10 @@ impl nameShown(names: List[string], group: int) -> value.Value:
         return value.Null
     return value.String(names[group].clone())
 
-impl captures(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
-    search = try searchOf(given, sought)
-    names = search.pattern.names()
-    assert captures(given, sought)
-        == Ok(value.Array([namedParts(search.text, m, names) for m in matchesOf(search)]))
-    return Ok(
-        value.Array(value.Items.of([namedParts(search.text, m, names) for m in matchesOf(search)]))
+impl captures(search: Search) -> value.Value:
+    names = search.pattern.value.names()
+    return value.Array(
+        value.Items.of([namedParts(search.text, m, names) for m in matchesOf(search)])
     )
 
 impl namedParts(text: string, found: regex.Match, names: List[string]) -> value.Value:
@@ -258,10 +357,6 @@ impl namedFirst(
     next.put(names[n - 1].clone(), groupShown(text, found, n - 1))
     return next
 
-impl scan(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
-    search = try searchOf(given, sought)
-    return Ok(value.Array(value.Items.of([scanned(search.text, m) for m in matchesOf(search)])))
-
 impl scanned(text: string, found: regex.Match) -> value.Value:
     if len(found.groups) <= 1:
         return value.String(partOf(text, spanOf(found, 0)))
@@ -269,34 +364,25 @@ impl scanned(text: string, found: regex.Match) -> value.Value:
         value.Items.of([groupShown(text, found, i) for i in range(1, len(found.groups))])
     )
 
-impl pieces(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
-    search = try searchOf(given, sought)
+impl pieces(search: Search) -> value.Value:
     found = matchesOf(search)
     mut gaps = [value.String(gapAhead(search.text, found, i)) for i in range(len(found))]
     gaps.push(value.String(rest(search.text, found)))
     proof:
         places = matchesOf(search)
-        assert pieces(given, sought)
-            == Ok(
-                value.Array(
-                    [value.String(gapAhead(search.text, places, i)) for i in range(len(places))]
-                        + [value.String(rest(search.text, places))]
-                )
+        assert pieces(search)
+            == value.Array(
+                [value.String(gapAhead(search.text, places, i)) for i in range(len(places))]
+                    + [value.String(rest(search.text, places))]
             )
-    return Ok(value.Array(value.Items.of(gaps)))
+    return value.Array(value.Items.of(gaps))
 
-impl edits(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
-    search = try searchOf(given, sought)
+impl edits(search: Search) -> value.Value:
     found = matchesOf(search)
-    names = search.pattern.names()
+    names = search.pattern.value.names()
     each = [edited(search.text, found, names, i) for i in range(len(found))]
-    return Ok(
-        value.pairOf(
-            "edits",
-            value.Array(value.Items.of(each)),
-            "rest",
-            value.String(rest(search.text, found))
-        )
+    return value.pairOf(
+        "edits", value.Array(value.Items.of(each)), "rest", value.String(rest(search.text, found))
     )
 
 fn edited(text: string, found: List[regex.Match], names: List[string], i: int) -> value.Value:

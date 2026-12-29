@@ -618,3 +618,48 @@ map_values(if type == "number" then empty else (., 1) end)
 walk(if type == "object" then to_entries else ., 1 end)
 def f: reduce (1, 2) as $x (.; [., $x]); [f, (f | f)] | length
 [limit(4; def f: ., ([.] | f); f)] | length
+[..], [..?], [.[]? | ..]
+[paths], [paths(type == "number")], [path(..)]
+[.[]? | paths] | length
+path(.a[1:]?), path(first(.a?, .b?)), path(limit(1; .[]?)), path(if . then .a? else .b? end)
+[path(.a? // .[0]?)], [path((.a?, .[0]?) // .b?)]
+try path(1) catch ., try path(.a? | tojson) catch ., try path([1] | ..) catch .
+try path(try error("x") catch .) catch ., [path(try error(null) catch .)?]
+def f(g): .a? | g; [path(f(.b?), f(.[0]?))], (f(.b?) |= 1)?
+def f: .[]?; def g: def f: .a?; f; [path(f, g)]
+[path(def f: .. | select(type == "object"); f)]
+1 as $x | [path(.[$x]?, .[]?[$x]?)]
+[path(getpath(["a", "b"])?)], try path(getpath(1)) catch .
+del(.a?), del(.[0]?, .a?), del(.[]?), del(..), del(.a?, .a?.b?)
+del(.[1:]?), del(.[0]?, .[1]?, .[-1]?), delpaths([paths])
+to_entries?, with_entries(.value |= tojson)?
+(.a? |= 1), (.[]? |= .), (.[]? |= empty)
+(.[]? |= (., 1)), (.[]? |= select(type == "number")), (.. |= .)
+(.. | numbers) |= . + 1, (.. |= (numbers |= . + 1))
+try ((.a, .b) |= error("c")) catch ., try ((.a, error("x")) |= error("y")) catch .
+try ((.a, .a.b) = 1) catch ., try (.[0].a |= 1) catch .
+(.a? |= (.b? |= 1)), (.a? = (1, 2)), (.a? += (1, 2))
+.a? //= 1, (.[]? //= 2), (.a? |= if . then [.] else empty end)
+(.a? |= [.[]?, 1]), (.a? |= (.[1]? = 5)), (.a? |= (def f: ., 1; [f]))
+try setpath(["a", "b"]; 1) catch ., [setpath(["a"], [0]; 1, 2)?], setpath([]; 3)
+try pick(.a) catch ., try pick(.[1]) catch ., try pick(.a.b, .c) catch .
+walk(if type == "array" then del(.[0]) else . end)
+[.[]? | walk(if type == "object" then .z = 1 else . end)]
+reduce (1, 2, 3) as $x ([]; .[$x] = $x), reduce ("a", "b") as $x ({}; .[$x] += 1 | .[$x] |= . + 1)
+def f: if . < 2000 then . + 1 | [f] else . end; 0 | f | [..] | length
+def f: if type == "array" and length > 0 then (.[0] |= f) else 7 end; reduce range(1500) as $_ (0; [.]) | f | tojson | length
+[limit(5; range(0; 3; null))], [limit(5; range(null; 3; 1))], [limit(5; range(0; "b"; 1))]
+try [range(0; 3; "a")] catch ., [limit(5; range("a"; "b"; "a"))], [range([0]; 2; 1)]
+[limit(3; range(nan))], [limit(3; range(nan; 2))], [limit(3; range(1; nan; 1))], [range(3; 0; -1.5)]
+try range("a") catch ., try range(0; null) catch .
+try [limit("a"; 1, 2)] catch ., [limit("a"; empty)], try [limit([]; error("x"))] catch ., try limit(null; 1) catch ., try limit({}; 1) catch .
+[limit(1.5; 1, 2, 3)], try [limit(-1; 1)] catch ., [path(limit(1; .a?, .b?))]
+("ab", "cb") as $re | ["abcb" | test($re), sub($re; "x"), [match($re; "g").offset]]
+["ab12", "c3"] | map(sub("(?<d>[0-9])"; "<\(.d)>", "[\(.d)]")), map(gsub("[a-z]"; "")), map(gsub("(?<a>[a-z])"; .a + "-"; "g"))
+try ("a" | test("(")) catch "bad", try (1 | test("a")) catch ., try ("a" | test(1)) catch ., try ("a" | test("a"; "q")) catch .
+"aB" | [test("b"), test("b"; "i"), test("b"; null), test("b", "a"; "i", null)]
+try (null | path(.[null])) catch ., try (null | path(.[true, "a"])) catch ., try (null | .[[]] = 1) catch .
+setpath(("a", "b") | [.]; 1, 2)?, try setpath(error("a"); error("b")) catch .
+try path(error([.]|.[0])) catch ., try path(error(.a?, 1)) catch ., try error("a", "b") catch ., [error(empty)]
+try setpath([[1], 0, "a"]; 1) catch ., try setpath([[[1]], [2]]; 1) catch ., try setpath([[]]; 1) catch .
+[(1, "a", null, [2]) | try tonumber catch 0, try error catch ., try (.a | error) catch 1]

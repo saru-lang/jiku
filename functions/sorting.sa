@@ -93,6 +93,15 @@ fn sortedPlaces(
         if from < to:
             return [from]
         return []
+    if to - from == 2:
+        proof:
+            pairIsSorted(entries[from:to])
+            assert entries[from:to] == [entries[from], entries[from + 1]]
+            assert value.order(entries[from + 1].key, entries[from].key)
+                == value.order(keys[from + 1], keys[from])
+        if value.order(keys[from + 1], keys[from]) is value.Before:
+            return [from + 1, from]
+        return [from, from + 1]
     half = from + (to - from) // 2
     return mergedPlaces(
         keys,
@@ -102,6 +111,19 @@ fn sortedPlaces(
         sortedPlaces(keys, entries, from, half),
         sortedPlaces(keys, entries, half, to)
     )
+
+lemma pairIsSorted(entries: List[Entry]):
+    require len(entries) == 2
+    a = entries[0]
+    b = entries[1]
+    ensure sortedByKey(entries) == ([b, a] if value.order(b.key, a.key) is value.Before else [a, b])
+    assert entries[:1] == [a] and entries[1:] == [b]
+    assert sortedByKey(entries) == merged(sortedByKey([a]), sortedByKey([b]))
+    assert sortedByKey([a]) == [a] and sortedByKey([b]) == [b]
+    if value.order(b.key, a.key) is value.Before:
+        assert merged([a], [b]) == [b] + merged([a], [])
+    else:
+        assert merged([a], [b]) == [a] + merged([], [b])
 
 fn mergedPlaces(
     keys: List[value.Value],

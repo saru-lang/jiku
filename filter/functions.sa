@@ -107,6 +107,15 @@ impl fromLibrary(
 ) -> Result[Parsed, Problem]:
     decreases depth, 12
     title = titleOf(name.clone(), len(arguments))
+    given = edited(title, arguments)
+    if given is Some:
+        return withLibrary(at, "_sub/2", name, given.value, end, depth)
+    return withLibrary(at, title, name, arguments, end, depth)
+
+impl withLibrary(
+    at: int, title: string, name: string, arguments: List[Filter], end: int, depth: int
+) -> Result[Parsed, Problem]:
+    decreases depth, 11
     text = libraryText(title)
     if text is None:
         return Err(Undefined(at, name.clone(), len(arguments)))
@@ -114,15 +123,23 @@ impl fromLibrary(
         return Err(TooDeep(at))
     library = Source(text.value.clone(), [], [])
     function = try functionAt(library, tokenAt(library.text, 0).end, depth - 1)
-    rest = Call(title.clone(), partsOf(arguments))
-    return Ok(
-        Parsed(
-            Define(
-                title, function.parameters.clone(), Part.of(function.body.clone()), Part.of(rest)
-            ),
-            end
-        )
-    )
+    match move function:
+        case Function(known, parameters, body, _):
+            rest = Part.of(Call(known.clone(), partsOf(arguments)))
+            return Ok(Parsed(Define(known, parameters, Part.of(body), rest), end))
+
+impl edited(title: string, arguments: List[Filter]) -> Option[List[Filter]]:
+    if len(arguments) < 2 or len(arguments) > 3:
+        return None
+    mut flags = Constant(value.Null)
+    if len(arguments) == 3:
+        flags = arguments[2].clone()
+    match title:
+        case "sub/2" | "sub/3":
+            return Some([editsOf(arguments[0], flags), arguments[1].clone()])
+        case "gsub/2" | "gsub/3":
+            return Some([editsOf(arguments[0], globally(flags)), arguments[1].clone()])
+        case _: return None
 
 impl libraryText(title: string) -> Option[string]:
     match title:
@@ -134,7 +151,7 @@ impl libraryText(title: string) -> Option[string]:
         case "until/2": return Some("def until(c; f): def r: if c then . else f | r end; r;")
         case "walk/1":
             return Some(
-                "def walk(f): def w: if type == \"array\" then map(w) | f elif type == \"object\" then map_values(w) | f else f end; w;"
+                "def walk(f): def w: if type == \"array\" then [.[] | w] | f elif type == \"object\" then map_values(w) | f else f end; w;"
             )
         case "combinations/0":
             return Some(
@@ -154,13 +171,14 @@ impl libraryText(title: string) -> Option[string]:
             return Some(
                 "def truncate_stream(stream): . as $n | null | stream | . as $input | if (.[0] | length) > $n then setpath([0]; .[0][$n:]) else empty end;"
             )
-        case "sub/3":
+        case "range/3":
             return Some(
-                "def sub($re; s; $flags): _edits([$re, $flags]) as $found | [$found.edits[] | .gap as $gap | [.captures | s | $gap + .]] as $rows | (range($rows | map(length) | max // 0) as $i | ([$rows[][$i]] | add) + $found.rest) // .;"
+                "def range($from; $upto; $by): if [$from, $upto, $by | type == \"number\" and (isnan | not)] | all then _range($from; $upto; $by) elif $by > 0 then $from | while(. < $upto; . + $by) elif $by < 0 then $from | while(. > $upto; . + $by) else empty end;"
             )
-        case "sub/2": return Some("def sub($re; s): sub($re; s; null);")
-        case "gsub/2": return Some("def gsub($re; s): sub($re; s; \"g\");")
-        case "gsub/3": return Some("def gsub($re; s; $flags): sub($re; s; $flags + \"g\");")
+        case "_sub/2":
+            return Some(
+                "def _sub(found; s): found as $found | [$found.edits[] | .gap as $gap | [.captures | s | $gap + .]] as $rows | (range($rows | map(length) | max // 0) as $i | ([$rows[][$i]] | add) + $found.rest) // .;"
+            )
         case "finites/0": return Some("def finites: select(isinfinite | not);")
         case "normals/0": return Some("def normals: select(isnormal);")
         case _: return textOfJoin(title)
