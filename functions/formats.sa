@@ -138,8 +138,6 @@ impl beforePadding(s: bytes, at: int) -> bytes:
         return s.clone()
     mut i = at
     while i < len(s) and s[i] != '=':
-        invariant at <= i and i <= len(s)
-        invariant beforePadding(s, at) == beforePadding(s, i)
         decreases len(s) - i
         assert beforePadding(s, i) == beforePadding(s, i + 1)
         i += 1

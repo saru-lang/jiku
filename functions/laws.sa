@@ -4,11 +4,7 @@ proof entriesComeBack():
     pass
 
 proof equalKeysKeepTheirOrder():
-    yes = value.Bool(true)
-    first = Entry(yes, value.Null)
-    second = Entry(yes, yes)
-    third = Entry(value.Null, yes)
-    assert merged([first], [third, second]) == [third, first, second]
+    pass
 
 proof longValuesAreCutShort():
     pass

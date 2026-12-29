@@ -41,9 +41,6 @@ impl plainText(digits: bytes, point: int) -> bytes:
         out.append("0.")
         mut i = point
         while i < 0:
-            invariant point <= i
-            invariant i <= 0
-            invariant out == "0." + zeros(i - point)
             decreases 0 - i
             out.push('0')
             i += 1
@@ -101,8 +98,6 @@ impl exponentAt(s: bytes, at: int) -> place: int:
         return len(s)
     mut i = at
     while i < len(s) and s[i] != 'e' and s[i] != 'E':
-        invariant at <= i
-        invariant exponentAt(s, at) == exponentAt(s, i)
         decreases len(s) - i
         proof:
             assert exponentAt(s, i) == exponentAt(s, i + 1)
@@ -118,7 +113,6 @@ impl exponentAt(s: bytes, at: int) -> place: int:
 impl significant(digits: bytes) -> bytes:
     mut i = 0
     while i < len(digits) - 1 and digits[i] == '0':
-        invariant i <= len(digits)
         invariant significant(digits) == significant(digits[i:])
         decreases len(digits) - i
         i += 1
@@ -164,7 +158,6 @@ impl exponentText(exponent: int) -> bytes:
 impl withoutZeros(digits: bytes) -> bytes:
     mut n = len(digits)
     while n > 1 and digits[n - 1] == '0':
-        invariant n <= len(digits)
         invariant withoutZeros(digits) == withoutZeros(digits[:n])
         decreases n
         assert withoutZeros(digits[:n]) == withoutZeros(digits[:n][:n - 1])

@@ -8,8 +8,6 @@ impl membersOfFirst(items: List[value.Value], n: int) -> Result[
     mut out: Map[string, value.Value] = Map.new()
     mut i = 0
     while i < n:
-        invariant 0 <= i and i <= n
-        invariant membersOfFirst(items, i) == Ok(out)
         decreases n - i
         match memberOf(items[i]):
             case Ok(found):

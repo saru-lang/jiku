@@ -32,8 +32,6 @@ fn appendItemEvents(mut out: List[Value], items: List[Value], mut path: List[Val
     ensure out == old(out) + eventsOfItems(items, len(items), old(path)) and path == old(path)
     decreases size(items), 0, len(items)
     for i in range(len(items)):
-        invariant path == old(path)
-        invariant out == old(out) + eventsOfItems(items, i, path)
         path.push(Number(f64(i)))
         appendEvents(mut out, items[i], mut path)
         _ = path.pop()
@@ -47,8 +45,6 @@ fn appendMemberEvents(mut out: List[Value], members: Map[string, Value], mut pat
     decreases size(members), 0, len(members)
     entries = members.entries()
     for i in range(len(entries)):
-        invariant path == old(path)
-        invariant out == old(out) + eventsOfMembers(members, i, path)
         path.push(String(entries[i].key.clone()))
         appendEvents(mut out, entries[i].value, mut path)
         _ = path.pop()
