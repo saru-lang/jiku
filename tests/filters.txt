@@ -580,3 +580,18 @@ nextafter(1;2),nexttoward(1;0),nextafter(0;1),nextafter(1;1)
 [1,"a",null]|[format("text","json","csv","tsv","html","sh","base64")],(try format("x") catch .),(try format(1) catch .)
 [{"id":1,"v":"a"},{"id":2,"v":"b"}]|INDEX(.id) as $i|[JOIN($i;.id|tostring)],[JOIN($i;.[];.id|tostring)],[JOIN($i;.[];.id|tostring;add)]
 $__loc__,{$__loc__},"\($__loc__.line)",(try error("\($__loc__)") catch .)
+limit(3; range(1; infinite))
+[limit(3; range(1; infinite))]
+first(range(1; infinite) | select(. % 7 == 0))
+limit(2; .[]?, error("late"))
+limit(0, 1, 3; 1, 2, error("late"))
+range(0, 1; 3, 4; 1, 2)
+try (1, error("a"), 2) catch .
+(1, null, false, 2) // 3
+(null, false) // (4, 5)
+(true, false, null) and (1, null)
+(true, false, null) or (1, null)
+. as $x | (1, 2) as $y | (3, 4) as $x | [$x, $y] | .[0] - .[1]
+if (true, null, 1) then (1, 2) else (3, 4) end
+"abcdef" | .[1, 2:3, 4]
+first(first(1, 2), error("late")), limit(2; first(3, 4), limit(1; 5, 6), 7)

@@ -1,5 +1,6 @@
 use filter
 use functions
+use machine
 use value
 
 const mostResults = 1_099_511_627_776
@@ -21,7 +22,7 @@ fn limitedResults(
 ) -> Outcome:
     decreases scope.calls, size(body), 9, 0
     ensure result == limited(count, run(body, input, scope))
-    match countWanted(count):
+    match machine.countWanted(count):
         case Ok(wanted): return firstResults(body, input, scope, wanted)
         case Err(why): return Outcome([], Some(why))
 
@@ -128,6 +129,8 @@ fn wanting(program: filter.Filter, input: value.Value, scope: Scope, wanted: int
             )
         case filter.Binary(function, left, right):
             return Done(wantingBinary(program, function, left, right, input, scope, wanted))
+        case filter.Range(_, _, _):
+            return Done(firstOfMachine(program, input, scope, wanted))
         case _:
             return Done(cut(run(program, input.clone(), scope.clone()), wanted))
 
@@ -1000,7 +1003,7 @@ fn limitedFirstResults(
     require left >= 0
     decreases scope.calls, size(body), 9, 0
     ensure result == cut(limited(count, run(body, input, scope)), left)
-    match countWanted(count):
+    match machine.countWanted(count):
         case Ok(wanted):
             proof:
                 cutOfCut(run(body, input, scope), wanted, left)
@@ -1624,6 +1627,26 @@ lemma runOfBinary(
     ensure run(program, input, scope)
         == each(rights, fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b))))
     assert run(program, input, scope) == nested(program, input, inner)
+
+fn firstOfMachine(program: filter.Filter, input: value.Value, scope: Scope, wanted: int) -> Outcome:
+    require wanted >= 1
+    decreases scope.calls, size(program), 6, 0
+    ensure result == cut(run(program, input, scope), wanted)
+    match move compiled(program, [], scope.values.map()):
+        case None: return cut(run(program, input.clone(), scope), wanted)
+        case Some(code):
+            env = Shared.new(machine.Bottom)
+            proof:
+                trace = machine.traced(code, input, env)
+                codeGivesTheSame(program, [], scope.values, input, env, scope)
+                limitedGives(wanted, trace)
+                few = machine.within(machine.Limited(wanted), trace)
+                assert machine.traced(machine.Few(wanted, Shared.new(code)), input, env)
+                    == machine.Step(machine.Step(few))
+                assert outcomeOf(machine.Step(few)) == outcomeOf(few)
+            limited = Shared.new(machine.Few(wanted, Shared.new(code)))
+            mut begun = machine.start(limited, input.clone(), env)
+            return collectedFrom(mut begun)
 
 lemma cutOfZero(found: Outcome, n: int):
     require n <= 0

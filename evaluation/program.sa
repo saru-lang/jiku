@@ -1,0 +1,201 @@
+use filter
+use machine
+use value
+
+pub impl Program:
+    whole: filter.Filter
+    variables: Variables
+    code: Option[Shared[machine.Code]]
+
+    represents Program(self.whole, self.variables)
+    invariant self.code is Some
+        implies compiled(self.whole, [], self.variables) == Some(self.code.value.value)
+
+    pub impl of(move whole: filter.Filter, move variables: Variables) -> Program:
+        match move compiled(whole, [], variables):
+            case Some(code): return Program(whole, variables, Some(Shared.new(code)))
+            case None: return Program(whole, variables, None)
+
+    fn give(self, move input: value.Value) -> Outcome:
+        ensure result == run(self.whole, input, scopeOf(self.variables))
+        match self.code:
+            case None: return run(self.whole, input, scopeOf(self.variables.clone()))
+            case Some(code):
+                env = Shared.new(machine.Bottom)
+                proof:
+                    codeGivesTheSame(
+                        self.whole, [], self.variables, input, env, scopeOf(self.variables)
+                    )
+                mut begun = machine.start(code, input, env)
+                return collectedFrom(mut begun)
+
+fn collectedFrom(mut run: machine.Machine) -> Outcome:
+    ensure result == outcomeOf(machine.whole(old(run)))
+    mut values: List[value.Value] = []
+    while true:
+        invariant followed(Outcome(values, None), outcomeOf(machine.whole(run)))
+            == outcomeOf(machine.whole(old(run)))
+        decreases size(machine.whole(run))
+        proof:
+            before = machine.whole(run)
+            settledIsSame(before)
+        answer = machine.next(mut run)
+        match move answer:
+            case machine.Found(given):
+                proof:
+                    rest = outcomeOf(machine.whole(run))
+                    assert outcomeOf(before) == followed(one(given), rest)
+                    followedIsAssociative(Outcome(values, None), one(given), rest)
+                values.push(given)
+            case machine.Broken(why): return Outcome(values, Some(why))
+            case _: return Outcome(values, None)
+
+lemma settledIsSame(trace: machine.Trace):
+    ensure outcomeOf(machine.settled(trace)) == outcomeOf(trace)
+    decreases size(trace)
+    if trace is machine.Step:
+        settledIsSame(trace.rest)
+
+pub impl answers(program: Program, move input: value.Value) -> Outcome:
+    return program.give(input)
+
+impl compiled(
+    program: filter.Filter, names: List[string], known: Variables
+) -> Option[machine.Code]:
+    decreases size(program)
+    match program:
+        case filter.Identity: return Some(machine.Direct(machine.Same))
+        case filter.Constant(given): return Some(machine.Direct(machine.Fixed(given.clone())))
+        case filter.Variable(name): return Some(machine.Direct(variableIn(name, names, known)))
+        case filter.Nothing: return Some(machine.Nothing)
+        case filter.Pipe(first, second):
+            one = try compiled(first, names, known)
+            return Some(piped(one, try compiled(second.whole(), names, known)))
+        case filter.Comma(first, second):
+            one = Shared.new(try compiled(first, names, known))
+            other = Shared.new(try compiled(second.whole(), names, known))
+            return Some(machine.Both(one, other))
+        case filter.Bind(source, name, body):
+            from = try compiled(source, names, known)
+            mut more = names.clone()
+            more.push(name.clone())
+            return Some(named(from, try compiled(body.whole(), more, known)))
+        case filter.Unary(function, from):
+            return Some(changed(function, try compiled(from, names, known)))
+        case filter.Binary(function, left, right):
+            one = try compiled(left, names, known)
+            return Some(combined(function, one, try compiled(right, names, known)))
+        case filter.Iterate(from):
+            return Some(scattered(try compiled(from, names, known)))
+        case filter.Slice(from, start, end):
+            whole = Shared.new(try compiled(from, names, known))
+            first = Shared.new(try compiled(start, names, known))
+            return Some(machine.Slice(whole, first, Shared.new(try compiled(end, names, known))))
+        case filter.If(condition, then, otherwise):
+            given = try compiled(condition, names, known)
+            yes = try compiled(then.whole(), names, known)
+            return Some(chosen(given, yes, try compiled(otherwise.whole(), names, known)))
+        case filter.And(left, right):
+            given = try compiled(left, names, known)
+            return Some(chosen(given, tested(try compiled(right, names, known)), truth(false)))
+        case filter.Or(left, right):
+            given = try compiled(left, names, known)
+            return Some(chosen(given, truth(true), tested(try compiled(right, names, known))))
+        case filter.Alternative(left, right):
+            one = try compiled(left, names, known)
+            return Some(preferred(one, try compiled(right.whole(), names, known)))
+        case filter.Try(body, handler):
+            one = try compiled(body, names, known)
+            return Some(attempted(one, try compiled(handler, names, known)))
+        case filter.First(body):
+            return Some(machine.Few(1, Shared.new(try compiled(body, names, known))))
+        case filter.Limit(count, body):
+            most = Shared.new(try compiled(count, names, known))
+            return Some(machine.Limit(most, Shared.new(try compiled(body, names, known))))
+        case filter.Range(from, to, step):
+            start = Shared.new(try compiled(from, names, known))
+            end = Shared.new(try compiled(to, names, known))
+            return Some(machine.Range(start, end, Shared.new(try compiled(step, names, known))))
+        case _: return None
+
+impl variableIn(name: string, names: List[string], known: Variables) -> machine.Expression:
+    decreases len(names)
+    if len(names) == 0:
+        return machine.Fixed(known.getOr(name, value.Null).clone())
+    if names[len(names) - 1] == name:
+        return machine.Local(0)
+    outer = variableIn(name, names[:len(names) - 1].clone(), known)
+    match move outer:
+        case machine.Local(at): return machine.Local(at + 1)
+        case other: return other
+
+impl piped(move first: machine.Code, move second: machine.Code) -> machine.Code:
+    match move first:
+        case machine.Direct(one):
+            match move second:
+                case machine.Direct(two): return machine.Direct(machine.Chained(one, two))
+                case other: return machine.Onto(one, Shared.new(other))
+        case other: return machine.Then(Shared.new(other), Shared.new(second))
+
+impl named(move source: machine.Code, move body: machine.Code) -> machine.Code:
+    match move source:
+        case machine.Direct(one): return machine.Name(one, Shared.new(body))
+        case other: return machine.Let(Shared.new(other), Shared.new(body))
+
+impl changed(function: filter.Unary, move from: machine.Code) -> machine.Code:
+    match move from:
+        case machine.Direct(one): return machine.Direct(machine.Changed(function.clone(), one))
+        case other: return machine.Unary(function.clone(), Shared.new(other))
+
+impl scattered(move from: machine.Code) -> machine.Code:
+    match move from:
+        case machine.Direct(one): return machine.Scattered(one)
+        case other: return machine.Each(Shared.new(other))
+
+impl combined(
+    function: filter.Binary, move left: machine.Code, move right: machine.Code
+) -> machine.Code:
+    match move left:
+        case machine.Direct(one):
+            match move right:
+                case machine.Direct(two):
+                    return machine.Direct(machine.Combined(function.clone(), one, two))
+                case other:
+                    first = Shared.new(machine.Direct(one))
+                    return machine.Binary(function.clone(), first, Shared.new(other))
+        case other: return machine.Binary(function.clone(), Shared.new(other), Shared.new(right))
+
+impl chosen(
+    move given: machine.Code, move then: machine.Code, move otherwise: machine.Code
+) -> machine.Code:
+    match move given:
+        case machine.Direct(one):
+            match move then:
+                case machine.Direct(two):
+                    match move otherwise:
+                        case machine.Direct(three):
+                            return machine.Direct(machine.Chosen(one, two, three))
+                        case other:
+                            yes = Shared.new(machine.Direct(two))
+                            return machine.Test(one, yes, Shared.new(other))
+                case other: return machine.Test(one, Shared.new(other), Shared.new(otherwise))
+        case other:
+            return machine.Choice(Shared.new(other), Shared.new(then), Shared.new(otherwise))
+
+impl tested(move from: machine.Code) -> machine.Code:
+    match move from:
+        case machine.Direct(one): return machine.Direct(machine.Tested(one))
+        case other: return machine.Truth(Shared.new(other))
+
+impl preferred(move left: machine.Code, move right: machine.Code) -> machine.Code:
+    match move left:
+        case machine.Direct(one):
+            match move right:
+                case machine.Direct(two): return machine.Direct(machine.Fallback(one, two))
+                case other: return machine.Preferred(one, Shared.new(other))
+        case other: return machine.Other(Shared.new(other), Shared.new(right))
+
+impl attempted(move body: machine.Code, move handler: machine.Code) -> machine.Code:
+    match move body:
+        case machine.Direct(one): return machine.Tried(one, Shared.new(handler))
+        case other: return machine.Attempt(Shared.new(other), Shared.new(handler))

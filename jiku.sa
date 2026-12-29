@@ -283,7 +283,7 @@ impl withLetter(options: Options, option: bytes, letter: int) -> Result[Options,
         case _: return Err(UnknownOption(option.clone()))
 
 impl answerAll[W: io.Writer](
-    program: filter.Filter, options: Options, text: bytes, mut out: W
+    program: evaluation.Program, options: Options, text: bytes, mut out: W
 ) -> Result[Ending, errors.Problem]:
     if options.isInputNull:
         return writeOne(answer(program, options, value.Null), mut out)
@@ -308,7 +308,7 @@ fn valueOfShortText(s: bytes) -> value.Value:
     return value.String(textOf(s.toUtf8()))
 
 fn writeLines[W: io.Writer](
-    program: filter.Filter, options: Options, text: bytes, at: int, mut out: W
+    program: evaluation.Program, options: Options, text: bytes, at: int, mut out: W
 ) -> Result[Ending, errors.Problem]:
     require len(text) <= longestInput and 0 <= at and at <= len(text)
     whole = repliesToLines(program, options, text, at)
@@ -388,7 +388,7 @@ fn stateOf(first: State, second: State) -> State:
     return first if second is Unused else second
 
 fn writeSlurp[W: io.Writer](
-    program: filter.Filter, options: Options, text: bytes, at: int, mut out: W
+    program: evaluation.Program, options: Options, text: bytes, at: int, mut out: W
 ) -> Result[Ending, errors.Problem]:
     require 0 <= at and at <= len(text)
     whole = replyToWhole(program, options, text, at, [])
@@ -436,7 +436,7 @@ fn appendParts(mut items: List[value.Value], move input: value.Value, options: O
         items.push(input)
 
 fn writeReplies[W: io.Writer](
-    program: filter.Filter, options: Options, text: bytes, at: int, mut out: W
+    program: evaluation.Program, options: Options, text: bytes, at: int, mut out: W
 ) -> Result[Ending, errors.Problem]:
     require 0 <= at and at <= len(text)
     whole = replies(program, options, text, at)
@@ -484,7 +484,7 @@ fn writeReplies[W: io.Writer](
                         done = endingAfterMove(done, ending)
                 i = end
 
-impl replies(program: filter.Filter, options: Options, text: bytes, at: int) -> Reply:
+impl replies(program: evaluation.Program, options: Options, text: bytes, at: int) -> Reply:
     decreases len(text) - at
     mut done = Reply("", Ending("", None, Unused))
     mut i = at
@@ -518,7 +518,11 @@ impl replies(program: filter.Filter, options: Options, text: bytes, at: int) -> 
     return done
 
 impl replyToWhole(
-    program: filter.Filter, options: Options, text: bytes, at: int, move before: List[value.Value]
+    program: evaluation.Program,
+    options: Options,
+    text: bytes,
+    at: int,
+    move before: List[value.Value]
 ) -> Reply:
     mut items = before
     mut i = at
@@ -619,7 +623,7 @@ impl partsOf(input: value.Value, options: Options) -> List[value.Value]:
         return value.eventsOf(input)
     return [input.clone()]
 
-impl answered(program: filter.Filter, options: Options, move input: value.Value) -> Reply:
+impl answered(program: evaluation.Program, options: Options, move input: value.Value) -> Reply:
     if not options.isStream:
         proof:
             oneAnswer(program, options, input)
@@ -627,13 +631,13 @@ impl answered(program: filter.Filter, options: Options, move input: value.Value)
     parts = value.eventsOf(input)
     return answersTo(program, options, parts, len(parts))
 
-lemma oneAnswer(program: filter.Filter, options: Options, input: value.Value):
+lemma oneAnswer(program: evaluation.Program, options: Options, input: value.Value):
     ensure answersTo(program, options, [input], 1) == answer(program, options, input)
     assert answersTo(program, options, [input], 0) == Reply("", Ending("", None, Unused))
     replyNothingChanges(answer(program, options, input))
 
 impl answersTo(
-    program: filter.Filter, options: Options, inputs: List[value.Value], n: int
+    program: evaluation.Program, options: Options, inputs: List[value.Value], n: int
 ) -> Reply:
     mut done = Reply("", Ending("", None, Unused))
     if n <= 0 or n > len(inputs):
@@ -642,8 +646,8 @@ impl answersTo(
         done = followed(done, answer(program, options, inputs[i].clone()))
     return done
 
-impl answer(program: filter.Filter, options: Options, move input: value.Value) -> Reply:
-    found = evaluation.run(program, input, evaluation.scopeOf(options.variables.clone()))
+impl answer(program: evaluation.Program, options: Options, move input: value.Value) -> Reply:
+    found = evaluation.answers(program, input)
     count = writable(found.values, len(found.values), options)
     mut last: Option[value.Value] = None
     if count > 0:

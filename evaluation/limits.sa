@@ -1,7 +1,8 @@
+use machine
 use value
 
 impl limited(count: value.Value, move found: Outcome) -> Outcome:
-    match countWanted(count):
+    match machine.countWanted(count):
         case Ok(wanted): return cut(found, wanted)
         case Err(why): return Outcome([], Some(why))
 
