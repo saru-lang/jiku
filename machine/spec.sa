@@ -276,7 +276,7 @@ fn itemsOf(given: value.Value) -> Result[List[value.Value], value.Value]:
         case _:
             return Err(value.String("Cannot iterate over " + functions.described(given)))
 
-fn rest(code: Shared[Code], given: value.Value, input: value.Value, env: Shared[Env]) -> Trace:
+pub fn rest(code: Shared[Code], given: value.Value, input: value.Value, env: Shared[Env]) -> Trace:
     decreases size(code) + 1, 4, 0
     match code.value:
         case Let(_, body): return traced(body.value, input, Shared.new(Held(given, env)))
@@ -297,7 +297,7 @@ fn rest(code: Shared[Code], given: value.Value, input: value.Value, env: Shared[
                     return Step(within(Limited(wanted), traced(body.value, input, env)))
         case _: return Ended
 
-fn last(
+pub fn last(
     code: Shared[Code],
     first: value.Value,
     second: value.Value,

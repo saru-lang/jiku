@@ -103,8 +103,13 @@ fn compiled(program: filter.Filter, names: List[string], known: Variables) -> Op
             return Some(machine.Range(start, end, Shared.new(try compiled(step, names, known))))
         case _: return None
 
-fn variableIn(name: string, names: List[string], known: Variables) -> machine.Expression:
+fn truth(isTrue: bool) -> machine.Code:
+    return machine.Direct(machine.Fixed(value.Bool(isTrue)))
+
+fn variableIn(name: string, names: List[string], known: Variables) -> place: machine.Expression:
     decreases len(names)
+    ensure place is machine.Local or place is machine.Fixed
+    ensure place is machine.Local implies 0 <= place.at < len(names)
     if len(names) == 0:
         return machine.Fixed(known.getOr(name, value.Null))
     if names[len(names) - 1] == name:
@@ -148,9 +153,6 @@ fn tested(from: machine.Code) -> machine.Code:
     match from:
         case machine.Direct(a): return machine.Direct(machine.Tested(a))
         case _: return machine.Truth(Shared.new(from))
-
-fn truth(isTrue: bool) -> machine.Code:
-    return machine.Direct(machine.Fixed(value.Bool(isTrue)))
 
 fn preferred(left: machine.Code, right: machine.Code) -> machine.Code:
     match (left, right):
