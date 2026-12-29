@@ -2,17 +2,19 @@ use filter
 use functions
 use value
 
-pub impl start(code: Shared[Code], move input: value.Value, env: Shared[Env]) -> Machine:
-    return Machine([], alone(code, input, env.clone()))
+const mostReleased = 1_000_000_000
 
-fn alone(code: Shared[Code], move input: value.Value, move env: Shared[Env]) -> List[Task]:
-    ensure traceOf(result, len(result)) == traced(code.value, input, env)
+pub impl start(code: Shared[Code], move input: value.Value, here: Here) -> Machine:
+    return Machine([], alone(code, input, here.clone()))
+
+fn alone(code: Shared[Code], move input: value.Value, move here: Here) -> List[Task]:
+    ensure traceOf(result, len(result)) == traced(code.value, input, here)
     proof:
-        task = Run(code, input, env, Shared.new(End))
+        task = Run(code, input, here, Shared.new(End))
         assert traceOf([task], 0) == Ended
-        assert traceOfTask(task) == traced(code.value, input, env)
-        endedIsNothing(traced(code.value, input, env))
-    return [Run(code.clone(), input, env, Shared.new(End))]
+        assert traceOfTask(task) == traced(code.value, input, here)
+        endedIsNothing(traced(code.value, input, here))
+    return [Run(code.clone(), input, here, Shared.new(End))]
 
 lemma endedIsNothing(trace: Trace):
     ensure followed(trace, Ended) == trace
@@ -32,7 +34,10 @@ pub impl next(mut run: Machine) -> Answer:
 
 impl step(mut run: Machine) -> Answer:
     if len(run.work) == 0:
-        return leave(mut run)
+        if len(run.outer) == 0:
+            return Finished
+        moved = leave(mut run)
+        return go(mut run, moved)
     proof:
         outer = run.outer
         before = run.work
@@ -42,72 +47,88 @@ impl step(mut run: Machine) -> Answer:
         popped(before, run.work, task)
         assert traceOf(before, len(before)) == followed(traceOfTask(task), rest)
     match move task:
-        case Break(why): return fail(mut run, why)
+        case Break(why): return go(mut run, Failing(why))
         case Give(given, next):
-            return passOn(mut run, given, next)
-        case Run(code, input, env, next):
-            if code.value is Direct:
-                proof:
-                    found = direct(code.value.expression, input, env.value)
-                    assert traced(code.value, input, env) == told(found)
-                    assert traceOfTask(task) == forward(next.value, told(found))
-                match move direct(code.value.expression, input, env.value):
-                    case Ok(given): return passOn(mut run, given, next)
-                    case Err(why):
-                        proof:
-                            forwardFailed(next.value, why)
-                            assert followed(Failed(why), rest) == Failed(why)
-                        return fail(mut run, why)
             proof:
-                tracedSteps(code.value, input, env)
-                stepsOn(next.value, traced(code.value, input, env), rest)
-            begin(mut run.work, code, input, env, next)
+                assert traceOfTask(task) == forward(next.value, made(given))
+                goingGives(run, given, next)
+            return go(mut run, Going(Giving(given), next))
+        case Run(code, input, here, next):
+            proof:
+                assert traceOfTask(task) == forward(next.value, traced(code.value, input, here))
+                goingRuns(run, code, input, here, next)
+            return go(mut run, Going(Running(code, input, here), next))
         case Items(items, at, next): return passItem(mut run, items, at, next)
         case Count(at, end, by, left, next): return passNumber(mut run, at, end, by, left, next)
         case Within(kind, work, next):
             proof:
-                given = forward(next.value, within(kind, traceOf(work, len(work))))
+                given = forward(next.value, inside(kind, traceOf(work, len(work))))
                 assert whole(old(run)) == around(outer, Step(followed(given, rest)))
                 aroundStep(outer, followed(given, rest))
-            below = run.work.replace(work)
-            run.outer.push(Level(kind, below, next))
-            proof:
-                assert run.outer[:len(run.outer) - 1] == outer
-                assert whole(run) == around(outer, followed(given, rest))
-            return Working
-    proof:
-        now = traceOf(run.work, len(run.work))
-        assert traceOf(before, len(before)) == Step(now)
-        assert whole(old(run)) == around(outer, Step(now))
-        aroundStep(outer, now)
-    return Working
+            enterLevel(mut run, kind, work, next)
+            return resume(mut run)
 
-fn leave(mut run: Machine) -> Answer:
-    require len(run.work) == 0
-    ensure result is Finished or result is Working
-    ensure result is Finished implies whole(old(run)) == Ended
-    ensure result is Working implies whole(old(run)) == Step(whole(run))
-    if len(run.outer) == 0:
-        return Finished
+fn leave(mut run: Machine) -> Moved:
+    require len(run.work) == 0 and len(run.outer) > 0
+    ensure whole(old(run)) == Step(wholeWith(run, result))
     proof:
         outer = run.outer
     level = run.outer.pop()
     proof:
         assert outer[len(outer) - 1] == level and outer[:len(outer) - 1] == run.outer
-        leaving(outer, Ended, restOf(within(level.kind, Ended)))
+        leaving(outer, Ended, restOf(inside(level.kind, Ended)))
         forwardEnded(level.next.value)
     match move level:
         case Level(kind, below, next):
             run.work = below
             match move kind:
-                case Otherwise(right, input, env, false):
-                    push(mut run.work, Run(right, input, env, next))
-                case _: pass
-    return Working
+                case Otherwise(right, input, here, false):
+                    proof:
+                        assert level.kind == Otherwise(right, input, here, false)
+                        assert inside(level.kind, Ended) == Step(traced(right.value, input, here))
+                        goingRuns(run, right, input, here, next)
+                    return Going(Running(right, input, here), next)
+                case Gathering(items):
+                    proof:
+                        goingGives(run, value.Array(items), next)
+                    return Going(Giving(value.Array(value.Items.of(items))), next)
+                case Folding(by, state):
+                    if by.value.round.extract is None:
+                        proof:
+                            goingGives(run, state, next)
+                        return Going(Giving(state), next)
+                    return Stopped
+                case Updating(by, _, last, source):
+                    enterLevel(mut run, Folding(by, last), source, next)
+                    return Stopped
+                case _: return Stopped
+
+fn wholeWith(run: Machine, moved: Moved) -> Trace:
+    return around(run.outer, ahead(moved, run.work))
+
+fn ahead(moved: Moved, work: List[Task]) -> Trace:
+    below = traceOf(work, len(work))
+    match moved:
+        case Going(now, next): return followed(forward(next.value, traceOfNow(now)), below)
+        case Entering(opening):
+            match opening.value:
+                case Some(known): return followed(traceOfOpening(known), below)
+                case None: return Step(below)
+        case Stopped: return below
+        case Failing(why): return Failed(why)
+
+fn traceOfNow(now: Now) -> Trace:
+    match now:
+        case Running(code, input, here): return traced(code.value, input, here)
+        case Giving(given): return made(given)
+
+fn traceOfOpening(opening: Opening) -> Trace:
+    trace = inside(opening.kind, traceOfNow(opening.now))
+    return forward(opening.next.value, Step(trace))
 
 lemma leaving(outer: List[Level], trace: Trace, rest: Trace):
     require len(outer) > 0
-    require within(outer[len(outer) - 1].kind, trace) == Step(rest)
+    require inside(outer[len(outer) - 1].kind, trace) == Step(rest)
     level = outer[len(outer) - 1]
     below = traceOf(level.below, len(level.below))
     ensure around(outer, trace)
@@ -136,6 +157,308 @@ lemma forwardEnded(next: Next):
     if next is Link:
         forwardEnded(next.more.value)
 
+fn go(mut run: Machine, move first: Moved) -> Answer:
+    before = wholeWith(old(run), first)
+    ensure result is not Finished
+    ensure result is Working implies settled(before) == settled(whole(run))
+    ensure result is Found implies settled(before) == Made(result.value, whole(run))
+    ensure result is Broken implies settled(before) == Failed(result.why)
+    ensure result is Working or result is Found implies size(whole(run)) <= size(before)
+    ensure result is Found or result is Working and first is not Stopped
+        implies size(whole(run)) < size(before)
+    mut moved = first
+    while true:
+        invariant settled(wholeWith(run, moved)) == settled(before)
+        invariant size(wholeWith(run, moved)) <= size(before)
+        invariant size(wholeWith(run, moved)) < size(before)
+            or wholeWith(run, moved) == before and (moved is Stopped implies first is Stopped)
+        decreases size(wholeWith(run, moved)), 1 if moved is Going and moved.now is Running else 0
+        proof:
+            below = traceOf(run.work, len(run.work))
+            stood = wholeWith(run, moved)
+        match move moved:
+            case Stopped: return Working
+            case Failing(why):
+                if len(run.outer) == 0:
+                    left = run.work.replace([])
+                    clear(left)
+                    return Broken(why)
+                moved = fail(mut run, why)
+            case Entering(opening): moved = enterNow(mut run, opening)
+            case Going(Running(code, input, here), then):
+                if code.value is Direct:
+                    proof:
+                        answered(run, code, input, here, then)
+                        assert stood == wholeWith(run, Going(Running(code, input, here), then))
+                    match move direct(code.value.expression, input, here.env.value):
+                        case Ok(given):
+                            proof:
+                                assert stood == wholeWith(run, Going(Giving(given), then))
+                            moved = Going(Giving(given), then)
+                        case Err(why):
+                            proof:
+                                assert stood == wholeWith(run, Failing(why))
+                            moved = Failing(why)
+                else:
+                    proof:
+                        advanced(run, code, input, here, then)
+                        assert stood == wholeWith(run, Going(Running(code, input, here), then))
+                    match code.value:
+                        case Other(_, _) | Attempt(_, _) | Few(_, _) | Gather(_):
+                            moved = open(mut run, code.value, input, here, then)
+                        case Onto(_, _) | Scattered(_) | Name(_, _):
+                            moved = beginDirect(mut run.work, code.value, input, here, then)
+                        case Test(_, _, _) | Preferred(_, _) | Tried(_, _):
+                            moved = beginDirect(mut run.work, code.value, input, here, then)
+                        case _: moved = begin(mut run.work, code, input, here, then)
+            case Going(Giving(given), then):
+                if then.value is End:
+                    proof:
+                        goingGives(run, given, then)
+                        assert followed(made(given), below) == Made(given, below)
+                        assert stood == around(run.outer, Made(given, below))
+                    if len(run.outer) == 0:
+                        return Found(given)
+                    moved = emit(mut run, given)
+                else:
+                    proof:
+                        handedOn(run, given, then)
+                        assert stood == wholeWith(run, Going(Giving(given), then))
+                    moved = deliver(mut run.work, given, then)
+
+fn clear(move work: List[Task]):
+    mut left = work
+    while len(left) > 0:
+        decreases len(left)
+        _ = left.pop()
+
+fn fail(mut run: Machine, move why: value.Value) -> Moved:
+    require len(run.outer) > 0
+    ensure around(old(run).outer, Failed(why)) == Step(wholeWith(run, result))
+    proof:
+        outer = run.outer
+    level = run.outer.pop()
+    proof:
+        assert outer[len(outer) - 1] == level and outer[:len(outer) - 1] == run.outer
+        leaving(outer, Failed(why), restOf(inside(level.kind, Failed(why))))
+        forwardFailed(level.next.value, why)
+    match move level:
+        case Level(kind, below, next):
+            left = run.work.replace(below)
+            clear(left)
+            match move kind:
+                case Guarded(handler, here):
+                    proof:
+                        goingRuns(run, handler, why, here, next)
+                    return Going(Running(handler, why, here), next)
+                case _: return Failing(why)
+
+lemma forwardFailed(next: Next, why: value.Value):
+    ensure forward(next, Failed(why)) == Failed(why)
+    decreases size(next)
+    if next is Link:
+        forwardFailed(next.more.value, why)
+
+fn enterNow(mut run: Machine, move opening: Shared[Option[Opening]]) -> Moved:
+    ensure wholeWith(old(run), Entering(opening)) == Step(wholeWith(run, result))
+    mut held = opening
+    taken = held.value.replace(None)
+    match move taken:
+        case None:
+            proof:
+                aroundStep(run.outer, traceOf(run.work, len(run.work)))
+            return Stopped
+        case Some(Opening(kind, now, next)): return openLevel(mut run, kind, now, next)
+
+fn openLevel(mut run: Machine, move kind: Kind, move now: Now, move next: Shared[Next]) -> Moved:
+    below = traceOf(old(run).work, len(old(run).work))
+    trace = traceOfOpening(Opening(kind, now, next))
+    ensure around(old(run).outer, followed(trace, below)) == Step(wholeWith(run, result))
+    proof:
+        inner = traceOfNow(now)
+        given = forward(next.value, inside(kind, inner))
+        forwardStep(next.value, inside(kind, inner))
+        assert followed(Step(given), below) == Step(followed(given, below))
+        aroundStep(run.outer, followed(given, below))
+        endedIsNothing(inner)
+        outer = run.outer
+        level = Level(kind, run.work, next)
+    under = run.work.replace([])
+    run.outer.push(Level(kind, under, next))
+    proof:
+        assert run.outer[:len(run.outer) - 1] == outer
+        assert run.outer[len(run.outer) - 1] == level
+        assert followed(forward(End, inner), traceOf(run.work, 0)) == inner
+    return Going(now, Shared.new(End))
+
+lemma answered(
+    run: Machine, code: Shared[Code], input: value.Value, here: Here, next: Shared[Next]
+):
+    require code.value is Direct
+    found = direct(code.value.expression, input, here.env.value)
+    stood = wholeWith(run, Going(Running(code, input, here), next))
+    ensure found is Ok implies stood == wholeWith(run, Going(Giving(found.value), next))
+    ensure found is Err implies stood == wholeWith(run, Failing(found.why))
+    below = traceOf(run.work, len(run.work))
+    assert traced(code.value, input, here) == told(found)
+    goingRuns(run, code, input, here, next)
+    match found:
+        case Ok(given):
+            assert told(found) == made(given)
+            goingGives(run, given, next)
+        case Err(why):
+            forwardFailed(next.value, why)
+            assert followed(Failed(why), below) == Failed(why)
+
+lemma advanced(
+    run: Machine, code: Shared[Code], input: value.Value, here: Here, next: Shared[Next]
+):
+    require code.value is not Direct
+    below = traceOf(run.work, len(run.work))
+    trace = traced(code.value, input, here)
+    after = followed(forward(next.value, restOf(trace)), below)
+    ensure wholeWith(run, Going(Running(code, input, here), next)) == Step(around(run.outer, after))
+    tracedSteps(code.value, input, here)
+    stepsOn(next.value, trace, below)
+    aroundStep(run.outer, after)
+    goingRuns(run, code, input, here, next)
+    assert wholeWith(run, Going(Running(code, input, here), next)) == around(run.outer, Step(after))
+
+lemma tracedSteps(code: Code, input: value.Value, here: Here):
+    require code is not Direct
+    ensure traced(code, input, here) is Step
+    pass
+
+lemma stepsOn(next: Next, trace: Trace, below: Trace):
+    require trace is Step
+    ensure followed(forward(next, trace), below)
+        == Step(followed(forward(next, restOf(trace)), below))
+    assert trace == Step(restOf(trace))
+    forwardStep(next, restOf(trace))
+    given = forward(next, restOf(trace))
+    assert followed(Step(given), below) == Step(followed(given, below))
+
+fn open(
+    mut run: Machine, code: Code, move input: value.Value, move here: Here, move next: Shared[Next]
+) -> Moved:
+    require isOpening(code)
+    below = traceOf(old(run).work, len(old(run).work))
+    after = forward(next.value, restOf(traced(code, input, here)))
+    ensure around(old(run).outer, followed(after, below)) == Step(wholeWith(run, result))
+    match code:
+        case Other(left, right):
+            kind = Otherwise(right.clone(), input.clone(), here.clone(), false)
+            return openFor(mut run, kind, left, input, here, next)
+        case Attempt(body, handler):
+            kind = Guarded(handler.clone(), here.clone())
+            return openFor(mut run, kind, body, input, here, next)
+        case Few(count, body): return openFor(mut run, Limited(count), body, input, here, next)
+        case Gather(body): return openFor(mut run, Gathering([]), body, input, here, next)
+        case _: return Stopped
+
+fn isOpening(code: Code) -> bool:
+    match code:
+        case Other(_, _) | Attempt(_, _) | Few(_, _) | Gather(_): return true
+        case _: return false
+
+fn openFor(
+    mut run: Machine,
+    move kind: Kind,
+    code: Shared[Code],
+    move input: value.Value,
+    move here: Here,
+    move next: Shared[Next]
+) -> Moved:
+    below = traceOf(old(run).work, len(old(run).work))
+    after = forward(next.value, Step(inside(kind, traced(code.value, input, here))))
+    ensure around(old(run).outer, followed(after, below)) == Step(wholeWith(run, result))
+    proof:
+        opening = Opening(kind, Running(code, input, here), next)
+        assert traceOfNow(opening.now) == traced(code.value, input, here)
+        assert traceOfOpening(opening) == after
+    return openLevel(mut run, kind, Running(code.clone(), input, here), next)
+
+fn beginDirect(
+    mut work: List[Task],
+    code: Code,
+    move input: value.Value,
+    move here: Here,
+    move next: Shared[Next]
+) -> Moved:
+    require isShort(code)
+    ensure ahead(result, work)
+        == followed(
+            forward(next.value, restOf(traced(code, input, here))),
+            traceOf(old(work), len(old(work)))
+        )
+    match code:
+        case Onto(first, second):
+            match move direct(first, input, here.env.value):
+                case Err(why): return give(Err(why), next, work)
+                case Ok(given): return Going(Running(second.clone(), given, here), next)
+        case Scattered(from):
+            match move direct(from, input, here.env.value):
+                case Err(why): return give(Err(why), next, work)
+                case Ok(given): return spread(mut work, given, next)
+        case Name(source, body):
+            match move direct(source, input.clone(), here.env.value):
+                case Err(why): return give(Err(why), next, work)
+                case Ok(given):
+                    return Going(Running(body.clone(), input, bound(here, given)), next)
+        case Test(condition, then, otherwise):
+            match move direct(condition, input.clone(), here.env.value):
+                case Err(why): return give(Err(why), next, work)
+                case Ok(given):
+                    if functions.isTrue(given):
+                        return Going(Running(then.clone(), input, here), next)
+                    else:
+                        return Going(Running(otherwise.clone(), input, here), next)
+        case Preferred(left, right):
+            match move direct(left, input.clone(), here.env.value):
+                case Err(why): return give(Err(why), next, work)
+                case Ok(given):
+                    if functions.isTrue(given):
+                        return Going(Giving(given), next)
+                    else:
+                        return Going(Running(right.clone(), input, here), next)
+        case Tried(body, handler):
+            match move direct(body, input, here.env.value):
+                case Err(why): return Going(Running(handler.clone(), why, here), next)
+                case Ok(given): return Going(Giving(given), next)
+        case _: return Stopped
+
+fn isShort(code: Code) -> bool:
+    match code:
+        case Onto(_, _) | Scattered(_) | Name(_, _): return true
+        case Test(_, _, _) | Preferred(_, _) | Tried(_, _): return true
+        case _: return false
+
+fn give(
+    move found: Result[value.Value, value.Value], move next: Shared[Next], ghost work: List[Task]
+) -> Moved:
+    ensure ahead(result, work)
+        == followed(forward(next.value, told(found)), traceOf(work, len(work)))
+    match move found:
+        case Ok(given): return Going(Giving(given), next)
+        case Err(why):
+            proof:
+                forwardFailed(next.value, why)
+            return Failing(why)
+
+fn spread(mut work: List[Task], move given: value.Value, move next: Shared[Next]) -> Moved:
+    ensure ahead(result, work)
+        == followed(
+            forward(next.value, listedOf(itemsOf(given))), traceOf(old(work), len(old(work)))
+        )
+    match move itemsOf(given):
+        case Ok(items):
+            push(mut work, Items(items, 0, next))
+            return Stopped
+        case Err(why):
+            proof:
+                forwardFailed(next.value, why)
+            return Failing(why)
+
 fn push(mut work: List[Task], move task: Task):
     ensure traceOf(work, len(work))
         == followed(traceOfTask(task), traceOf(old(work), len(old(work))))
@@ -143,139 +466,73 @@ fn push(mut work: List[Task], move task: Task):
         popped(work + [task], work, task)
     work.push(task)
 
-lemma popped(before: List[Task], after: List[Task], task: Task):
-    require before == after + [task]
-    ensure traceOf(before, len(before)) == followed(traceOfTask(task), traceOf(after, len(after)))
-    prefixIsSame(before, after, len(after))
-
-lemma prefixIsSame(a: List[Task], b: List[Task], n: int):
-    require 0 <= n <= len(a) and n <= len(b)
-    require all(a[i] == b[i] for i in range(n))
-    ensure traceOf(a, n) == traceOf(b, n)
-    decreases n
-    if n > 0:
-        assert a[n - 1] == b[n - 1]
-        prefixIsSame(a, b, n - 1)
-
-fn fail(mut run: Machine, move why: value.Value) -> Answer:
-    before = around(old(run).outer, Failed(why))
-    ensure result is Broken or result is Working
-    ensure result is Broken implies before == Failed(result.why)
-    ensure result is Working implies before == Step(whole(run))
-    if len(run.outer) == 0:
-        return Broken(why)
-    proof:
-        outer = run.outer
-    level = run.outer.pop()
-    proof:
-        assert outer[len(outer) - 1] == level and outer[:len(outer) - 1] == run.outer
-        leaving(outer, Failed(why), restOf(within(level.kind, Failed(why))))
-        forwardFailed(level.next.value, why)
-    match move level:
-        case Level(kind, below, next):
-            run.work = below
-            match move kind:
-                case Guarded(handler, env): push(mut run.work, Run(handler, why, env, next))
-                case _: push(mut run.work, Break(why))
-    return Working
-
-fn passOn(mut run: Machine, move given: value.Value, next: Shared[Next]) -> Answer:
-    below = traceOf(old(run).work, len(old(run).work))
-    before = around(old(run).outer, followed(forward(next.value, made(given)), below))
-    ensure result is Found or result is Working
-    ensure result is Working implies before == Step(whole(run))
-    ensure result is Found implies before == Made(result.value, whole(run))
-    if next.value is End:
-        proof:
-            assert followed(made(given), below) == Made(given, below)
-        return emit(mut run, given)
-    proof:
-        outer = run.outer
-        deliverySteps(next.value, given)
-        after = forward(next.value.more.value, restOf(local(next.value.frame, given)))
-        assert followed(Step(after), below) == Step(followed(after, below))
-        aroundStep(outer, followed(after, below))
-    deliver(mut run.work, given, next)
-    return Working
-
-fn emit(mut run: Machine, move given: value.Value) -> Answer:
-    before = around(old(run).outer, Made(given, traceOf(old(run).work, len(old(run).work))))
-    ensure result is Found or result is Working
-    ensure result is Found implies before == Made(result.value, whole(run))
-    ensure result is Working implies before == Step(whole(run))
-    if len(run.outer) == 0:
-        return Found(given)
-    proof:
-        outer = run.outer
-        rest = traceOf(run.work, len(run.work))
-    level = run.outer.pop()
-    proof:
-        assert outer[len(outer) - 1] == level and outer[:len(outer) - 1] == run.outer
-        after = restOf(within(level.kind, Made(given, rest)))
-        leaving(outer, Made(given, rest), after)
-        under = traceOf(level.below, len(level.below))
-        wanted = followed(forward(level.next.value, after), under)
-        assert before == Step(around(run.outer, wanted))
-    match move level:
-        case Level(kind, below, next):
-            inner = run.work.replace(below)
-            match move kind:
-                case Limited(left):
-                    if left <= 1:
-                        push(mut run.work, Give(given, next))
-                        proof:
-                            assert traceOf(run.work, len(run.work)) == wanted
-                    else:
-                        giveFrom(mut run.work, Limited(left - 1), inner, next, given)
-                        proof:
-                            assert after == Made(given, Step(within(Limited(left - 1), rest)))
-                            assert traceOf(run.work, len(run.work)) == wanted
-                case Guarded(handler, env):
-                    giveFrom(mut run.work, Guarded(handler, env), inner, next, given)
-                    proof:
-                        assert level.kind == Guarded(handler, env)
-                        guardedGives(handler, env, given, rest)
-                        assert after == Made(given, Step(within(Guarded(handler, env), rest)))
-                        assert traceOf(run.work, len(run.work)) == wanted
-                case Otherwise(right, input, env, hasFound):
-                    if functions.isTrue(given):
-                        giveFrom(
-                            mut run.work, Otherwise(right, input, env, true), inner, next, given
-                        )
-                        proof:
-                            found = Otherwise(right, input, env, true)
-                            assert after == Made(given, Step(within(found, rest)))
-                            assert traceOf(run.work, len(run.work)) == wanted
-                    else:
-                        kept = run.work.replace(inner)
-                        run.outer.push(Level(Otherwise(right, input, env, hasFound), kept, next))
-                        proof:
-                            assert run.outer[:len(run.outer) - 1] == outer[:len(outer) - 1]
-                            assert after == within(level.kind, rest)
-                            assert run.outer[len(run.outer) - 1] == level
-                            assert traceOf(run.work, len(run.work)) == rest
-                            assert whole(run) == around(outer[:len(outer) - 1], wanted)
-    return Working
-
-fn giveFrom(
+fn begin(
     mut work: List[Task],
-    move kind: Kind,
-    move inner: List[Task],
+    code: Shared[Code],
+    move input: value.Value,
+    move here: Here,
+    move next: Shared[Next]
+) -> Moved:
+    require code.value is not Direct and not isOpening(code.value)
+    ensure ahead(result, work)
+        == followed(
+            forward(next.value, restOf(traced(code.value, input, here))),
+            traceOf(old(work), len(old(work)))
+        )
+    match code.value:
+        case Direct(_): return Stopped
+        case Nothing:
+            proof:
+                forwardEnded(next.value)
+            return Stopped
+        case Then(first, second):
+            return onto(first, input, here.clone(), PipeTo(second.clone(), here), next, work)
+        case Both(first, second):
+            proof:
+                bothForward(
+                    next.value,
+                    traced(first.value, input, here),
+                    traced(second.value, input, here),
+                    traceOf(work, len(work))
+                )
+            push(mut work, Run(second.clone(), input.clone(), here.clone(), next.clone()))
+            return Going(Running(first.clone(), input, here), next)
+        case Unary(function, from):
+            return onto(from, input, here, UnaryOf(function.clone()), next, work)
+        case Each(from): return onto(from, input, here, Spread, next, work)
+        case Truth(from): return onto(from, input, here, TruthOf, next, work)
+        case Let(first, _)
+                | Binary(_, _, first)
+                | Slice(_, first, _)
+                | Choice(first, _, _)
+                | Limit(first, _)
+                | Range(first, _, _)
+                | Extend(first, _, _)
+                | Fold(_, first, _):
+            frame = Rest(code.clone(), input.clone(), here.clone())
+            return onto(first, input, here, frame, next, work)
+        case Define(body, count, rest):
+            known = Shared.new(Function(body.clone(), count, here.env.clone()))
+            return Going(Running(rest.clone(), input, Here(known, here.calls)), next)
+        case Invoke(at, arguments, cost):
+            return invoke(at, arguments, cost, input, here, next, work)
+        case Other(_, _) | Attempt(_, _) | Few(_, _) | Gather(_): return Stopped
+        case _: return beginDirect(mut work, code.value, input, here, next)
+
+fn onto(
+    code: Shared[Code],
+    move input: value.Value,
+    move here: Here,
+    move frame: Frame,
     move next: Shared[Next],
-    move given: value.Value
-):
-    more = Step(within(kind, traceOf(inner, len(inner))))
-    ensure traceOf(work, len(work))
-        == followed(forward(next.value, Made(given, more)), traceOf(old(work), len(old(work))))
-    proof:
-        below = traceOf(work, len(work))
-        rest = within(kind, traceOf(inner, len(inner)))
-        assert followed(Ended, Step(rest)) == Step(rest)
-        assert followed(made(given), Step(rest)) == Made(given, Step(rest))
-        bothForward(next.value, made(given), Step(rest), below)
-        forwardStep(next.value, rest)
-    push(mut work, Within(kind, inner, next.clone()))
-    push(mut work, Give(given, next))
+    ghost work: List[Task]
+) -> Moved:
+    ensure ahead(result, work)
+        == followed(
+            forward(next.value, through(traced(code.value, input, here), frame)),
+            traceOf(work, len(work))
+        )
+    return Going(Running(code.clone(), input, here), Shared.new(Link(frame, next)))
 
 lemma bothForward(next: Next, first: Trace, second: Trace, below: Trace):
     ensure followed(forward(next, followed(first, second)), below)
@@ -309,10 +566,311 @@ lemma followedIsAssociative(a: Trace, b: Trace, c: Trace):
         case Step(rest) | Made(_, rest): followedIsAssociative(rest, b, c)
         case _: pass
 
-lemma guardedGives(handler: Shared[Code], env: Shared[Env], given: value.Value, rest: Trace):
-    kind = Guarded(handler, env)
-    ensure within(kind, Made(given, rest)) == Step(Made(given, Step(within(kind, rest))))
+fn invoke(
+    at: int,
+    arguments: List[Shared[Code]],
+    cost: int,
+    move input: value.Value,
+    move here: Here,
+    move next: Shared[Next],
+    ghost work: List[Task]
+) -> Moved:
+    ensure ahead(result, work)
+        == followed(
+            forward(next.value, restOf(traced(Invoke(at, arguments, cost), input, here))),
+            traceOf(work, len(work))
+        )
+    if cost < 1 or here.calls < cost:
+        return refuse(here, next, work)
+    found = entryAt(here.env, at)
+    left = here.calls - cost
+    match found.value:
+        case Function(body, count, _):
+            known = withArguments(found, arguments, count, here.env)
+            return Going(Running(body.clone(), input, Here(known, left)), next)
+        case Argument(body, home, _):
+            return Going(Running(body.clone(), input, Here(home.clone(), left)), next)
+        case _: return refuse(here, next, work)
+
+fn refuse(move here: Here, move next: Shared[Next], ghost work: List[Task]) -> Moved:
+    ensure ahead(result, work)
+        == followed(forward(next.value, told(tooDeep())), traceOf(work, len(work)))
+    refused = give(tooDeep(), next, work)
+    release(here)
+    return refused
+
+fn release(move here: Here):
+    match move here:
+        case Here(given, _):
+            mut env = given
+            mut left = mostReleased
+            while left > 0 and env.value is not Bottom:
+                decreases left
+                left = left - 1
+                env = namesBehind(env)
+
+fn namesBehind(move env: Shared[Env]) -> Shared[Env]:
+    mut held = env
+    taken = held.value.replace(Bottom)
+    match move taken:
+        case Held(_, rest) | Function(_, _, rest): return rest
+        case Argument(_, home, _): return home
+        case Bottom: return Shared.new(Bottom)
+
+fn emit(mut run: Machine, move given: value.Value) -> Moved:
+    require len(run.outer) > 0
+    ensure around(old(run).outer, Made(given, traceOf(old(run).work, len(old(run).work))))
+        == Step(wholeWith(run, result))
+    proof:
+        outer = run.outer
+        rest = traceOf(run.work, len(run.work))
+    level = run.outer.pop()
+    proof:
+        assert outer[len(outer) - 1] == level and outer[:len(outer) - 1] == run.outer
+        after = restOf(inside(level.kind, Made(given, rest)))
+        leaving(outer, Made(given, rest), after)
+    match move level:
+        case Level(kind, below, next):
+            inner = run.work.replace(below)
+            return keep(mut run, kind, inner, next, given)
+
+fn keep(
+    mut run: Machine,
+    move kind: Kind,
+    move inner: List[Task],
+    move next: Shared[Next],
+    move given: value.Value
+) -> Moved:
+    after = restOf(inside(kind, Made(given, traceOf(inner, len(inner)))))
+    under = traceOf(old(run).work, len(old(run).work))
+    ensure wholeWith(run, result)
+        == around(old(run).outer, followed(forward(next.value, after), under))
+    proof:
+        rest = traceOf(inner, len(inner))
+    match move kind:
+        case Limited(left):
+            if left <= 1:
+                proof:
+                    assert after == made(given)
+                return Going(Giving(given), next)
+            else:
+                proof:
+                    assert after == Made(given, Step(within(Limited(left - 1), rest)))
+                return giveFrom(mut run.work, Limited(left - 1), inner, next, given)
+        case Guarded(handler, here):
+            proof:
+                guardedGives(handler, here, given, rest)
+                assert kind == Guarded(handler, here)
+                assert after == Made(given, Step(inside(Guarded(handler, here), rest)))
+            return giveFrom(mut run.work, Guarded(handler, here), inner, next, given)
+        case Otherwise(right, input, here, hasFound):
+            if functions.isTrue(given):
+                proof:
+                    trueIsGiven(Otherwise(right, input, here, hasFound), given, rest)
+                return giveFrom(
+                    mut run.work, Otherwise(right, input, here, true), inner, next, given
+                )
+            else:
+                proof:
+                    falseIsLeftOut(Otherwise(right, input, here, hasFound), given, rest)
+                    assert kind == Otherwise(right, input, here, hasFound)
+                    assert after == inside(Otherwise(right, input, here, hasFound), rest)
+                enterLevel(mut run, Otherwise(right, input, here, hasFound), inner, next)
+                return Stopped
+        case Gathering(items):
+            proof:
+                assert after == within(Gathering(items + [given]), rest)
+            mut more = items
+            more.push(given)
+            enterLevel(mut run, Gathering(more), inner, next)
+            return Stopped
+        case Folding(by, state): return fold(mut run, by, state, inner, next, given)
+        case Updating(by, env, _, source):
+            proof:
+                later = updated(by.value, env, traceOf(source, len(source)), given, rest)
+                assert after == shown(by.value, env, given, later)
+            if by.value.round.extract is None:
+                proof:
+                    assert after == inside(Updating(by, env, given, source), rest)
+                enterLevel(mut run, Updating(by, env, given, source), inner, next)
+                return Stopped
+            else:
+                return show(mut run.work, by, env, given, source, inner, next)
+
+fn giveFrom(
+    mut work: List[Task],
+    move kind: Kind,
+    move inner: List[Task],
+    move next: Shared[Next],
+    move given: value.Value
+) -> Moved:
+    more = Step(inside(kind, traceOf(inner, len(inner))))
+    ensure ahead(result, work)
+        == followed(forward(next.value, Made(given, more)), traceOf(old(work), len(old(work))))
+    proof:
+        below = traceOf(work, len(work))
+        rest = inside(kind, traceOf(inner, len(inner)))
+        assert followed(Ended, Step(rest)) == Step(rest)
+        assert followed(made(given), Step(rest)) == Made(given, Step(rest))
+        bothForward(next.value, made(given), Step(rest), below)
+        forwardStep(next.value, rest)
+    push(mut work, Within(kind, inner, next.clone()))
+    return Going(Giving(given), next)
+
+lemma guardedGives(handler: Shared[Code], here: Here, given: value.Value, rest: Trace):
+    kind = Guarded(handler, here)
+    ensure restOf(inside(kind, Made(given, rest))) == Made(given, Step(inside(kind, rest)))
+    assert within(kind, Made(given, rest)) == Step(Made(given, Step(within(kind, rest))))
+
+lemma trueIsGiven(kind: Kind, given: value.Value, rest: Trace):
+    require kind is Otherwise and functions.isTrue(given)
+    found = Otherwise(kind.right, kind.input, kind.here, true)
+    ensure restOf(inside(kind, Made(given, rest))) == Made(given, Step(inside(found, rest)))
+    assert within(kind, Made(given, rest)) == Step(Made(given, Step(within(found, rest))))
+
+lemma falseIsLeftOut(kind: Kind, given: value.Value, rest: Trace):
+    require kind is Otherwise and not functions.isTrue(given)
+    ensure restOf(inside(kind, Made(given, rest))) == inside(kind, rest)
+    assert within(kind, Made(given, rest)) == Step(within(kind, rest))
+
+fn fold(
+    mut run: Machine,
+    move by: Shared[Folded],
+    move state: value.Value,
+    move source: List[Task],
+    move next: Shared[Next],
+    move item: value.Value
+) -> Moved:
+    after = restOf(folded(by.value, state, Made(item, traceOf(source, len(source)))))
+    under = traceOf(old(run).work, len(old(run).work))
+    ensure wholeWith(run, result)
+        == around(old(run).outer, followed(forward(next.value, after), under))
+    env = Held(item, by.value.here.env.clone())
+    proof:
+        rest = traceOf(source, len(source))
+        foldOpens(by.value, state, item, rest)
+        found = direct(by.value.round.update.value.expression, state, env)
+            if by.value.round.update.value is Direct
+            else Ok(item)
+    if by.value.round.update.value is not Direct:
+        here = Here(Shared.new(env), by.value.here.calls)
+        update = by.value.round.update.clone()
+        proof:
+            trace = traced(update.value, state, here)
+            kind = Updating(by, here.env, value.Null, source)
+            assert traceOfNow(Running(update, state, here)) == trace
+            assert inside(kind, trace) == updated(by.value, here.env, rest, value.Null, trace)
+            assert after == Step(inside(kind, trace))
+            assert traceOfOpening(Opening(kind, Running(update, state, here), next))
+                == forward(next.value, after)
+        started = Updating(by, here.env.clone(), value.Null, source)
+        opening = Opening(started, Running(update, state, here), next)
+        return Entering(Shared.new(Some(opening)))
+    match move direct(by.value.round.update.value.expression, state, env):
+        case Err(why):
+            proof:
+                assert found == Err(why) and after == Failed(why)
+                forwardFailed(next.value, why)
+            return Failing(why)
+        case Ok(new):
+            proof:
+                assert found == Ok(new)
+                assert after == shown(by.value, Shared.new(env), new, folded(by.value, new, rest))
+            if by.value.round.extract is None:
+                enterLevel(mut run, Folding(by, new), source, next)
+                return Stopped
+            else:
+                shared = Shared.new(env)
+                return showFrom(mut run.work, by, shared, new, source, next)
+
+lemma foldOpens(by: Folded, state: value.Value, item: value.Value, rest: Trace):
+    here = bound(by.here, item)
+    after = restOf(folded(by, state, Made(item, rest)))
+    ensure by.round.update.value is not Direct
+        implies after
+            == Step(
+                updated(by, here.env, rest, value.Null, traced(by.round.update.value, state, here))
+            )
+    ensure by.round.update.value is Direct
+            and direct(by.round.update.value.expression, state, here.env.value) is Err
+        implies after == Failed(direct(by.round.update.value.expression, state, here.env.value).why)
+    ensure by.round.update.value is Direct
+            and direct(by.round.update.value.expression, state, here.env.value) is Ok
+        implies after
+            == shown(
+                by,
+                here.env,
+                direct(by.round.update.value.expression, state, here.env.value).value,
+                folded(
+                    by, direct(by.round.update.value.expression, state, here.env.value).value, rest
+                )
+            )
     pass
+
+fn showFrom(
+    mut work: List[Task],
+    move by: Shared[Folded],
+    move env: Shared[Env],
+    move state: value.Value,
+    move source: List[Task],
+    move next: Shared[Next]
+) -> Moved:
+    require by.value.round.extract is Some
+    after = shown(by.value, env, state, folded(by.value, state, traceOf(source, len(source))))
+    ensure ahead(result, work)
+        == followed(forward(next.value, after), traceOf(old(work), len(old(work))))
+    extract = by.value.round.extract.value.clone()
+    now = Running(extract, state.clone(), Here(env, by.value.here.calls))
+    return before(mut work, now, Folding(by, state), source, next)
+
+fn before(
+    mut work: List[Task],
+    move now: Now,
+    move kind: Kind,
+    move inner: List[Task],
+    move next: Shared[Next]
+) -> Moved:
+    first = traceOfNow(now)
+    more = Step(inside(kind, traceOf(inner, len(inner))))
+    ensure ahead(result, work)
+        == followed(forward(next.value, followed(first, more)), traceOf(old(work), len(old(work))))
+    proof:
+        rest = inside(kind, traceOf(inner, len(inner)))
+        bothForward(next.value, first, Step(rest), traceOf(work, len(work)))
+        forwardStep(next.value, rest)
+    push(mut work, Within(kind, inner, next.clone()))
+    return Going(now, next)
+
+fn show(
+    mut work: List[Task],
+    move by: Shared[Folded],
+    move env: Shared[Env],
+    move state: value.Value,
+    move source: List[Task],
+    move inner: List[Task],
+    move next: Shared[Next]
+) -> Moved:
+    require by.value.round.extract is Some
+    rest = updated(by.value, env, traceOf(source, len(source)), state, traceOf(inner, len(inner)))
+    ensure ahead(result, work)
+        == followed(
+            forward(next.value, shown(by.value, env, state, rest)),
+            traceOf(old(work), len(old(work)))
+        )
+    extract = by.value.round.extract.value.clone()
+    now = Running(extract, state.clone(), Here(env.clone(), by.value.here.calls))
+    return before(mut work, now, Updating(by, env, state, source), inner, next)
+
+lemma handedOn(run: Machine, given: value.Value, next: Shared[Next]):
+    require next.value is Link
+    below = traceOf(run.work, len(run.work))
+    after = followed(forward(next.value.more.value, restOf(local(next.value.frame, given))), below)
+    ensure wholeWith(run, Going(Giving(given), next)) == Step(around(run.outer, after))
+    goingGives(run, given, next)
+    deliverySteps(next.value, given)
+    more = forward(next.value.more.value, restOf(local(next.value.frame, given)))
+    assert followed(Step(more), below) == Step(followed(more, below))
+    aroundStep(run.outer, after)
 
 lemma deliverySteps(next: Next, given: value.Value):
     require next is Link
@@ -327,54 +885,37 @@ lemma deliverySteps(next: Next, given: value.Value):
     assert through(made(given), next.frame) == followed(trace, Ended)
     forwardStep(next.more.value, restOf(trace))
 
-fn deliver(mut work: List[Task], move given: value.Value, next: Shared[Next]):
+fn deliver(mut work: List[Task], move given: value.Value, next: Shared[Next]) -> Moved:
     require next.value is Link
-    ensure traceOf(work, len(work))
+    ensure ahead(result, work)
         == followed(
             forward(next.value.more.value, restOf(local(next.value.frame, given))),
             traceOf(old(work), len(old(work)))
         )
     match next.value:
-        case End: pass
+        case End: return Stopped
         case Link(frame, more):
             match frame:
-                case PipeTo(code, env):
-                    push(mut work, Run(code.clone(), given, env.clone(), more.clone()))
-                case Spread: spread(mut work, given, more.clone())
+                case PipeTo(code, here):
+                    return Going(Running(code.clone(), given, here.clone()), more.clone())
+                case Spread: return spread(mut work, given, more.clone())
                 case UnaryOf(function):
-                    give(mut work, functions.unary(function, given), more.clone())
+                    return give(functions.unary(function, given), more.clone(), work)
                 case TruthOf:
-                    push(mut work, Give(value.Bool(functions.isTrue(given)), more.clone()))
+                    return Going(Giving(value.Bool(functions.isTrue(given))), more.clone())
                 case RightIs(function, right):
-                    give(mut work, combined(function, given, right), more.clone())
+                    return give(combined(function, given, right), more.clone(), work)
                 case PartBetween(first, end):
-                    give(mut work, functions.slice(given, first, end), more.clone())
-                case CountBy(from, to): beginNumbers(mut work, from, to, given, more.clone())
-                case Rest(code, input, env):
-                    goOn(mut work, code, given, input, env, more.clone())
-                case After(code, first, input, env):
-                    finish(mut work, code, first, given, input, env, more.clone())
-
-fn spread(mut work: List[Task], move given: value.Value, move next: Shared[Next]):
-    ensure traceOf(work, len(work))
-        == followed(
-            forward(next.value, listedOf(itemsOf(given))), traceOf(old(work), len(old(work)))
-        )
-    match move itemsOf(given):
-        case Ok(items): push(mut work, Items(items, 0, next))
-        case Err(why): give(mut work, Err(why), next)
-
-fn give(
-    mut work: List[Task], move found: Result[value.Value, value.Value], move next: Shared[Next]
-):
-    ensure traceOf(work, len(work))
-        == followed(forward(next.value, told(found)), traceOf(old(work), len(old(work))))
-    match move found:
-        case Ok(given): push(mut work, Give(given, next))
-        case Err(why):
-            proof:
-                forwardFailed(next.value, why)
-            push(mut work, Break(why))
+                    return give(functions.slice(given, first, end), more.clone(), work)
+                case CountBy(from, to): return beginNumbers(mut work, from, to, given, more.clone())
+                case MemberOf(object, key):
+                    return give(
+                        functions.withMember(object.clone(), key, given), more.clone(), work
+                    )
+                case Rest(code, input, here):
+                    return goOn(mut work, code, given, input, here, more.clone())
+                case After(kept):
+                    return finish(mut work, kept.value, given, more.clone())
 
 fn combined(
     function: filter.Binary, move left: value.Value, right: value.Value
@@ -391,248 +932,149 @@ fn beginNumbers(
     to: value.Value,
     step: value.Value,
     move next: Shared[Next]
-):
-    ensure traceOf(work, len(work))
+) -> Moved:
+    ensure ahead(result, work)
         == followed(
             forward(next.value, numbered(from, to, step)), traceOf(old(work), len(old(work)))
         )
     match (functions.toFloat(from), functions.toFloat(to), functions.toFloat(step)):
         case(Some(at), Some(end), Some(by)):
             push(mut work, Count(at, end, by, longestRange, next))
-        case _: give(mut work, functions.failure("Range bounds must be numeric"), next)
+            return Stopped
+        case _: return give(functions.failure("Range bounds must be numeric"), next, work)
 
 fn goOn(
     mut work: List[Task],
     code: Shared[Code],
     move given: value.Value,
     input: value.Value,
-    env: Shared[Env],
+    here: Here,
     move next: Shared[Next]
-):
-    ensure traceOf(work, len(work))
+) -> Moved:
+    ensure ahead(result, work)
         == followed(
-            forward(next.value, rest(code, given, input, env)), traceOf(old(work), len(old(work)))
+            forward(next.value, rest(code, given, input, here)), traceOf(old(work), len(old(work)))
         )
     match code.value:
         case Let(_, body):
-            inner = Shared.new(Held(given, env.clone()))
-            push(mut work, Run(body.clone(), input.clone(), inner, next))
+            inner = bound(here, given)
+            return Going(Running(body.clone(), input.clone(), inner), next)
         case Choice(_, then, otherwise):
             if functions.isTrue(given):
-                push(mut work, Run(then.clone(), input.clone(), env.clone(), next))
+                return Going(Running(then.clone(), input.clone(), here.clone()), next)
             else:
-                push(mut work, Run(otherwise.clone(), input.clone(), env.clone(), next))
+                return Going(Running(otherwise.clone(), input.clone(), here.clone()), next)
         case Binary(function, left, _):
             frame = RightIs(function.clone(), given)
-            onto(mut work, left, input.clone(), env.clone(), frame, next)
-        case Slice(_, _, second) | Range(_, second, _):
-            frame = After(code.clone(), given, input.clone(), env.clone())
-            onto(mut work, second, input.clone(), env.clone(), frame, next)
+            return onto(left, input.clone(), here.clone(), frame, next, work)
+        case Slice(_, _, second) | Range(_, second, _) | Extend(_, second, _):
+            kept = Kept(code.clone(), given, input.clone(), here.clone())
+            frame = After(Shared.new(kept))
+            return onto(second, input.clone(), here.clone(), frame, next, work)
         case Limit(_, body):
             match move countWanted(given):
-                case Err(why): give(mut work, Err(why), next)
+                case Err(why): return give(Err(why), next, work)
                 case Ok(wanted):
                     if wanted <= 0:
                         proof:
                             forwardEnded(next.value)
+                        return Stopped
                     else:
-                        enter(mut work, Limited(wanted), body, input.clone(), env.clone(), next)
+                        return enter(Limited(wanted), body, input.clone(), here.clone(), next, work)
+        case Fold(source, _, round):
+            by = Shared.new(Folded(round.clone(), here.clone()))
+            return enter(Folding(by, given), source, input.clone(), here.clone(), next, work)
         case _:
             proof:
                 forwardEnded(next.value)
-
-fn onto(
-    mut work: List[Task],
-    code: Shared[Code],
-    move input: value.Value,
-    move env: Shared[Env],
-    move frame: Frame,
-    move next: Shared[Next]
-):
-    ensure traceOf(work, len(work))
-        == followed(
-            forward(next.value, through(traced(code.value, input, env), frame)),
-            traceOf(old(work), len(old(work)))
-        )
-    push(mut work, Run(code.clone(), input, env, Shared.new(Link(frame, next))))
+            return Stopped
 
 fn enter(
-    mut work: List[Task],
     move kind: Kind,
     code: Shared[Code],
     move input: value.Value,
-    move env: Shared[Env],
-    move next: Shared[Next]
-):
-    ensure traceOf(work, len(work))
-        == followed(
-            forward(next.value, Step(within(kind, traced(code.value, input, env)))),
-            traceOf(old(work), len(old(work)))
-        )
+    move here: Here,
+    move next: Shared[Next],
+    ghost work: List[Task]
+) -> Moved:
+    trace = traced(code.value, input, here)
+    ensure ahead(result, work)
+        == followed(forward(next.value, Step(inside(kind, trace))), traceOf(work, len(work)))
     proof:
-        forwardStep(next.value, within(kind, traced(code.value, input, env)))
-    push(mut work, Within(kind, alone(code, input, env), next))
+        opening = Opening(kind, Running(code, input, here), next)
+        assert traceOfNow(opening.now) == trace
+        assert traceOfOpening(opening) == forward(next.value, Step(inside(kind, trace)))
+    return Entering(Shared.new(Some(Opening(kind, Running(code.clone(), input, here), next))))
 
 fn finish(
-    mut work: List[Task],
-    code: Shared[Code],
-    first: value.Value,
-    move second: value.Value,
-    input: value.Value,
-    env: Shared[Env],
-    move next: Shared[Next]
-):
-    ensure traceOf(work, len(work))
+    mut work: List[Task], kept: Kept, move second: value.Value, move next: Shared[Next]
+) -> Moved:
+    ensure ahead(result, work)
         == followed(
-            forward(next.value, last(code, first, second, input, env)),
+            forward(next.value, last(kept.code, kept.first, second, kept.input, kept.here)),
             traceOf(old(work), len(old(work)))
         )
-    match code.value:
+    input: view value.Value = kept.input
+    here: view Here = kept.here
+    match kept.code.value:
         case Slice(from, _, _):
-            frame = PartBetween(first.clone(), second)
-            onto(mut work, from, input.clone(), env.clone(), frame, next)
+            frame = PartBetween(kept.first.clone(), second)
+            return onto(from, input.clone(), here.clone(), frame, next, work)
         case Range(_, _, by):
-            frame = CountBy(first.clone(), second)
-            onto(mut work, by, input.clone(), env.clone(), frame, next)
+            frame = CountBy(kept.first.clone(), second)
+            return onto(by, input.clone(), here.clone(), frame, next, work)
+        case Extend(_, _, part):
+            frame = MemberOf(kept.first.clone(), second)
+            return onto(part, input.clone(), here.clone(), frame, next, work)
         case _:
             proof:
                 forwardEnded(next.value)
+            return Stopped
 
-lemma forwardFailed(next: Next, why: value.Value):
-    ensure forward(next, Failed(why)) == Failed(why)
-    decreases size(next)
-    if next is Link:
-        forwardFailed(next.more.value, why)
+lemma popped(before: List[Task], after: List[Task], task: Task):
+    require before == after + [task]
+    ensure traceOf(before, len(before)) == followed(traceOfTask(task), traceOf(after, len(after)))
+    prefixIsSame(before, after, len(after))
 
-lemma tracedSteps(code: Code, input: value.Value, env: Shared[Env]):
-    require code is not Direct
-    ensure traced(code, input, env) is Step
-    pass
+lemma prefixIsSame(a: List[Task], b: List[Task], n: int):
+    require 0 <= n <= len(a) and n <= len(b)
+    require all(a[i] == b[i] for i in range(n))
+    ensure traceOf(a, n) == traceOf(b, n)
+    decreases n
+    if n > 0:
+        assert a[n - 1] == b[n - 1]
+        prefixIsSame(a, b, n - 1)
 
-lemma stepsOn(next: Next, trace: Trace, below: Trace):
-    require trace is Step
-    ensure followed(forward(next, trace), below)
-        == Step(followed(forward(next, restOf(trace)), below))
-    assert trace == Step(restOf(trace))
-    forwardStep(next, restOf(trace))
-    given = forward(next, restOf(trace))
-    assert followed(Step(given), below) == Step(followed(given, below))
+lemma goingGives(run: Machine, given: value.Value, next: Shared[Next]):
+    trace = forward(next.value, made(given))
+    ensure wholeWith(run, Going(Giving(given), next))
+        == around(run.outer, followed(trace, traceOf(run.work, len(run.work))))
+    assert traceOfNow(Giving(given)) == made(given)
 
-fn begin(
-    mut work: List[Task],
-    code: Shared[Code],
-    move input: value.Value,
-    move env: Shared[Env],
-    move next: Shared[Next]
+lemma goingRuns(
+    run: Machine, code: Shared[Code], input: value.Value, here: Here, next: Shared[Next]
 ):
-    require code.value is not Direct
-    ensure traceOf(work, len(work))
-        == followed(
-            forward(next.value, restOf(traced(code.value, input, env))),
-            traceOf(old(work), len(old(work)))
-        )
-    match code.value:
-        case Direct(_): pass
-        case Nothing:
-            proof:
-                forwardEnded(next.value)
-        case Then(first, second):
-            onto(mut work, first, input, env.clone(), PipeTo(second.clone(), env), next)
-        case Both(first, second):
-            proof:
-                bothForward(
-                    next.value,
-                    traced(first.value, input, env),
-                    traced(second.value, input, env),
-                    traceOf(work, len(work))
-                )
-            push(mut work, Run(second.clone(), input.clone(), env.clone(), next.clone()))
-            push(mut work, Run(first.clone(), input, env, next))
-        case Unary(function, from):
-            onto(mut work, from, input, env, UnaryOf(function.clone()), next)
-        case Each(from): onto(mut work, from, input, env, Spread, next)
-        case Truth(from): onto(mut work, from, input, env, TruthOf, next)
-        case Let(first, _)
-                | Binary(_, _, first)
-                | Slice(_, first, _)
-                | Choice(first, _, _)
-                | Limit(first, _)
-                | Range(first, _, _):
-            frame = Rest(code.clone(), input.clone(), env.clone())
-            onto(mut work, first, input, env, frame, next)
-        case Other(left, right):
-            kind = Otherwise(right.clone(), input.clone(), env.clone(), false)
-            enter(mut work, kind, left, input, env, next)
-        case Attempt(body, handler):
-            enter(mut work, Guarded(handler.clone(), env.clone()), body, input, env, next)
-        case Few(count, body): enter(mut work, Limited(count), body, input, env, next)
-        case _: beginDirect(mut work, code.value, input, env, next)
-
-fn beginDirect(
-    mut work: List[Task],
-    code: Code,
-    move input: value.Value,
-    move env: Shared[Env],
-    move next: Shared[Next]
-):
-    require code is Onto
-        or code is Scattered
-        or code is Name
-        or code is Test
-        or code is Preferred
-        or code is Tried
-    ensure traceOf(work, len(work))
-        == followed(
-            forward(next.value, restOf(traced(code, input, env))),
-            traceOf(old(work), len(old(work)))
-        )
-    match code:
-        case Onto(first, second):
-            match move direct(first, input, env.value):
-                case Err(why): give(mut work, Err(why), next)
-                case Ok(given): push(mut work, Run(second.clone(), given, env, next))
-        case Scattered(from):
-            match move direct(from, input, env.value):
-                case Err(why): give(mut work, Err(why), next)
-                case Ok(given): spread(mut work, given, next)
-        case Name(source, body):
-            match move direct(source, input.clone(), env.value):
-                case Err(why): give(mut work, Err(why), next)
-                case Ok(given):
-                    push(mut work, Run(body.clone(), input, Shared.new(Held(given, env)), next))
-        case Test(condition, then, otherwise):
-            match move direct(condition, input.clone(), env.value):
-                case Err(why): give(mut work, Err(why), next)
-                case Ok(given):
-                    if functions.isTrue(given):
-                        push(mut work, Run(then.clone(), input, env, next))
-                    else:
-                        push(mut work, Run(otherwise.clone(), input, env, next))
-        case Preferred(left, right):
-            match move direct(left, input.clone(), env.value):
-                case Err(why): give(mut work, Err(why), next)
-                case Ok(given):
-                    if functions.isTrue(given):
-                        push(mut work, Give(given, next))
-                    else:
-                        push(mut work, Run(right.clone(), input, env, next))
-        case Tried(body, handler):
-            match move direct(body, input, env.value):
-                case Err(why): push(mut work, Run(handler.clone(), why, env, next))
-                case Ok(given): push(mut work, Give(given, next))
-        case _: pass
+    trace = traced(code.value, input, here)
+    ensure wholeWith(run, Going(Running(code, input, here), next))
+        == around(run.outer, followed(forward(next.value, trace), traceOf(run.work, len(run.work))))
+    assert traceOfNow(Running(code, input, here)) == trace
 
 fn passItem(
     mut run: Machine, move items: List[value.Value], at: int, move next: Shared[Next]
 ) -> Answer:
     below = traceOf(old(run).work, len(old(run).work))
     before = around(old(run).outer, followed(forward(next.value, listed(items, at)), below))
-    ensure result is Found or result is Working
-    ensure result is Working implies before == Step(whole(run))
-    ensure result is Found implies before == Made(result.value, whole(run))
+    ensure result is not Finished
+    ensure result is Working implies settled(before) == settled(whole(run))
+    ensure result is Found implies settled(before) == Made(result.value, whole(run))
+    ensure result is Broken implies settled(before) == Failed(result.why)
+    ensure result is Working or result is Found implies size(whole(run)) < size(before)
     if at < 0 or at >= len(items):
         proof:
             nothingLeft(run.outer, next.value, below)
+        return Working
+    if next.value is End and isGathering(run.outer):
+        fillAll(mut run, items, at, next)
         return Working
     proof:
         whole = items
@@ -644,6 +1086,8 @@ fn passItem(
     proof:
         listedIsSame(whole, left, at + 1)
     push(mut run.work, Items(left, at + 1, next.clone()))
+    proof:
+        goingGives(run, item, next)
     return passOn(mut run, item, next)
 
 lemma nothingLeft(outer: List[Level], next: Next, below: Trace):
@@ -652,6 +1096,91 @@ lemma nothingLeft(outer: List[Level], next: Next, below: Trace):
     forwardEnded(next)
     assert followed(Step(Ended), below) == Step(followed(Ended, below))
     aroundStep(outer, below)
+
+fn isGathering(outer: List[Level]) -> bool:
+    return len(outer) > 0 and outer[len(outer) - 1].kind is Gathering
+
+fn fillAll(mut run: Machine, move items: List[value.Value], at: int, move next: Shared[Next]):
+    require next.value is End and isGathering(run.outer) and 0 <= at < len(items)
+    below = traceOf(old(run).work, len(old(run).work))
+    before = around(old(run).outer, followed(listed(items, at), below))
+    ensure settled(before) == settled(whole(run)) and size(whole(run)) < size(before)
+    proof:
+        outer = run.outer
+    level = run.outer.pop()
+    proof:
+        assert outer[len(outer) - 1] == level and outer[:len(outer) - 1] == run.outer
+    match move level:
+        case Level(kind, under, then):
+            match move kind:
+                case Gathering(known):
+                    proof:
+                        assert level == Level(Gathering(known), under, then)
+                        lasts = run.outer
+                        assert before == listedInto(lasts, known, items, at, below, under, then)
+                    mut out = known
+                    out.reserve(len(items) - at)
+                    for i, item in items:
+                        invariant i <= at implies out == known
+                        invariant i >= at
+                            implies settled(listedInto(lasts, out, items, i, below, under, then))
+                                == settled(before)
+                        invariant i >= at
+                            implies size(listedInto(lasts, out, items, i, below, under, then))
+                                <= size(before)
+                        if i >= at:
+                            proof:
+                                oneMoreItem(lasts, out, items, i, below, under, then)
+                            out.push(item.clone())
+                    proof:
+                        ended = inside(Gathering(out), followed(Step(Ended), below))
+                        assert listed(items, len(items)) == Step(Ended)
+                        assert followed(Step(Ended), below) == Step(below)
+                        rest = inside(Gathering(out), below)
+                        assert ended == Step(rest)
+                        forwardStep(then.value, rest)
+                        given = forward(then.value, rest)
+                        over = traceOf(under, len(under))
+                        assert followed(Step(given), over) == Step(followed(given, over))
+                        aroundStep(lasts, followed(given, over))
+                    inner = run.work.replace(under)
+                    enterLevel(mut run, Gathering(out), inner, then)
+                case _: pass
+
+fn listedInto(
+    outer: List[Level],
+    items: List[value.Value],
+    more: List[value.Value],
+    at: int,
+    below: Trace,
+    under: List[Task],
+    then: Shared[Next]
+) -> Trace:
+    trace = inside(Gathering(items), followed(listed(more, at), below))
+    return around(outer, followed(forward(then.value, trace), traceOf(under, len(under))))
+
+lemma oneMoreItem(
+    outer: List[Level],
+    items: List[value.Value],
+    more: List[value.Value],
+    at: int,
+    below: Trace,
+    under: List[Task],
+    then: Shared[Next]
+):
+    require 0 <= at < len(more)
+    now = items + [more[at]]
+    ensure listedInto(outer, items, more, at, below, under, then)
+        == Step(listedInto(outer, now, more, at + 1, below, under, then))
+    rest = followed(listed(more, at + 1), below)
+    trace = inside(Gathering(now), rest)
+    assert followed(listed(more, at), below) == Made(more[at], rest)
+    assert inside(Gathering(items), Made(more[at], rest)) == Step(trace)
+    forwardStep(then.value, trace)
+    given = forward(then.value, trace)
+    over = traceOf(under, len(under))
+    assert followed(Step(given), over) == Step(followed(given, over))
+    aroundStep(outer, followed(given, over))
 
 lemma listedIsSame(a: List[value.Value], b: List[value.Value], at: int):
     require at >= 0 and len(a) == len(b)
@@ -662,15 +1191,75 @@ lemma listedIsSame(a: List[value.Value], b: List[value.Value], at: int):
         assert a[at] == b[at]
         listedIsSame(a, b, at + 1)
 
+fn passOn(mut run: Machine, move given: value.Value, next: Shared[Next]) -> Answer:
+    before = wholeWith(old(run), Going(Giving(given), next))
+    ensure result is not Finished
+    ensure result is Working implies settled(before) == settled(whole(run))
+    ensure result is Found implies settled(before) == Made(result.value, whole(run))
+    ensure result is Broken implies settled(before) == Failed(result.why)
+    ensure result is Working or result is Found implies size(whole(run)) < size(before)
+    if next.value is End:
+        return giveUp(mut run, given, next)
+    proof:
+        handedOn(run, given, next)
+    moved = deliver(mut run.work, given, next)
+    return go(mut run, moved)
+
+fn giveUp(mut run: Machine, move given: value.Value, ghost next: Shared[Next]) -> Answer:
+    require next.value is End
+    before = wholeWith(old(run), Going(Giving(given), next))
+    ensure result is not Finished
+    ensure result is Working implies settled(before) == settled(whole(run))
+    ensure result is Found implies settled(before) == Made(result.value, whole(run))
+    ensure result is Broken implies settled(before) == Failed(result.why)
+    ensure result is Working or result is Found implies size(whole(run)) < size(before)
+    proof:
+        below = traceOf(run.work, len(run.work))
+        goingGives(run, given, next)
+        assert followed(made(given), below) == Made(given, below)
+        assert before == around(run.outer, Made(given, below))
+    mut leaving = given
+    while len(run.outer) > 0:
+        invariant settled(before)
+            == settled(around(run.outer, Made(leaving, traceOf(run.work, len(run.work)))))
+        invariant size(around(run.outer, Made(leaving, traceOf(run.work, len(run.work)))))
+            <= size(before)
+        decreases size(around(run.outer, Made(leaving, traceOf(run.work, len(run.work)))))
+        proof:
+            stood = around(run.outer, Made(leaving, traceOf(run.work, len(run.work))))
+        moved = emit(mut run, leaving)
+        proof:
+            now = wholeWith(run, moved)
+            assert stood == Step(now)
+        match move moved:
+            case Going(Giving(more), then):
+                proof:
+                    assert wholeWith(run, Going(Giving(more), then)) == now
+                if then.value is not End:
+                    return go(mut run, Going(Giving(more), then))
+                proof:
+                    goingGives(run, more, then)
+                    rest = traceOf(run.work, len(run.work))
+                    assert followed(made(more), rest) == Made(more, rest)
+                leaving = more
+            case Stopped: return Working
+            case other:
+                proof:
+                    assert wholeWith(run, other) == now
+                return go(mut run, other)
+    return Found(leaving)
+
 fn passNumber(
     mut run: Machine, at: f64, end: f64, by: f64, left: int, move next: Shared[Next]
 ) -> Answer:
     below = traceOf(old(run).work, len(old(run).work))
     given = forward(next.value, counted(at, end, by, left))
     before = around(old(run).outer, followed(given, below))
-    ensure result is Found or result is Working
-    ensure result is Working implies before == Step(whole(run))
-    ensure result is Found implies before == Made(result.value, whole(run))
+    ensure result is not Finished
+    ensure result is Working implies settled(before) == settled(whole(run))
+    ensure result is Found implies settled(before) == Made(result.value, whole(run))
+    ensure result is Broken implies settled(before) == Failed(result.why)
+    ensure result is Working or result is Found implies size(whole(run)) < size(before)
     if not (by > 0.0 and at < end or by < 0.0 and at > end):
         proof:
             nothingLeft(run.outer, next.value, below)
@@ -682,33 +1271,189 @@ fn passNumber(
             assert followed(Step(forward(next.value, told(why))), below)
                 == Step(followed(forward(next.value, told(why)), below))
             aroundStep(run.outer, followed(forward(next.value, told(why)), below))
-        give(mut run.work, functions.failure("Range is too long"), next)
+            forwardFailed(next.value, value.String("Range is too long"))
+        push(mut run.work, Break(value.String("Range is too long")))
+        return Working
+    if next.value is End and isGathering(run.outer):
+        fill(mut run, at, end, by, left, next)
         return Working
     proof:
         more = counted(at + by, end, by, left - 1)
         assert followed(made(value.Number(at)), more) == Made(value.Number(at), more)
         bothForward(next.value, made(value.Number(at)), more, below)
     push(mut run.work, Count(at + by, end, by, left - 1, next.clone()))
+    proof:
+        goingGives(run, value.Number(at), next)
     return passOn(mut run, value.Number(at), next)
+
+fn fill(mut run: Machine, at: f64, end: f64, by: f64, left: int, move next: Shared[Next]):
+    require next.value is End and isGathering(run.outer)
+    require left > 0 and (by > 0.0 and at < end or by < 0.0 and at > end)
+    below = traceOf(old(run).work, len(old(run).work))
+    before = around(old(run).outer, followed(counted(at, end, by, left), below))
+    ensure settled(before) == settled(whole(run)) and size(whole(run)) < size(before)
+    proof:
+        outer = run.outer
+    level = run.outer.pop()
+    proof:
+        assert outer[len(outer) - 1] == level and outer[:len(outer) - 1] == run.outer
+    match move level:
+        case Level(kind, under, then):
+            match move kind:
+                case Gathering(items):
+                    proof:
+                        assert level == Level(Gathering(items), under, then)
+                        known = filled(run.outer, items, at, end, by, left, below, under, then)
+                        assert before == known
+                    mut out = items
+                    mut x = at
+                    mut n = left
+                    while n > 0 and (by > 0.0 and x < end or by < 0.0 and x > end):
+                        invariant 0 <= n <= left and (n == left implies x == at)
+                        invariant settled(filled(run.outer, out, x, end, by, n, below, under, then))
+                            == settled(before)
+                        invariant size(filled(run.outer, out, x, end, by, n, below, under, then))
+                            <= size(before)
+                        invariant n < left
+                            implies size(filled(run.outer, out, x, end, by, n, below, under, then))
+                                < size(before)
+                        decreases n
+                        proof:
+                            oneMore(run.outer, out, x, end, by, n, below, under, then)
+                        out.push(value.Number(x))
+                        x = x + by
+                        n -= 1
+                    proof:
+                        lasts = run.outer
+                        task = Count(x, end, by, n, next)
+                        assert traceOfTask(task) == counted(x, end, by, n)
+                    push(mut run.work, Count(x, end, by, n, next))
+                    inner = run.work.replace(under)
+                    proof:
+                        now = filled(lasts, out, x, end, by, n, below, under, then)
+                    enterLevel(mut run, Gathering(out), inner, then)
+                    assert whole(run) == now
+                case _: pass
+
+fn filled(
+    outer: List[Level],
+    items: List[value.Value],
+    at: f64,
+    end: f64,
+    by: f64,
+    left: int,
+    below: Trace,
+    under: List[Task],
+    then: Shared[Next]
+) -> Trace:
+    trace = inside(Gathering(items), followed(counted(at, end, by, left), below))
+    return around(outer, followed(forward(then.value, trace), traceOf(under, len(under))))
+
+lemma oneMore(
+    outer: List[Level],
+    items: List[value.Value],
+    at: f64,
+    end: f64,
+    by: f64,
+    left: int,
+    below: Trace,
+    under: List[Task],
+    then: Shared[Next]
+):
+    require left > 0 and (by > 0.0 and at < end or by < 0.0 and at > end)
+    more = items + [value.Number(at)]
+    ensure filled(outer, items, at, end, by, left, below, under, then)
+        == Step(filled(outer, more, at + by, end, by, left - 1, below, under, then))
+    rest = followed(counted(at + by, end, by, left - 1), below)
+    trace = inside(Gathering(more), rest)
+    assert followed(counted(at, end, by, left), below) == Made(value.Number(at), rest)
+    assert inside(Gathering(items), Made(value.Number(at), rest)) == Step(trace)
+    forwardStep(then.value, trace)
+    given = forward(then.value, trace)
+    after = traceOf(under, len(under))
+    assert followed(Step(given), after) == Step(followed(given, after))
+    aroundStep(outer, followed(given, after))
 
 lemma aroundStep(outer: List[Level], trace: Trace):
     ensure around(outer, Step(trace)) == Step(around(outer, trace))
     decreases len(outer), 1
     if len(outer) > 0:
         level = outer[len(outer) - 1]
-        assert within(level.kind, Step(trace)) == Step(within(level.kind, trace))
-        leaving(outer, Step(trace), within(level.kind, trace))
+        assert inside(level.kind, Step(trace)) == Step(inside(level.kind, trace))
+        leaving(outer, Step(trace), inside(level.kind, trace))
+
+fn enterLevel(mut run: Machine, move kind: Kind, move work: List[Task], move next: Shared[Next]):
+    given = forward(next.value, inside(kind, traceOf(work, len(work))))
+    ensure whole(run)
+        == around(old(run).outer, followed(given, traceOf(old(run).work, len(old(run).work))))
+    ensure run.work == work
+    below = run.work.replace(work)
+    run.outer.push(Level(kind, below, next))
+    proof:
+        assert run.outer[:len(run.outer) - 1] == old(run).outer
+
+fn resume(mut run: Machine) -> Answer:
+    before = whole(old(run))
+    ensure result is not Finished
+    ensure result is Working implies settled(before) == settled(whole(run))
+    ensure result is Found implies settled(before) == Made(result.value, whole(run))
+    ensure result is Broken implies settled(before) == Failed(result.why)
+    ensure result is Working or result is Found implies size(whole(run)) <= size(before)
+    if not hasMore(run.work):
+        return Working
+    proof:
+        tasks = run.work
+    task = run.work.pop()
+    proof:
+        popped(tasks, run.work, task)
+    match move task:
+        case Count(at, end, by, left, next):
+            proof:
+                given = forward(next.value, counted(at, end, by, left))
+                assert traceOfTask(task) == given
+            return passNumber(mut run, at, end, by, left, next)
+        case Items(items, at, next):
+            proof:
+                assert traceOfTask(task) == forward(next.value, listed(items, at))
+            return passItem(mut run, items, at, next)
+        case Run(code, input, here, next):
+            proof:
+                assert traceOfTask(task) == forward(next.value, traced(code.value, input, here))
+                goingRuns(run, code, input, here, next)
+            return go(mut run, Going(Running(code, input, here), next))
+        case _: return Working
+
+fn hasMore(work: List[Task]) -> bool:
+    if len(work) == 0:
+        return false
+    match work[len(work) - 1]:
+        case Count(_, _, _, _, _) | Items(_, _, _) | Run(_, _, _, _): return true
+        case _: return false
 
 pub impl direct(
     expression: Expression, move input: value.Value, env: Env
 ) -> Result[value.Value, value.Value]:
-    decreases size(expression)
+    decreases size(expression), 0
     match expression:
         case Same: return Ok(input)
         case Fixed(given): return Ok(given.clone())
         case Local(at): return Ok(valueAt(env, at))
         case Changed(function, from): return functions.unary(function, try direct(from, input, env))
         case Combined(function, left, right):
+            if function is filter.Equal and left is Changed:
+                match (left, right):
+                    case(Changed(filter.TypeName, from), Fixed(value.String(name))):
+                        given = try direct(from, input, env)
+                        proof:
+                            functions.typeIsATest(given, name)
+                            kind = value.String(functions.typeName(given))
+                            test = value.String(name)
+                            assert direct(left, input, env) == Ok(kind)
+                            assert direct(right, input, env) == Ok(test)
+                            assert direct(expression, input, env)
+                                == functions.binary(filter.Equal, kind, test)
+                        return Ok(value.Bool(functions.isOfType(given, name)))
+                    case _: pass
             if right is Fixed:
                 return combined(function, try direct(left, input, env), right.value)
             if right is Local:
@@ -726,6 +1471,15 @@ pub impl direct(
             if functions.isTrue(given):
                 return Ok(given)
             return direct(right, input, env)
+        case Listed(parts):
+            items = try listedFirst(parts, len(parts), input, env)
+            return Ok(value.Array(value.Items.of(items)))
+        case Extended(object, key, part):
+            whole = try direct(object, input.clone(), env)
+            if key is Fixed:
+                return functions.withMember(whole, key.value, try direct(part, input, env))
+            name = try direct(key, input.clone(), env)
+            return functions.withMember(whole, name, try direct(part, input, env))
 
 pub impl valueAt(env: Env, at: int) -> value.Value:
     decreases size(env)
@@ -735,6 +1489,25 @@ pub impl valueAt(env: Env, at: int) -> value.Value:
             if at <= 0:
                 return given.clone()
             return valueAt(rest.value, at - 1)
+        case Function(_, _, rest) | Argument(_, _, rest):
+            if at <= 0:
+                return value.Null
+            return valueAt(rest.value, at - 1)
+
+pub impl listedFirst(
+    parts: List[Expression], n: int, move input: value.Value, env: Env
+) -> Result[List[value.Value], value.Value]:
+    decreases size(parts), n
+    if n <= 0 or n > len(parts):
+        return Ok([])
+    if n == 1:
+        return Ok([try direct(parts[0], input, env)])
+    mut before = try listedFirst(parts, n - 1, input.clone(), env)
+    before.push(try direct(parts[n - 1], input, env))
+    return Ok(before)
+
+pub impl bound(here: Here, move given: value.Value) -> Here:
+    return Here(Shared.new(Held(given, here.env.clone())), here.calls)
 
 pub impl itemsOf(move given: value.Value) -> Result[List[value.Value], value.Value]:
     match move given:
@@ -744,5 +1517,39 @@ pub impl itemsOf(move given: value.Value) -> Result[List[value.Value], value.Val
             proof:
                 assert other == given
             return Err(value.String("Cannot iterate over " + functions.described(other)))
+
+pub impl entryAt(env: Shared[Env], at: int) -> Shared[Env]:
+    decreases size(env)
+    if at <= 0:
+        return env.clone()
+    match env.value:
+        case Bottom: return env.clone()
+        case Held(_, rest) | Function(_, _, rest) | Argument(_, _, rest):
+            return entryAt(rest, at - 1)
+
+pub impl withArguments(
+    known: Shared[Env], arguments: List[Shared[Code]], n: int, home: Shared[Env]
+) -> Shared[Env]:
+    if n <= 0:
+        return known.clone()
+    mut out = known.clone()
+    for i in range(n):
+        invariant out == withArguments(known, arguments, i, home)
+        proof:
+            before = out
+        if i < len(arguments):
+            out = Shared.new(Argument(arguments[i].clone(), home.clone(), out))
+        else:
+            out = Shared.new(Argument(Shared.new(Direct(Same)), home.clone(), out))
+        proof:
+            assert withArguments(known, arguments, i + 1, home)
+                == Shared.new(
+                    Argument(
+                        arguments[i] if i + 1 <= len(arguments) else Shared.new(Direct(Same)),
+                        home,
+                        before
+                    )
+                )
+    return out
 
 pub impl countWanted(count: value.Value) -> Result[int, value.Value]

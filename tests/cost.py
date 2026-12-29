@@ -18,7 +18,7 @@ from pathlib import Path
 HERE = Path(__file__).parent
 GROWTH = 5.5
 LIMIT = 20
-RUNS = 3
+RUNS = 3 if sys.platform == "darwin" else 1
 
 
 def instructions(program, arguments, limit=None):
@@ -45,7 +45,7 @@ def instructions(program, arguments, limit=None):
 
 
 def least(program, arguments):
-    """A busy machine adds some to a run, so the least of several counts."""
+    """A busy machine adds some to a run on macOS, so the least of several counts. valgrind always counts the same."""
     counts = [instructions(program, arguments) for _ in range(RUNS)]
     return None if None in counts else min(counts)
 

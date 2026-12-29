@@ -3,36 +3,28 @@ use functions
 use machine
 use value
 
-const mostCalls = 1_000_000_000
-const deepestRuns = 1000
+const mostWaiting = 3_000_000
+const fewestWaiting = 1000
+const costOfWaiting = 100_000_000
 
 pub type Outcome(values: List[value.Value], failure: Option[value.Value]) implements Clone
 
 pub type Variables = Map[string, value.Value]
 
-pub type Scope(values: Values, functions: Functions, calls: int, depth: int) implements Clone
+pub type Scope(entries: Shared[Entries], calls: int, waits: int) implements Clone
+
+pub type Entries = Top(known: Variables)
+    | Held(name: string, value: value.Value, rest: Shared[Entries])
+    | Defined(name: string, parameters: List[string], body: filter.Part, rest: Shared[Entries])
+    | Passed(
+        name: string, body: filter.Part, home: Shared[Entries], rest: Shared[Entries]
+    ) implements Clone
+
+type Name = OfValue(name: string) | OfFunction(name: string) implements Clone
 
 type Program(whole: filter.Filter, variables: Variables):
     fn of(whole: filter.Filter, variables: Variables) -> Program:
         ensure result == Program(whole, variables)
-
-type Values = Map[string, value.Value] implements Clone:
-    fn of(values: Map[string, value.Value]) -> Values:
-        ensure result == values
-
-    fn map(self) -> Map[string, value.Value]:
-        ensure result == self
-
-type Functions = List[Function] implements Clone:
-    fn of(functions: List[Function]) -> Functions:
-        ensure result == functions
-
-    fn list(self) -> List[Function]:
-        ensure result == self
-
-pub type Function(
-    name: string, parameters: List[string], body: filter.Part, scope: Scope, isArgument: bool
-) implements Clone
 
 type Turn = Done(found: Outcome)
     | Next(given: List[value.Value], now: filter.Part, value: value.Value, here: Scope)
@@ -46,73 +38,190 @@ type Places(found: List[Place], failure: Option[value.Value])
 type Changed(whole: value.Value, dropped: List[value.Value])
 
 fn answers(program: Program, input: value.Value) -> Outcome:
-    return run(program.whole, input, scopeOf(program.variables))
+    return run(program.whole, input, scopeFor(program.whole, program.variables))
 
-fn compiled(program: filter.Filter, names: List[string], known: Variables) -> Option[machine.Code]:
-    decreases size(program)
+fn scopeFor(program: filter.Filter, known: Variables) -> Scope:
+    most = mostWaiting if isKnown(program) else fewestWaiting
+    return Scope(Shared.new(Top(known)), most * costOfWaiting, 0)
+
+fn isKnown(program: filter.Filter) -> bool:
+    decreases size(program), 0
     match program:
-        case filter.Identity: return Some(machine.Direct(machine.Same))
-        case filter.Constant(given): return Some(machine.Direct(machine.Fixed(given)))
-        case filter.Variable(name): return Some(machine.Direct(variableIn(name, names, known)))
-        case filter.Nothing: return Some(machine.Nothing)
+        case filter.Descendants | filter.PathsOf(_) | filter.SetPath(_, _) | filter.Update(_, _):
+            return false
+        case filter.Identity | filter.Nothing | filter.Constant(_) | filter.Variable(_):
+            return true
+        case filter.Unary(_, a) | filter.Collect(a) | filter.Iterate(a) | filter.First(a):
+            return isKnown(a)
+        case filter.Pipe(a, b)
+                | filter.Comma(a, b)
+                | filter.Binary(_, a, b)
+                | filter.And(a, b)
+                | filter.Or(a, b)
+                | filter.Alternative(a, b)
+                | filter.Try(a, b)
+                | filter.Bind(a, _, b)
+                | filter.Limit(a, b)
+                | filter.Define(_, _, a, b):
+            return isKnown(a) and isKnown(b)
+        case filter.Slice(a, b, c)
+                | filter.If(a, b, c)
+                | filter.Range(a, b, c)
+                | filter.Reduce(a, _, b, c):
+            return isKnown(a) and isKnown(b) and isKnown(c)
+        case filter.Foreach(a, _, b, c, d):
+            return isKnown(a) and isKnown(b) and isKnown(c) and isKnown(d)
+        case filter.Build(members): return all(isKnown(m.key) and isKnown(m.value) for m in members)
+        case filter.Call(_, arguments): return all(isKnown(argument) for argument in arguments)
+
+fn codeOf(program: filter.Filter, names: List[Name], known: Variables, waits: int) -> machine.Code:
+    decreases size(program), 1
+    more = moreWaiting(waits)
+    match program:
+        case filter.Identity: return machine.Direct(machine.Same)
+        case filter.Constant(given): return machine.Direct(machine.Fixed(given))
+        case filter.Variable(name): return machine.Direct(variableIn(name, names, known))
         case filter.Pipe(first, second):
-            return Some(
-                piped(try compiled(first, names, known), try compiled(second, names, known))
-            )
+            after = waitingAfter(first, waits)
+            return piped(codeOf(first, names, known, more), codeOf(second, names, known, after))
         case filter.Comma(first, second):
-            one = Shared.new(try compiled(first, names, known))
-            return Some(machine.Both(one, Shared.new(try compiled(second, names, known))))
+            one = Shared.new(codeOf(first, names, known, more))
+            return machine.Both(one, Shared.new(codeOf(second, names, known, waits)))
         case filter.Bind(source, name, body):
-            from = try compiled(source, names, known)
-            return Some(named(from, try compiled(body, names + [name], known)))
+            after = waitingAfter(source, waits)
+            inner = codeOf(body, names + [OfValue(name)], known, after)
+            return named(codeOf(source, names, known, more), inner)
         case filter.Unary(function, from):
-            return Some(changed(function, try compiled(from, names, known)))
+            return changed(function, codeOf(from, names, known, more))
         case filter.Binary(function, left, right):
-            one = try compiled(left, names, known)
-            return Some(combined(function, one, try compiled(right, names, known)))
-        case filter.Iterate(from):
-            return Some(scattered(try compiled(from, names, known)))
+            one = codeOf(left, names, known, more)
+            return combined(function, one, codeOf(right, names, known, more))
+        case filter.Iterate(from): return scattered(codeOf(from, names, known, more))
         case filter.Slice(from, start, end):
-            whole = Shared.new(try compiled(from, names, known))
-            first = Shared.new(try compiled(start, names, known))
-            return Some(machine.Slice(whole, first, Shared.new(try compiled(end, names, known))))
+            whole = Shared.new(codeOf(from, names, known, more))
+            first = Shared.new(codeOf(start, names, known, more))
+            return machine.Slice(whole, first, Shared.new(codeOf(end, names, known, more)))
         case filter.If(condition, then, otherwise):
-            given = try compiled(condition, names, known)
-            yes = try compiled(then, names, known)
-            return Some(chosen(given, yes, try compiled(otherwise, names, known)))
+            after = waitingAfter(condition, waits)
+            yes = codeOf(then, names, known, after)
+            no = codeOf(otherwise, names, known, after)
+            return chosen(codeOf(condition, names, known, more), yes, no)
         case filter.And(left, right):
-            given = try compiled(left, names, known)
-            return Some(chosen(given, tested(try compiled(right, names, known)), truth(false)))
+            other = tested(codeOf(right, names, known, more))
+            return chosen(codeOf(left, names, known, more), other, truth(false))
         case filter.Or(left, right):
-            given = try compiled(left, names, known)
-            return Some(chosen(given, truth(true), tested(try compiled(right, names, known))))
+            other = tested(codeOf(right, names, known, more))
+            return chosen(codeOf(left, names, known, more), truth(true), other)
         case filter.Alternative(left, right):
-            one = try compiled(left, names, known)
-            return Some(preferred(one, try compiled(right, names, known)))
+            one = codeOf(left, names, known, more)
+            return preferred(one, codeOf(right, names, known, waits))
         case filter.Try(body, handler):
-            one = try compiled(body, names, known)
-            return Some(attempted(one, try compiled(handler, names, known)))
+            one = codeOf(body, names, known, more)
+            return attempted(one, codeOf(handler, names, known, more))
         case filter.First(body):
-            return Some(machine.Few(1, Shared.new(try compiled(body, names, known))))
+            return machine.Few(1, Shared.new(codeOf(body, names, known, more)))
         case filter.Limit(count, body):
-            most = Shared.new(try compiled(count, names, known))
-            return Some(machine.Limit(most, Shared.new(try compiled(body, names, known))))
+            most = Shared.new(codeOf(count, names, known, more))
+            return machine.Limit(most, Shared.new(codeOf(body, names, known, more)))
         case filter.Range(from, to, step):
-            start = Shared.new(try compiled(from, names, known))
-            end = Shared.new(try compiled(to, names, known))
-            return Some(machine.Range(start, end, Shared.new(try compiled(step, names, known))))
-        case _: return None
+            start = Shared.new(codeOf(from, names, known, more))
+            end = Shared.new(codeOf(to, names, known, more))
+            return machine.Range(start, end, Shared.new(codeOf(step, names, known, more)))
+        case filter.Collect(body): return gathered(codeOf(body, names, known, more))
+        case filter.Build(members): return codeOfMembers(members, len(members), names, known, more)
+        case filter.Reduce(source, name, start, update):
+            from = Shared.new(codeOf(source, names, known, more))
+            first = Shared.new(codeOf(start, names, known, more))
+            by = Shared.new(codeOf(update, names + [OfValue(name)], known, more))
+            return machine.Fold(from, first, machine.Round(by, None))
+        case filter.Foreach(source, name, start, update, extract):
+            from = Shared.new(codeOf(source, names, known, more))
+            first = Shared.new(codeOf(start, names, known, more))
+            by = Shared.new(codeOf(update, names + [OfValue(name)], known, more))
+            shown = Shared.new(codeOf(extract, names + [OfValue(name)], known, more))
+            return machine.Fold(from, first, machine.Round(by, Some(shown)))
+        case filter.Define(name, parameters, body, rest):
+            inner = names + [OfFunction(name)]
+            code = codeOf(body, inner + functionsNamed(parameters), known, 0)
+            after = codeOf(rest, inner, known, waits)
+            return machine.Define(Shared.new(code), len(parameters), Shared.new(after))
+        case filter.Call(name, arguments):
+            codes = [Shared.new(codeOf(argument, names, known, 0)) for argument in arguments]
+            return machine.Invoke(functionIn(name, names), codes, costOf(waits))
+        case _: return machine.Nothing
+
+fn moreWaiting(waits: int) -> int:
+    return waits + 1 if waits < mostWaiting else mostWaiting
+
+fn waitingAfter(first: filter.Filter, waits: int) -> int:
+    return moreWaiting(waits) if givesMany(first) else waits
 
 fn truth(isTrue: bool) -> machine.Code:
     return machine.Direct(machine.Fixed(value.Bool(isTrue)))
 
-fn variableIn(name: string, names: List[string], known: Variables) -> place: machine.Expression:
+fn costOf(waits: int) -> cost: int:
+    ensure 1 <= cost <= mostWaiting * costOfWaiting + 1
+    return max(0, min(waits, mostWaiting)) * costOfWaiting + 1
+
+fn codeOfMembers(
+    members: List[filter.Pair], n: int, names: List[Name], known: Variables, waits: int
+) -> machine.Code:
+    decreases size(members), n
+    if n <= 0 or n > len(members):
+        return machine.Direct(machine.Fixed(value.Object([])))
+    return enlarged(
+        codeOfMembers(members, n - 1, names, known, waits),
+        codeOf(members[n - 1].key, names, known, waits),
+        codeOf(members[n - 1].value, names, known, waits)
+    )
+
+fn functionsNamed(names: List[string]) -> List[Name]:
+    return [OfFunction(name) for name in names]
+
+fn functionIn(name: string, names: List[Name]) -> place: int:
+    decreases len(names)
+    ensure 0 <= place <= len(names)
+    if len(names) == 0 or names[len(names) - 1] == OfFunction(name):
+        return 0
+    return functionIn(name, names[:len(names) - 1]) + 1
+
+fn givesMany(program: filter.Filter) -> bool:
+    decreases size(program), 0
+    match program:
+        case filter.Comma(_, _)
+                | filter.Iterate(_)
+                | filter.Descendants
+                | filter.Range(_, _, _)
+                | filter.Foreach(_, _, _, _, _)
+                | filter.PathsOf(_):
+            return true
+        case filter.Unary(_, a)
+                | filter.Limit(_, a)
+                | filter.Reduce(_, _, a, _)
+                | filter.Define(_, _, _, a):
+            return givesMany(a)
+        case filter.Pipe(a, b)
+                | filter.Binary(_, a, b)
+                | filter.And(a, b)
+                | filter.Or(a, b)
+                | filter.Alternative(a, b)
+                | filter.Try(a, b)
+                | filter.Bind(a, _, b)
+                | filter.SetPath(a, b):
+            return givesMany(a) or givesMany(b)
+        case filter.Slice(a, b, c) | filter.If(a, b, c):
+            return givesMany(a) or givesMany(b) or givesMany(c)
+        case filter.Build(members):
+            return any(givesMany(m.key) or givesMany(m.value) for m in members)
+        case _: return false
+
+fn variableIn(name: string, names: List[Name], known: Variables) -> place: machine.Expression:
     decreases len(names)
     ensure place is machine.Local or place is machine.Fixed
     ensure place is machine.Local implies 0 <= place.at < len(names)
     if len(names) == 0:
         return machine.Fixed(known.getOr(name, value.Null))
-    if names[len(names) - 1] == name:
+    if names[len(names) - 1] == OfValue(name):
         return machine.Local(0)
     match variableIn(name, names[:len(names) - 1], known):
         case machine.Local(at): return machine.Local(at + 1)
@@ -170,12 +279,72 @@ fn attempted(body: machine.Code, handler: machine.Code) -> machine.Code:
         case machine.Direct(a): return machine.Tried(a, Shared.new(handler))
         case _: return machine.Attempt(Shared.new(body), Shared.new(handler))
 
-fn bound(names: List[string], env: machine.Env, known: Variables) -> Variables:
-    decreases len(names)
-    if len(names) == 0:
-        return known
-    outer = bound(names[:len(names) - 1], machine.below(env), known)
-    return outer.put(names[len(names) - 1], machine.valueAt(env, 0))
+fn gathered(body: machine.Code) -> machine.Code:
+    parts = partsIn(body)
+    if parts is Some:
+        return machine.Direct(machine.Listed(parts.value))
+    return machine.Gather(Shared.new(body))
+
+fn partsIn(body: machine.Code) -> Option[List[machine.Expression]]:
+    decreases size(body)
+    match body:
+        case machine.Direct(a): return Some([a])
+        case machine.Nothing: return Some([])
+        case machine.Both(first, second):
+            before = try partsIn(first.value)
+            return Some(before + try partsIn(second.value))
+        case _: return None
+
+fn enlarged(object: machine.Code, key: machine.Code, part: machine.Code) -> machine.Code:
+    match (object, key, part):
+        case(machine.Direct(a), machine.Direct(b), machine.Direct(c)):
+            return machine.Direct(machine.Extended(a, b, c))
+        case _: return machine.Extend(Shared.new(object), Shared.new(key), Shared.new(part))
+
+fn areKnown(entries: Entries) -> bool:
+    decreases size(entries)
+    match entries:
+        case Top(_): return true
+        case Held(_, _, rest): return areKnown(rest.value)
+        case Defined(_, _, body, rest): return isKnown(body) and areKnown(rest.value)
+        case Passed(_, body, home, rest):
+            return isKnown(body) and areKnown(home.value) and areKnown(rest.value)
+
+fn codeIn(program: filter.Filter, scope: Scope) -> machine.Code:
+    entries = scope.entries.value
+    return codeOf(program, namesOf(entries), knownOf(entries), scope.waits)
+
+fn namesOf(entries: Entries) -> List[Name]:
+    decreases size(entries)
+    match entries:
+        case Top(_): return []
+        case Held(name, _, rest): return namesOf(rest.value) + [OfValue(name)]
+        case Defined(name, _, _, rest) | Passed(name, _, _, rest):
+            return namesOf(rest.value) + [OfFunction(name)]
+
+fn knownOf(entries: Entries) -> Variables:
+    decreases size(entries)
+    match entries:
+        case Top(known): return known
+        case Held(_, _, rest) | Defined(_, _, _, rest) | Passed(_, _, _, rest):
+            return knownOf(rest.value)
+
+fn hereOf(scope: Scope) -> machine.Here:
+    return machine.Here(Shared.new(envOf(scope.entries.value)), scope.calls)
+
+fn envOf(entries: Entries) -> machine.Env:
+    decreases size(entries)
+    match entries:
+        case Top(_): return machine.Bottom
+        case Held(_, given, rest): return machine.Held(given, Shared.new(envOf(rest.value)))
+        case Defined(name, parameters, body, rest):
+            names = namesOf(rest.value) + [OfFunction(name)] + functionsNamed(parameters)
+            code = Shared.new(codeOf(body, names, knownOf(rest.value), 0))
+            return machine.Function(code, len(parameters), Shared.new(envOf(rest.value)))
+        case Passed(_, body, home, rest):
+            code = Shared.new(codeOf(body, namesOf(home.value), knownOf(home.value), 0))
+            around = Shared.new(envOf(rest.value))
+            return machine.Argument(code, Shared.new(envOf(home.value)), around)
 
 fn outcomeOf(trace: machine.Trace) -> Outcome:
     decreases size(trace)
@@ -192,18 +361,10 @@ fn run(program: filter.Filter, input: value.Value, scope: Scope) -> Outcome:
         case Next(given, now, value, here):
             return followed(Outcome(given, None), run(now, value, here))
 
-law codeGivesTheSame(
-    program: filter.Filter,
-    names: List[string],
-    known: Variables,
-    input: value.Value,
-    env: Shared[machine.Env],
-    scope: Scope
-):
-    code = compiled(program, names, known)
-    require code is Some
-    require scope.values == bound(names, env.value, known)
-    ensure outcomeOf(machine.traced(code.value, input, env)) == run(program, input, scope)
+law codeGivesTheSame(program: filter.Filter, input: value.Value, scope: Scope):
+    require isKnown(program) and areKnown(scope.entries.value)
+    ensure outcomeOf(machine.traced(codeIn(program, scope), input, hereOf(scope)))
+        == run(program, input, scope)
 
 fn turn(program: filter.Filter, input: value.Value, scope: Scope) -> next: Turn:
     decreases scope.calls, size(program), 3, 0
@@ -222,31 +383,42 @@ fn turn(program: filter.Filter, input: value.Value, scope: Scope) -> next: Turn:
             if len(found) == 0 and before.failure is None:
                 return Next([], right, input, scope)
             return Done(Outcome(found, before.failure))
-        case filter.Pipe(first, _) | filter.If(first, _, _) | filter.Bind(first, _, _):
+        case filter.Pipe(first, _)
+                | filter.If(first, _, _)
+                | filter.Bind(first, _, _)
+                | filter.And(first, _)
+                | filter.Or(first, _):
             found = run(first, input, deeper(scope))
-            if len(found.values) == 1 and found.failure is None:
+            isLast = program is not filter.And and program is not filter.Or
+            if isLast and len(found.values) == 1 and found.failure is None:
                 return passedOn(program, found.values[0], input, scope)
-            rest = restFirst(program, found.values, len(found.values), input, deeper(scope))
+            rest = restFirst(program, found.values, len(found.values), input, scope)
             return Done(followed(rest, Outcome([], found.failure)))
         case filter.Define(name, parameters, body, rest):
-            added = Function(name, parameters, body, scope, false)
-            return Next([], rest, input, scope.with(functions = scope.functions + [added]))
+            return Next([], rest, input, withFunction(scope, name, parameters, body))
         case filter.Call(name, arguments):
-            found = functionNamed(scope.functions, name, len(scope.functions))
-            if found is None or scope.calls <= 0 or scope.depth <= 0:
+            found = functionNamed(scope.entries, name)
+            if found.value is Top or scope.calls < costOf(scope.waits):
                 return Done(outcome(functions.failure("Too many nested calls")))
-            return Next([], found.value.body, input, called(found.value, arguments, scope))
+            return Next([], bodyOf(found.value), input, called(found, arguments, scope))
         case _: return Done(nested(program, input, deeper(scope)))
+
+fn bodyOf(function: Entries) -> filter.Filter:
+    match function:
+        case Defined(_, _, body, _) | Passed(_, body, _, _): return body
+        case _: return filter.Nothing
 
 fn passedOn(
     program: filter.Filter, given: value.Value, input: value.Value, scope: Scope
 ) -> next: Turn:
     ensure next is Next implies next.here.calls == scope.calls and size(next.now) < size(program)
     match program:
-        case filter.Pipe(_, second): return Next([], second, given, scope)
-        case filter.If(_, then, otherwise):
-            return Next([], then if functions.isTrue(given) else otherwise, input, scope)
-        case filter.Bind(_, name, body): return Next([], body, input, withValue(scope, name, given))
+        case filter.Pipe(first, second): return Next([], second, given, after(first, scope))
+        case filter.If(first, then, otherwise):
+            chosenOne = then if functions.isTrue(given) else otherwise
+            return Next([], chosenOne, input, after(first, scope))
+        case filter.Bind(first, name, body):
+            return Next([], body, input, withValue(after(first, scope), name, given))
         case _: return Done(one(given))
 
 fn nested(program: filter.Filter, input: value.Value, inner: Scope) -> Outcome:
@@ -256,7 +428,7 @@ fn nested(program: filter.Filter, input: value.Value, inner: Scope) -> Outcome:
         case filter.Descendants: return Outcome(descendants(input), None)
         case filter.Nothing: return Outcome([], None)
         case filter.Constant(constant): return one(constant)
-        case filter.Variable(name): return one(inner.values.getOr(name, value.Null))
+        case filter.Variable(name): return one(valueNamed(inner.entries.value, name))
         case filter.Collect(body): return collected(run(body, input, inner))
         case filter.Build(members): return built(members, len(members), input, inner)
         case filter.Iterate(from):
@@ -297,10 +469,6 @@ fn nested(program: filter.Filter, input: value.Value, inner: Scope) -> Outcome:
             if found.failure is Some:
                 return Outcome([], found.failure)
             return trimmedOf(updatedFirst(program, found.found, len(found.found), input, inner))
-        case filter.And(first, _) | filter.Or(first, _):
-            found = run(first, input, inner)
-            rest = restFirst(program, found.values, len(found.values), input, inner)
-            return followed(rest, Outcome([], found.failure))
         case _: return Outcome([], None)
 
 fn reduced(program: filter.Filter, found: Outcome, start: value.Value, scope: Scope) -> Outcome:
@@ -406,13 +574,12 @@ fn places(program: filter.Filter, at: Place, scope: Scope) -> Places:
             failure = placeOf(at, found.failure.value)
             return placesFollowed(Places(found.found, None), places(handler, failure, inner))
         case filter.Define(name, parameters, defined, rest):
-            added = Function(name, parameters, defined, inner, false)
-            return places(rest, at, inner.with(functions = inner.functions + [added]))
+            return places(rest, at, withFunction(inner, name, parameters, defined))
         case filter.Call(name, arguments):
-            found = functionNamed(scope.functions, name, len(scope.functions))
-            if found is None or scope.calls <= 0 or scope.depth <= 0:
+            found = functionNamed(scope.entries, name)
+            if found.value is Top or scope.calls < costOf(scope.waits):
                 return Places([], Some(value.String("Too many nested calls")))
-            return places(found.value.body, at, called(found.value, arguments, inner))
+            return places(bodyOf(found.value), at, called(found, arguments, scope))
         case _:
             found = run(program, at.given, inner)
             return Places([placeOf(at, given) for given in found.values], found.failure)
@@ -568,29 +735,63 @@ fn givesOne(program: filter.Filter) -> bool:
 
 fn deeper(scope: Scope) -> Scope:
     ensure result.calls == scope.calls
-    return scope.with(depth = scope.depth - 1 if scope.depth > 0 else 0)
+    return scope.with(waits = moreWaiting(scope.waits))
 
-fn functionNamed(functions: List[Function], name: string, n: int) -> Option[Function]:
+fn after(first: filter.Filter, scope: Scope) -> Scope:
+    ensure result.calls == scope.calls
+    return scope.with(waits = waitingAfter(first, scope.waits))
+
+fn withValue(scope: Scope, name: string, given: value.Value) -> Scope:
+    ensure result.calls == scope.calls
+    return scope.with(entries = Shared.new(Held(name, given, scope.entries)))
+
+fn withFunction(scope: Scope, name: string, parameters: List[string], body: filter.Filter) -> Scope:
+    ensure result.calls == scope.calls
+    return scope.with(entries = Shared.new(Defined(name, parameters, body, scope.entries)))
+
+fn valueNamed(entries: Entries, name: string) -> value.Value:
+    decreases size(entries)
+    match entries:
+        case Top(known): return known.getOr(name, value.Null)
+        case Held(other, given, rest):
+            return given if other == name else valueNamed(rest.value, name)
+        case Defined(_, _, _, rest) | Passed(_, _, _, rest): return valueNamed(rest.value, name)
+
+fn functionNamed(entries: Shared[Entries], name: string) -> Shared[Entries]:
+    decreases size(entries)
+    match entries.value:
+        case Top(_): return entries
+        case Held(_, _, rest): return functionNamed(rest, name)
+        case Defined(other, _, _, rest) | Passed(other, _, _, rest):
+            return entries if other == name else functionNamed(rest, name)
+
+fn called(function: Shared[Entries], arguments: List[filter.Part], scope: Scope) -> Scope:
+    require scope.calls >= costOf(scope.waits)
+    ensure 0 <= result.calls < scope.calls
+    left = scope.calls - costOf(scope.waits)
+    match function.value:
+        case Defined(_, parameters, _, _):
+            n = len(parameters)
+            return Scope(withArguments(function, parameters, arguments, n, scope.entries), left, 0)
+        case Passed(_, _, home, _): return Scope(home, left, 0)
+        case _: return Scope(function, left, 0)
+
+fn withArguments(
+    known: Shared[Entries],
+    parameters: List[string],
+    arguments: List[filter.Part],
+    n: int,
+    home: Shared[Entries]
+) -> Shared[Entries]:
     decreases n
-    if n <= 0 or n > len(functions):
-        return None
-    if functions[n - 1].name == name:
-        return Some(functions[n - 1])
-    return functionNamed(functions, name, n - 1)
-
-fn called(function: Function, arguments: List[filter.Part], scope: Scope) -> Scope:
-    require scope.calls > 0
-    ensure result.calls == scope.calls - 1
-    given = [
-        Function(function.parameters[i], [], arguments[i], scope, true)
-        for i in range(min(len(function.parameters), len(arguments)))
-    ]
-    known = function.scope.functions
-    itself = known if function.isArgument else known + [function]
-    return Scope(function.scope.values, itself + given, scope.calls - 1, scope.depth)
+    if n <= 0 or n > len(parameters):
+        return known
+    body = arguments[n - 1] if n <= len(arguments) else filter.Identity
+    before = withArguments(known, parameters, arguments, n - 1, home)
+    return Shared.new(Passed(parameters[n - 1], body, home, before))
 
 fn scopeOf(values: Variables) -> Scope:
-    return Scope(values, [], mostCalls, deepestRuns)
+    return Scope(Shared.new(Top(values)), mostWaiting * costOfWaiting, 0)
 
 law aFunctionKnowsWhereItWasDefined():
     one = filter.Constant(value.Bool(true))
@@ -600,8 +801,16 @@ law aFunctionKnowsWhereItWasDefined():
         == Outcome([value.Bool(true)], None)
 
 law anArgumentDoesNotSeeItself():
-    whole = Function("a/0", [], filter.Call("a/0", []), scopeOf([]), true)
-    ensure called(whole, [], scopeOf([])).functions == []
+    home = Shared.new(Top([]))
+    passed = Shared.new(Passed("a/0", filter.Call("a/0", []), home, home))
+    ensure called(passed, [], scopeOf([])).entries == home
+
+law onlyWhatWaitsCounts():
+    last = filter.Call("f/0", [])
+    ensure costOf(scopeOf([]).waits) == 1
+    ensure costOf(deeper(scopeOf([])).waits) == costOfWaiting + 1
+    ensure after(last, scopeOf([])).waits == 0
+    ensure after(filter.Iterate(last), scopeOf([])).waits == 1
 
 law aPathIsAskedForAtTheEnd():
     root = Place([], value.Bool(true), true)
@@ -624,10 +833,6 @@ fn limited(count: value.Value, found: Outcome) -> Outcome:
 fn cut(found: Outcome, wanted: int) -> Outcome:
     require wanted >= 0
     return found if len(found.values) < wanted else Outcome(found.values[:wanted], None)
-
-fn withValue(scope: Scope, name: string, given: value.Value) -> Scope:
-    ensure result.calls == scope.calls
-    return scope.with(values = scope.values.put(name, given))
 
 fn built(members: List[filter.Pair], n: int, input: value.Value, scope: Scope) -> Outcome:
     decreases scope.calls, size(members), 1, n
@@ -680,17 +885,10 @@ fn collected(found: Outcome) -> Outcome:
 fn extended(objects: Outcome, keys: Outcome, values: Outcome) -> Outcome:
     return each(
         objects,
-        fn(o) = each(keys, fn(k) = each(values, fn(given) = outcome(withMember(o, k, given))))
+        fn(o) = each(
+            keys, fn(k) = each(values, fn(given) = outcome(functions.withMember(o, k, given)))
+        )
     )
-
-fn withMember(
-    object: value.Value, key: value.Value, given: value.Value
-) -> Result[value.Value, value.Value]:
-    match (object, key):
-        case(value.Object(members), value.String(name)):
-            return Ok(value.Object(members.put(name, given)))
-        case _:
-            return functions.failure("Cannot use " + functions.described(key) + " as object key")
 
 fn each(from: Outcome, step: fn(value.Value) -> Outcome) -> Outcome:
     return followed(eachFirst(from.values, len(from.values), step), Outcome([], from.failure))
@@ -754,18 +952,19 @@ fn restFirst(
 fn rest(program: filter.Filter, given: value.Value, input: value.Value, scope: Scope) -> Outcome:
     decreases scope.calls, size(program), 0, 0
     match program:
-        case filter.Pipe(_, second): return run(second, given, scope)
+        case filter.Pipe(first, second): return run(second, given, after(first, scope))
         case filter.And(_, right):
             if not functions.isTrue(given):
                 return one(value.Bool(false))
-            return truths(run(right, input, scope))
+            return truths(run(right, input, deeper(scope)))
         case filter.Or(_, right):
             return one(value.Bool(true))
                 if functions.isTrue(given)
-                else truths(run(right, input, scope))
-        case filter.If(_, then, otherwise):
-            return run(then if functions.isTrue(given) else otherwise, input, scope)
-        case filter.Bind(_, name, body): return run(body, input, withValue(scope, name, given))
+                else truths(run(right, input, deeper(scope)))
+        case filter.If(first, then, otherwise):
+            return run(then if functions.isTrue(given) else otherwise, input, after(first, scope))
+        case filter.Bind(first, name, body):
+            return run(body, input, withValue(after(first, scope), name, given))
         case _: return one(given)
 
 fn truths(found: Outcome) -> Outcome:

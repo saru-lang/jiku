@@ -134,7 +134,7 @@ impl libraryText(title: string) -> Option[string]:
         case "until/2": return Some("def until(c; f): def r: if c then . else f | r end; r;")
         case "walk/1":
             return Some(
-                "def walk(f): def w: if type == \"object\" then map_values(w) elif type == \"array\" then map(w) else . end | f; w;"
+                "def walk(f): def w: if type == \"array\" then map(w) | f elif type == \"object\" then map_values(w) | f else f end; w;"
             )
         case "combinations/0":
             return Some(

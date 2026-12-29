@@ -1,5 +1,5 @@
 name: Saru
-description: Installs the released saru, and keeps its proofs from one run to the next.
+description: Installs the released saru, and keeps its proofs from one run to the next, for all jobs together.
 runs:
   using: composite
   steps:
@@ -24,5 +24,5 @@ runs:
     - uses: actions/cache@v6
       with:
         path: ~/.cache/saru
-        key: saru-0.7.1-${{ runner.os }}-${{ github.job }}-${{ hashFiles('**/*.sa') }}
-        restore-keys: saru-0.7.1-${{ runner.os }}-${{ github.job }}-
+        key: saru-0.7.1-${{ runner.os }}-${{ hashFiles('**/*.sa') }}
+        restore-keys: saru-0.7.1-${{ runner.os }}-

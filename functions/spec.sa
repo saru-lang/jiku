@@ -96,15 +96,6 @@ fn unary(function: filter.Unary, given: value.Value) -> Result[value.Value, valu
         case filter.Fail: return Err(given)
         case filter.Real(of): return rounded(given, fn(x) = real(of, x))
 
-fn typeName(given: value.Value) -> string:
-    match given:
-        case value.Null: return "null"
-        case value.Bool(_): return "boolean"
-        case value.Number(_) | value.Literal(_): return "number"
-        case value.String(_): return "string"
-        case value.Array(_): return "array"
-        case value.Object(_): return "object"
-
 fn json(given: value.Value) -> string:
     return textOf(value.write(given))
 
@@ -259,6 +250,18 @@ fn significand(size: f64) -> f64:
     if size >= 0.0 and size <= 0.0 or not math.isFinite(size):
         return size
     return math.split(size).part * 2.0
+
+pub fn typeName(given: value.Value) -> string:
+    match given:
+        case value.Null: return "null"
+        case value.Bool(_): return "boolean"
+        case value.Number(_) | value.Literal(_): return "number"
+        case value.String(_): return "string"
+        case value.Array(_): return "array"
+        case value.Object(_): return "object"
+
+fn isOfType(given: value.Value, name: string) -> bool:
+    return typeName(given) == name
 
 fn pairOfNumbers(first: f64, second: f64) -> value.Value:
     return value.Array([value.Number(first), value.Number(second)])
@@ -785,12 +788,18 @@ fn binary(
         case filter.Scan: return scan(a, b)
         case filter.Pieces: return pieces(a, b)
         case filter.Edits: return edits(a, b)
+        case filter.Renew: return renewed(a, b)
         case filter.FormatTime: return formatTime(a, b)
         case filter.ParseTime: return parseTime(a, b)
         case filter.LocalTime: return localTime(a, b)
         case filter.FormatLocalTime: return formatLocalTime(a, b)
         case filter.Formatted: return formatted(a, b)
         case filter.RealOfTwo(of): return ofNumbers(a, b, fn(x, y) = realOfTwo(of, x, y))
+
+pub law typeIsATest(given: value.Value, name: string):
+    ensure unary(filter.TypeName, given) == Ok(value.String(typeName(given)))
+    ensure binary(filter.Equal, value.String(typeName(given)), value.String(name))
+        == Ok(value.Bool(isOfType(given, name)))
 
 fn isMatch(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
     search = try searchOf(given, sought)
@@ -841,6 +850,38 @@ fn powerOf(size: f64) -> power: int:
     if size >= f64(mostPower):
         return mostPower
     return max(-mostPower, min(f64.trunc(size), mostPower))
+
+fn withMember(
+    object: value.Value, key: value.Value, given: value.Value
+) -> Result[value.Value, value.Value]:
+    match (object, key):
+        case(value.Object(members), value.String(name)):
+            return Ok(value.Object(members.put(name, given)))
+        case _: return failure("Cannot use " + described(key) + " as object key")
+
+fn renewed(given: value.Value, news: value.Value) -> Result[value.Value, value.Value]:
+    match (given, news):
+        case(value.Object(members), value.Array(lists)):
+            return Ok(value.Object(renewedFirst(members, lists, len(members))))
+        case _: return failure("Cannot iterate over " + described(given))
+
+law membersWithoutANewValueGo():
+    one = value.Array([value.Null])
+    given = value.Object([Map.Entry("a", value.Bool(true)), Map.Entry("b", value.Bool(true))])
+    ensure renewed(given, value.Array([value.Array([]), one]))
+        == Ok(value.Object([Map.Entry("b", value.Null)]))
+
+fn renewedFirst(
+    members: Map[string, value.Value], news: List[value.Value], n: int
+) -> Map[string, value.Value]:
+    decreases n
+    if n <= 0 or n > len(members) or n > len(news):
+        return []
+    before = renewedFirst(members, news, n - 1)
+    match news[n - 1]:
+        case value.Array(found):
+            return before if len(found) == 0 else before.put(members[n - 1].key, found[0])
+        case _: return before
 
 fn formatted(given: value.Value, name: value.Value) -> Result[value.Value, value.Value]:
     if name is not value.String:

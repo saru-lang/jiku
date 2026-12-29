@@ -6,6 +6,12 @@ proof entriesComeBack():
 proof equalKeysKeepTheirOrder():
     pass
 
+proof typeIsATest(given: value.Value, name: string):
+    value.sameTextsAreEqual(typeName(given), name)
+
+proof membersWithoutANewValueGo():
+    pass
+
 proof longValuesAreCutShort():
     pass
 

@@ -6,28 +6,48 @@ pub impl Program:
     whole: filter.Filter
     variables: Variables
     code: Option[Shared[machine.Code]]
+    scope: Scope
 
     represents Program(self.whole, self.variables)
     invariant self.code is Some
-        implies compiled(self.whole, [], self.variables) == Some(self.code.value.value)
+        implies isKnown(self.whole)
+            and self.code.value.value == codeOf(self.whole, [], self.variables, 0)
+    invariant self.scope == scopeFor(self.whole, self.variables)
 
     pub impl of(move whole: filter.Filter, move variables: Variables) -> Program:
-        match move compiled(whole, [], variables):
-            case Some(code): return Program(whole, variables, Some(Shared.new(code)))
-            case None: return Program(whole, variables, None)
+        scope = scopeFor(whole, variables.clone())
+        if not isKnown(whole):
+            return Program(whole, variables, None, scope)
+        code = Shared.new(codeOf(whole, [], variables, 0))
+        return Program(whole, variables, Some(code), scope)
 
     fn give(self, move input: value.Value) -> Outcome:
-        ensure result == run(self.whole, input, scopeOf(self.variables))
+        ensure result == run(self.whole, input, scopeFor(self.whole, self.variables))
         match self.code:
-            case None: return run(self.whole, input, scopeOf(self.variables.clone()))
+            case None: return run(self.whole, input, self.scope)
             case Some(code):
-                env = Shared.new(machine.Bottom)
                 proof:
-                    codeGivesTheSame(
-                        self.whole, [], self.variables, input, env, scopeOf(self.variables)
-                    )
-                mut begun = machine.start(code, input, env)
+                    here = machine.Here(Shared.new(machine.Bottom), mostWaiting * costOfWaiting)
+                    scope = scopeFor(self.whole, self.variables)
+                    codeOfTheWhole(self.whole, self.variables)
+                    codeGivesTheSame(self.whole, input, scope)
+                if code.value is machine.Direct:
+                    proof:
+                        directGives(code.value.expression, input, here)
+                    return outcome(machine.direct(code.value.expression, input, machine.Bottom))
+                first = machine.Here(Shared.new(machine.Bottom), mostWaiting * costOfWaiting)
+                mut begun = machine.start(code, input, first)
                 return collectedFrom(mut begun)
+
+lemma codeOfTheWhole(whole: filter.Filter, known: Variables):
+    require isKnown(whole)
+    scope = scopeFor(whole, known)
+    ensure codeIn(whole, scope) == codeOf(whole, [], known, 0)
+    ensure hereOf(scope) == machine.Here(Shared.new(machine.Bottom), mostWaiting * costOfWaiting)
+    ensure areKnown(scope.entries.value)
+    assert scope == Scope(Shared.new(Top(known)), mostWaiting * costOfWaiting, 0)
+    assert namesOf(Top(known)) == [] and knownOf(Top(known)) == known
+    assert envOf(Top(known)) == machine.Bottom
 
 fn collectedFrom(mut run: machine.Machine) -> Outcome:
     ensure result == outcomeOf(machine.whole(old(run)))
@@ -59,71 +79,243 @@ lemma settledIsSame(trace: machine.Trace):
 pub impl answers(program: Program, move input: value.Value) -> Outcome:
     return program.give(input)
 
-impl compiled(
-    program: filter.Filter, names: List[string], known: Variables
-) -> Option[machine.Code]:
-    decreases size(program)
+impl isKnown(program: filter.Filter) -> bool:
+    decreases size(program), 0
     match program:
-        case filter.Identity: return Some(machine.Direct(machine.Same))
-        case filter.Constant(given): return Some(machine.Direct(machine.Fixed(given.clone())))
-        case filter.Variable(name): return Some(machine.Direct(variableIn(name, names, known)))
-        case filter.Nothing: return Some(machine.Nothing)
-        case filter.Pipe(first, second):
-            one = try compiled(first, names, known)
-            return Some(piped(one, try compiled(second.whole(), names, known)))
-        case filter.Comma(first, second):
-            one = Shared.new(try compiled(first, names, known))
-            other = Shared.new(try compiled(second.whole(), names, known))
-            return Some(machine.Both(one, other))
-        case filter.Bind(source, name, body):
-            from = try compiled(source, names, known)
-            mut more = names.clone()
-            more.push(name.clone())
-            return Some(named(from, try compiled(body.whole(), more, known)))
-        case filter.Unary(function, from):
-            return Some(changed(function, try compiled(from, names, known)))
-        case filter.Binary(function, left, right):
-            one = try compiled(left, names, known)
-            return Some(combined(function, one, try compiled(right, names, known)))
-        case filter.Iterate(from):
-            return Some(scattered(try compiled(from, names, known)))
-        case filter.Slice(from, start, end):
-            whole = Shared.new(try compiled(from, names, known))
-            first = Shared.new(try compiled(start, names, known))
-            return Some(machine.Slice(whole, first, Shared.new(try compiled(end, names, known))))
-        case filter.If(condition, then, otherwise):
-            given = try compiled(condition, names, known)
-            yes = try compiled(then.whole(), names, known)
-            return Some(chosen(given, yes, try compiled(otherwise.whole(), names, known)))
-        case filter.And(left, right):
-            given = try compiled(left, names, known)
-            return Some(chosen(given, tested(try compiled(right, names, known)), truth(false)))
-        case filter.Or(left, right):
-            given = try compiled(left, names, known)
-            return Some(chosen(given, truth(true), tested(try compiled(right, names, known))))
-        case filter.Alternative(left, right):
-            one = try compiled(left, names, known)
-            return Some(preferred(one, try compiled(right.whole(), names, known)))
-        case filter.Try(body, handler):
-            one = try compiled(body, names, known)
-            return Some(attempted(one, try compiled(handler, names, known)))
-        case filter.First(body):
-            return Some(machine.Few(1, Shared.new(try compiled(body, names, known))))
-        case filter.Limit(count, body):
-            most = Shared.new(try compiled(count, names, known))
-            return Some(machine.Limit(most, Shared.new(try compiled(body, names, known))))
-        case filter.Range(from, to, step):
-            start = Shared.new(try compiled(from, names, known))
-            end = Shared.new(try compiled(to, names, known))
-            return Some(machine.Range(start, end, Shared.new(try compiled(step, names, known))))
-        case _: return None
+        case filter.Descendants | filter.PathsOf(_) | filter.SetPath(_, _) | filter.Update(_, _):
+            return false
+        case filter.Identity | filter.Nothing | filter.Constant(_) | filter.Variable(_):
+            return true
+        case filter.Unary(_, a) | filter.Collect(a) | filter.Iterate(a) | filter.First(a):
+            return isKnown(a)
+        case filter.Pipe(a, b)
+                | filter.Comma(a, b)
+                | filter.Alternative(a, b)
+                | filter.Bind(a, _, b):
+            return isKnown(a) and isKnownPart(b)
+        case filter.Binary(_, a, b)
+                | filter.And(a, b)
+                | filter.Or(a, b)
+                | filter.Try(a, b)
+                | filter.Limit(a, b):
+            return isKnown(a) and isKnown(b)
+        case filter.Define(_, _, a, b): return isKnownPart(a) and isKnownPart(b)
+        case filter.If(first, second, third):
+            return isKnown(first) and isKnownPart(second) and isKnownPart(third)
+        case filter.Slice(first, second, third)
+                | filter.Range(first, second, third)
+                | filter.Reduce(first, _, second, third):
+            return isKnown(first) and isKnown(second) and isKnown(third)
+        case filter.Foreach(first, _, second, third, fourth):
+            return isKnown(first) and isKnown(second) and isKnown(third) and isKnown(fourth)
+        case filter.Build(members): return all(isKnown(m.key) and isKnown(m.value) for m in members)
+        case filter.Call(_, arguments): return areKnownParts(arguments)
 
-impl variableIn(name: string, names: List[string], known: Variables) -> machine.Expression:
+fn isKnownPart(part: filter.Part) -> bool:
+    decreases size(part), 1
+    ensure result == isKnown(part)
+    whole = part.whole()
+    return isKnown(whole)
+
+fn areKnownParts(parts: List[filter.Part]) -> bool:
+    decreases size(parts), 1
+    ensure result == all(isKnown(part) for part in parts)
+    for i, part in parts:
+        invariant all(isKnown(x) for x in parts[:i])
+        if not isKnownPart(part):
+            return false
+    return true
+
+impl codeOf(
+    program: filter.Filter, names: List[Name], known: Variables, waits: int
+) -> machine.Code:
+    decreases size(program), 1
+    more = moreWaiting(waits)
+    match program:
+        case filter.Pipe(first, second):
+            later = codeOf(second.whole(), names, known, waitingAfter(first, waits))
+            return piped(codeOf(first, names, known, more), later)
+        case filter.Comma(first, second):
+            one = Shared.new(codeOf(first, names, known, more))
+            return machine.Both(one, Shared.new(codeOf(second.whole(), names, known, waits)))
+        case filter.If(condition, then, otherwise):
+            after = waitingAfter(condition, waits)
+            yes = codeOf(then.whole(), names, known, after)
+            no = codeOf(otherwise.whole(), names, known, after)
+            return chosen(codeOf(condition, names, known, more), yes, no)
+        case filter.Alternative(left, right):
+            one = codeOf(left, names, known, more)
+            return preferred(one, codeOf(right.whole(), names, known, waits))
+        case filter.Identity: return machine.Direct(machine.Same)
+        case filter.Constant(given): return machine.Direct(machine.Fixed(given.clone()))
+        case filter.Variable(name): return machine.Direct(variableIn(name, names, known))
+        case filter.Unary(function, from):
+            return changed(function, codeOf(from, names, known, more))
+        case filter.Binary(function, left, right):
+            one = codeOf(left, names, known, more)
+            return combined(function, one, codeOf(right, names, known, more))
+        case filter.Iterate(from): return scattered(codeOf(from, names, known, more))
+        case filter.Slice(from, start, end):
+            whole = Shared.new(codeOf(from, names, known, more))
+            first = Shared.new(codeOf(start, names, known, more))
+            return machine.Slice(whole, first, Shared.new(codeOf(end, names, known, more)))
+        case filter.And(left, right):
+            other = tested(codeOf(right, names, known, more))
+            return chosen(codeOf(left, names, known, more), other, truth(false))
+        case filter.Or(left, right):
+            other = tested(codeOf(right, names, known, more))
+            return chosen(codeOf(left, names, known, more), truth(true), other)
+        case filter.Try(body, handler):
+            one = codeOf(body, names, known, more)
+            return attempted(one, codeOf(handler, names, known, more))
+        case filter.First(body):
+            return machine.Few(1, Shared.new(codeOf(body, names, known, more)))
+        case filter.Limit(count, body):
+            most = Shared.new(codeOf(count, names, known, more))
+            return machine.Limit(most, Shared.new(codeOf(body, names, known, more)))
+        case filter.Range(from, to, step):
+            start = Shared.new(codeOf(from, names, known, more))
+            end = Shared.new(codeOf(to, names, known, more))
+            return machine.Range(start, end, Shared.new(codeOf(step, names, known, more)))
+        case filter.Collect(body): return gathered(codeOf(body, names, known, more))
+        case filter.Build(members): return codeOfMembers(members, len(members), names, known, more)
+        case filter.Bind(_, _, _) | filter.Reduce(_, _, _, _) | filter.Foreach(_, _, _, _, _):
+            return codeWithNames(program, names, known, waits)
+        case filter.Define(_, _, _, _) | filter.Call(_, _):
+            return codeWithNames(program, names, known, waits)
+        case _: return machine.Nothing
+
+fn codeWithNames(
+    program: filter.Filter, names: List[Name], known: Variables, waits: int
+) -> machine.Code:
+    require program is filter.Bind
+        or program is filter.Reduce
+        or program is filter.Foreach
+        or program is filter.Define
+        or program is filter.Call
+    decreases size(program), 0
+    ensure result == codeOf(program, names, known, waits)
+    more = moreWaiting(waits)
+    match program:
+        case filter.Bind(source, name, body):
+            inner = withName(names, OfValue(name.clone()))
+            later = codeOf(body.whole(), inner, known, waitingAfter(source, waits))
+            return named(codeOf(source, names, known, more), later)
+        case filter.Reduce(source, name, start, update):
+            from = Shared.new(codeOf(source, names, known, more))
+            first = Shared.new(codeOf(start, names, known, more))
+            inner = withName(names, OfValue(name.clone()))
+            by = Shared.new(codeOf(update, inner, known, more))
+            return machine.Fold(from, first, machine.Round(by, None))
+        case filter.Foreach(source, name, start, update, extract):
+            from = Shared.new(codeOf(source, names, known, more))
+            first = Shared.new(codeOf(start, names, known, more))
+            inner = withName(names, OfValue(name.clone()))
+            by = Shared.new(codeOf(update, inner, known, more))
+            shown = Shared.new(codeOf(extract, inner, known, more))
+            return machine.Fold(from, first, machine.Round(by, Some(shown)))
+        case filter.Define(name, parameters, body, rest):
+            inner = withName(names, OfFunction(name.clone()))
+            mut seen = inner.clone()
+            seen.append(functionsNamed(parameters))
+            code = codeOf(body.whole(), seen, known, 0)
+            after = codeOf(rest.whole(), inner, known, waits)
+            return machine.Define(Shared.new(code), len(parameters), Shared.new(after))
+        case filter.Call(name, arguments):
+            codes = codesOfParts(arguments, names, known)
+            return machine.Invoke(functionIn(name, names), codes, costOf(waits))
+        case _: return machine.Nothing
+
+fn withName(names: List[Name], move name: Name) -> List[Name]:
+    ensure result == names + [name]
+    mut more = names.clone()
+    more.push(name)
+    return more
+
+fn codesOfParts(
+    parts: List[filter.Part], names: List[Name], known: Variables
+) -> List[Shared[machine.Code]]:
+    decreases size(parts), 1
+    ensure result == [Shared.new(codeOf(part, names, known, 0)) for part in parts]
+    mut codes: List[Shared[machine.Code]] = []
+    for i, part in parts:
+        invariant codes == [Shared.new(codeOf(x, names, known, 0)) for x in parts[:i]]
+        codes.push(Shared.new(codeOf(part.whole(), names, known, 0)))
+    return codes
+
+impl codeOfMembers(
+    members: List[filter.Pair], n: int, names: List[Name], known: Variables, waits: int
+) -> machine.Code:
+    decreases size(members), n
+    if n <= 0 or n > len(members):
+        return machine.Direct(machine.Fixed(value.Object(value.Members.of(Map.new()))))
+    return enlarged(
+        codeOfMembers(members, n - 1, names, known, waits),
+        codeOf(members[n - 1].key, names, known, waits),
+        codeOf(members[n - 1].value, names, known, waits)
+    )
+
+impl functionsNamed(names: List[string]) -> List[Name]:
+    return [OfFunction(name.clone()) for name in names]
+
+impl functionIn(name: string, names: List[Name]) -> int:
+    mut n = len(names)
+    while n > 0:
+        invariant 0 <= n <= len(names)
+        invariant functionIn(name, names) == functionIn(name, names[:n]) + len(names) - n
+        decreases n
+        match names[n - 1]:
+            case OfFunction(other):
+                if other == name:
+                    return len(names) - n
+            case _: pass
+        n -= 1
+    return len(names)
+
+impl givesMany(program: filter.Filter) -> bool:
+    decreases size(program), 0
+    match program:
+        case filter.Comma(_, _)
+                | filter.Iterate(_)
+                | filter.Descendants
+                | filter.Range(_, _, _)
+                | filter.Foreach(_, _, _, _, _)
+                | filter.PathsOf(_):
+            return true
+        case filter.Unary(_, a) | filter.Limit(_, a) | filter.Reduce(_, _, a, _):
+            return givesMany(a)
+        case filter.Define(_, _, _, a): return givesManyPart(a)
+        case filter.Pipe(a, b) | filter.Alternative(a, b) | filter.Bind(a, _, b):
+            return givesMany(a) or givesManyPart(b)
+        case filter.Binary(_, a, b)
+                | filter.And(a, b)
+                | filter.Or(a, b)
+                | filter.Try(a, b)
+                | filter.SetPath(a, b):
+            return givesMany(a) or givesMany(b)
+        case filter.Slice(first, second, third):
+            return givesMany(first) or givesMany(second) or givesMany(third)
+        case filter.If(first, second, third):
+            return givesMany(first) or givesManyPart(second) or givesManyPart(third)
+        case filter.Build(members):
+            return any(givesMany(m.key) or givesMany(m.value) for m in members)
+        case _: return false
+
+fn givesManyPart(part: filter.Part) -> bool:
+    decreases size(part), 1
+    ensure result == givesMany(part)
+    whole = part.whole()
+    return givesMany(whole)
+
+impl variableIn(name: string, names: List[Name], known: Variables) -> machine.Expression:
     decreases len(names)
     if len(names) == 0:
         return machine.Fixed(known.getOr(name, value.Null).clone())
-    if names[len(names) - 1] == name:
-        return machine.Local(0)
+    match names[len(names) - 1]:
+        case OfValue(other):
+            if other == name:
+                return machine.Local(0)
+        case _: pass
     outer = variableIn(name, names[:len(names) - 1].clone(), known)
     match move outer:
         case machine.Local(at): return machine.Local(at + 1)
@@ -199,3 +391,28 @@ impl attempted(move body: machine.Code, move handler: machine.Code) -> machine.C
     match move body:
         case machine.Direct(one): return machine.Tried(one, Shared.new(handler))
         case other: return machine.Attempt(Shared.new(other), Shared.new(handler))
+
+impl gathered(move body: machine.Code) -> machine.Code:
+    match move partsIn(body):
+        case Some(parts): return machine.Direct(machine.Listed(parts))
+        case None: return machine.Gather(Shared.new(body))
+
+impl partsIn(body: machine.Code) -> Option[List[machine.Expression]]:
+    decreases size(body)
+    match body:
+        case machine.Direct(one): return Some([one.clone()])
+        case machine.Nothing: return Some([])
+        case machine.Both(first, second):
+            mut parts = try partsIn(first.value)
+            parts.append(try partsIn(second.value))
+            return Some(parts)
+        case _: return None
+
+impl enlarged(
+    move object: machine.Code, move key: machine.Code, move part: machine.Code
+) -> machine.Code:
+    if object is machine.Direct and key is machine.Direct and part is machine.Direct:
+        a = object.expression.clone()
+        b = key.expression.clone()
+        return machine.Direct(machine.Extended(a, b, part.expression.clone()))
+    return machine.Extend(Shared.new(object), Shared.new(key), Shared.new(part))

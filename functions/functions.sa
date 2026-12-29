@@ -56,6 +56,15 @@ pub impl unary(function: filter.Unary, given: value.Value) -> Result[value.Value
         case filter.Fail: return Err(given.clone())
         case filter.Real(of): return rounded(given, fn(x) = real(of, x))
 
+pub impl isOfType(given: value.Value, name: string) -> bool:
+    match given:
+        case value.Null: return name == "null"
+        case value.Bool(_): return name == "boolean"
+        case value.Number(_) | value.Literal(_): return name == "number"
+        case value.String(_): return name == "string"
+        case value.Array(_): return name == "array"
+        case value.Object(_): return name == "object"
+
 impl pairOfNumbers(first: f64, second: f64) -> value.Value:
     return value.Array(value.Items.of([value.Number(first), value.Number(second)]))
 
@@ -329,6 +338,7 @@ pub impl binary(
         case filter.Scan: return scan(a, b)
         case filter.Pieces: return pieces(a, b)
         case filter.Edits: return edits(a, b)
+        case filter.Renew: return renewed(a, b)
         case filter.FormatTime: return formatTime(a, b)
         case filter.ParseTime: return parseTime(a, b)
         case filter.LocalTime: return localTime(a, b)

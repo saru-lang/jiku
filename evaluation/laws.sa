@@ -4,6 +4,9 @@ proof aFunctionKnowsWhereItWasDefined():
 proof anArgumentDoesNotSeeItself():
     pass
 
+proof onlyWhatWaitsCounts():
+    pass
+
 proof aPathIsAskedForAtTheEnd():
     pass
 

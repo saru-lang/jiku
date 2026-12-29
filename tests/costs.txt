@@ -64,3 +64,15 @@
 10000	-	[limit(N; range(1; infinite))] | length
 10000	-	range(N) | first(range(1; infinite) | select(. > 3))
 5000	[range(N) | [., 1, 2]]	.[] | .[]
+10000	-	def f: if . == 0 then 0 else . - 1 | 1 + f end; N | f
+10000	-	last(1 | recurse(if . < N then . + 1 else empty end))
+10000	-	last(0 | while(. < N; . + 1))
+10000	-	[range(N)] | map(. + 1) | length
+5000	-	[range(N) | {key: tostring, value: .}] | from_entries | map_values(. + 1) | length
+5000	-	[range(N) | {key: tostring, value: .}] | from_entries | walk(.) | length
+5000	-	[range(N) | {a: (., 1), b: [., (2, 3)]}] | length
+5000	-	range(N) | [., {a: ., b: 2}]
+2000	-	reduce range(N) as $i ([]; . + [range($i; $i + 2)]) | length
+10000	-	reduce (range(N) | select(. % 2 == 0)) as $i (0; if $i > 5 then . + $i else . end)
+2000	-	[foreach range(N) as $i ([]; . + [$i]; length)] | length
+2000	-	[foreach range(N) as $i ([]; . + [$i | select(. > 1)]; length, 1)] | length

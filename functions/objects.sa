@@ -61,6 +61,55 @@ impl firstTrue(members: Map[string, value.Value], names: List[string], i: int) -
         return found.clone()
     return firstTrue(members, names, i + 1)
 
+pub impl withMember(
+    move object: value.Value, key: value.Value, move given: value.Value
+) -> Result[value.Value, value.Value]:
+    match move object:
+        case value.Object(members):
+            match key:
+                case value.String(name):
+                    mut more = members
+                    more.put(name.clone(), given)
+                    return Ok(value.Object(more))
+                case _: return failure("Cannot use " + described(key) + " as object key")
+        case _: return failure("Cannot use " + described(key) + " as object key")
+
+impl renewed(given: value.Value, news: value.Value) -> Result[value.Value, value.Value]:
+    match given:
+        case value.Object(members):
+            match news:
+                case value.Array(lists):
+                    known = members.map()
+                    made = renewedFirst(known, lists.list(), len(known))
+                    return Ok(value.Object(value.Members.of(made)))
+                case _: pass
+        case _: pass
+    return failure("Cannot iterate over " + described(given))
+
+impl renewedFirst(
+    members: Map[string, value.Value], news: List[value.Value], n: int
+) -> Map[string, value.Value]:
+    decreases n
+    if n <= 0 or n > len(members) or n > len(news):
+        return Map.new()
+    entries = members.entries()
+    mut out: Map[string, value.Value] = Map.new()
+    for i in range(n):
+        invariant out == renewedFirst(members, news, i)
+        proof:
+            assert renewedFirst(members, news, i + 1)
+                == (
+                    out.put(members[i].key, news[i].items[0])
+                        if news[i] is value.Array and len(news[i].items) > 0
+                        else out
+                )
+        match news[i]:
+            case value.Array(found):
+                if len(found.list()) > 0:
+                    out.put(entries[i].key.clone(), found.list()[0].clone())
+            case _: pass
+    return out
+
 impl mergedFirst(
     members: Map[string, value.Value], more: Map[string, value.Value], n: int
 ) -> Map[string, value.Value]:

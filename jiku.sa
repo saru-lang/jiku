@@ -400,6 +400,7 @@ fn writeSlurp[W: io.Writer](
         out.tookNone()
     while i < len(text):
         invariant out.hasTaken(old(out), effects, "")
+        invariant at <= i <= len(text) and whole == replyToWhole(program, options, text, i, items)
         decreases len(text) - i
         match value.next(text, i):
             case value.End: break

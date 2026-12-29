@@ -32,8 +32,9 @@ jobs:
           echo "$RUNNER_TEMP/jq" >> "$GITHUB_PATH"
       - run: saru test --strict .
 
-  # Instructions are counted, so other work on the machine changes nothing.
+  # Instructions are counted, so other work on the machine changes nothing. The proofs come from check.
   cost:
+    needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

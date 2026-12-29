@@ -205,6 +205,7 @@ pub type Binary = Plus
     | Scan
     | Pieces
     | Edits
+    | Renew
     | FormatTime
     | ParseTime
     | LocalTime
@@ -770,7 +771,7 @@ fn libraryText(title: string) -> Option[string]:
         case "until/2": return Some("def until(c; f): def r: if c then . else f | r end; r;")
         case "walk/1":
             return Some(
-                "def walk(f): def w: if type == \"object\" then map_values(w) elif type == \"array\" then map(w) else . end | f; w;"
+                "def walk(f): def w: if type == \"array\" then map(w) | f elif type == \"object\" then map_values(w) | f else f end; w;"
             )
         case "combinations/0":
             return Some(
@@ -1043,6 +1044,13 @@ fn transposed() -> Filter:
     places = Range(numberConstant(0.0), Variable("*width"), numberConstant(1.0))
     return Bind(width, "*width", Collect(Bind(places, "*column", column)))
 
+fn mapValues(body: Filter) -> Filter:
+    isObject = Binary(Equal, Unary(TypeName, Identity), Constant(value.String("object")))
+    news = Collect(Pipe(Iterate(Identity), Collect(First(body))))
+    return If(
+        isObject, Binary(Renew, Identity, news), Collect(Pipe(Iterate(Identity), First(body)))
+    )
+
 fn pathsWhere(body: Filter) -> Filter:
     isDeep = Binary(Greater, Unary(Length, Identity), numberConstant(0.0))
     return Pipe(PathsOf(body), select(isDeep))
@@ -1065,7 +1073,7 @@ fn definitionOfOne(name: string, argument: Filter) -> Option[Filter]:
         case "path": return Some(PathsOf(argument))
         case "paths": return Some(pathsWhere(Pipe(Descendants, select(argument))))
         case "del": return Some(Binary(DeletePaths, Identity, Collect(PathsOf(argument))))
-        case "map_values": return Some(Update(Iterate(Identity), argument))
+        case "map_values": return Some(mapValues(argument))
         case "pick": return Some(picked(argument))
         case "add": return Some(Unary(Add, Collect(argument)))
         case "match": return Some(Iterate(Binary(Matches, Identity, argument)))

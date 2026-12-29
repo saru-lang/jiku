@@ -286,6 +286,12 @@ fn order(a: Value, b: Value) -> Order:
             return orderOfMembers(ms, ns, sortedNames(ms), 0) if names is Same else names
         case _: return orderOfNumbers(a, b)
 
+pub law oneItemDecides(x: Value, y: Value):
+    ensure order(Array([x]), Array([y])) == order(x, y)
+
+pub law sameTextsAreEqual(a: string, b: string):
+    ensure (order(String(a), String(b)) is Same) == (a == b)
+
 fn rank(given: Value) -> int:
     match given:
         case Null: return 0

@@ -595,3 +595,26 @@ try (1, error("a"), 2) catch .
 if (true, null, 1) then (1, 2) else (3, 4) end
 "abcdef" | .[1, 2:3, 4]
 first(first(1, 2), error("late")), limit(2; first(3, 4), limit(1; 5, 6), 7)
+def f: if . <= 0 then 0 else . - 1 | 1 + f end; 20000 | f
+def f: if . <= 0 then [] else [. - 1 | f] end; 900 | f | [walk(.)] | length
+[range(3)] | def f($n; g): if $n == 0 then g else f($n - 1; g | map(. + $n)) end; f(4; .)
+def f(g): def h(f): f | g; h(g); f(.[]?)
+1 as $x | def f($x; g): g as $y | [$x, $y, (3 as $x | g)]; f(2; $x)
+def f: def f: 2; f; [f, (def f: 3; f), f]
+def f(f): f; def g(f): f(f); g(1, 2)
+[reduce (1, 2, 3) as $x (0, 10; . + $x)], [foreach (1, 2) as $x (0, 10; . + $x)]
+[reduce (1, 2) as $x (0; ., $x)], [reduce (1, 2) as $x (0; empty)]
+[foreach (1, 2) as $x (0; (., 5) + $x; (., $x))], [foreach (1, 2) as $x (0; empty; .)]
+try (reduce (1, error("a")) as $x (0; . + $x)) catch .
+[.[]? as $x | try (foreach (1, $x) as $y (0; . + $y; if . == 3 then error("b") else . end)) catch "c"]
+reduce .[]? as [$a, {b: $c}] ([]; . + [$a, $c])
+[limit(3; foreach range(1; infinite) as $i (0; . + $i; ., -.))]
+{a: (1, 2), ("b", "c"): (3, 4)}
+{(1, "a"): 2}
+[.[]? | {a: ., b: [., [.]], "c\(.)": {d: .}}]
+[[], [empty], [1, 2, (3, 4)], [error("d")]?]
+map_values(if type == "number" then empty else (., 1) end)
+[.[]? | map_values(tojson)?]
+walk(if type == "object" then to_entries else ., 1 end)
+def f: reduce (1, 2) as $x (.; [., $x]); [f, (f | f)] | length
+[limit(4; def f: ., ([.] | f); f)] | length
