@@ -1,5 +1,6 @@
 use filter
 use functions
+use machine
 use value
 
 const mostResults = 1_099_511_627_776
@@ -21,7 +22,7 @@ fn limitedResults(
 ) -> Outcome:
     decreases scope.calls, size(body), 9, 0
     ensure result == limited(count, run(body, input, scope))
-    match countWanted(count):
+    match machine.countWanted(count):
         case Ok(wanted): return firstResults(body, input, scope, wanted)
         case Err(why): return Outcome([], Some(why))
 
@@ -1000,7 +1001,7 @@ fn limitedFirstResults(
     require left >= 0
     decreases scope.calls, size(body), 9, 0
     ensure result == cut(limited(count, run(body, input, scope)), left)
-    match countWanted(count):
+    match machine.countWanted(count):
         case Ok(wanted):
             proof:
                 cutOfCut(run(body, input, scope), wanted, left)

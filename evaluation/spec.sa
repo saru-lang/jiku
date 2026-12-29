@@ -1,8 +1,8 @@
 use filter
 use functions
+use machine
 use value
 
-const longestRange = 100_000_000
 const mostCalls = 1_000_000_000
 const deepestRuns = 1000
 
@@ -11,6 +11,10 @@ pub type Outcome(values: List[value.Value], failure: Option[value.Value]) implem
 pub type Variables = Map[string, value.Value]
 
 pub type Scope(values: Values, functions: Functions, calls: int, depth: int) implements Clone
+
+type Program(whole: filter.Filter, variables: Variables):
+    fn of(whole: filter.Filter, variables: Variables) -> Program:
+        ensure result == Program(whole, variables)
 
 type Values = Map[string, value.Value] implements Clone:
     fn of(values: Map[string, value.Value]) -> Values:
@@ -41,12 +45,158 @@ type Places(found: List[Place], failure: Option[value.Value])
 
 type Changed(whole: value.Value, dropped: List[value.Value])
 
+fn answers(program: Program, input: value.Value) -> Outcome:
+    return run(program.whole, input, scopeOf(program.variables))
+
+fn compiled(program: filter.Filter, names: List[string], known: Variables) -> Option[machine.Code]:
+    decreases size(program)
+    match program:
+        case filter.Identity: return Some(machine.Direct(machine.Same))
+        case filter.Constant(given): return Some(machine.Direct(machine.Fixed(given)))
+        case filter.Variable(name): return Some(machine.Direct(variableIn(name, names, known)))
+        case filter.Nothing: return Some(machine.Nothing)
+        case filter.Pipe(first, second):
+            return Some(
+                piped(try compiled(first, names, known), try compiled(second, names, known))
+            )
+        case filter.Comma(first, second):
+            one = Shared.new(try compiled(first, names, known))
+            return Some(machine.Both(one, Shared.new(try compiled(second, names, known))))
+        case filter.Bind(source, name, body):
+            from = try compiled(source, names, known)
+            return Some(named(from, try compiled(body, names + [name], known)))
+        case filter.Unary(function, from):
+            return Some(changed(function, try compiled(from, names, known)))
+        case filter.Binary(function, left, right):
+            one = try compiled(left, names, known)
+            return Some(combined(function, one, try compiled(right, names, known)))
+        case filter.Iterate(from):
+            return Some(machine.Each(Shared.new(try compiled(from, names, known))))
+        case filter.Slice(from, start, end):
+            whole = Shared.new(try compiled(from, names, known))
+            first = Shared.new(try compiled(start, names, known))
+            return Some(machine.Slice(whole, first, Shared.new(try compiled(end, names, known))))
+        case filter.If(condition, then, otherwise):
+            given = try compiled(condition, names, known)
+            yes = try compiled(then, names, known)
+            return Some(chosen(given, yes, try compiled(otherwise, names, known)))
+        case filter.And(left, right):
+            given = try compiled(left, names, known)
+            return Some(chosen(given, tested(try compiled(right, names, known)), truth(false)))
+        case filter.Or(left, right):
+            given = try compiled(left, names, known)
+            return Some(chosen(given, truth(true), tested(try compiled(right, names, known))))
+        case filter.Alternative(left, right):
+            one = try compiled(left, names, known)
+            return Some(preferred(one, try compiled(right, names, known)))
+        case filter.Try(body, handler):
+            one = try compiled(body, names, known)
+            return Some(attempted(one, try compiled(handler, names, known)))
+        case filter.First(body):
+            return Some(machine.Few(1, Shared.new(try compiled(body, names, known))))
+        case filter.Limit(count, body):
+            most = Shared.new(try compiled(count, names, known))
+            return Some(machine.Limit(most, Shared.new(try compiled(body, names, known))))
+        case filter.Range(from, to, step):
+            start = Shared.new(try compiled(from, names, known))
+            end = Shared.new(try compiled(to, names, known))
+            return Some(machine.Range(start, end, Shared.new(try compiled(step, names, known))))
+        case _: return None
+
+fn variableIn(name: string, names: List[string], known: Variables) -> machine.Expression:
+    decreases len(names)
+    if len(names) == 0:
+        return machine.Fixed(known.getOr(name, value.Null))
+    if names[len(names) - 1] == name:
+        return machine.Local(0)
+    match variableIn(name, names[:len(names) - 1], known):
+        case machine.Local(at): return machine.Local(at + 1)
+        case other: return other
+
+fn piped(first: machine.Code, second: machine.Code) -> machine.Code:
+    match (first, second):
+        case(machine.Direct(a), machine.Direct(b)): return machine.Direct(machine.Chained(a, b))
+        case(machine.Direct(a), _): return machine.Onto(a, Shared.new(second))
+        case _: return machine.Then(Shared.new(first), Shared.new(second))
+
+fn named(source: machine.Code, body: machine.Code) -> machine.Code:
+    match source:
+        case machine.Direct(a): return machine.Name(a, Shared.new(body))
+        case _: return machine.Let(Shared.new(source), Shared.new(body))
+
+fn changed(function: filter.Unary, from: machine.Code) -> machine.Code:
+    match from:
+        case machine.Direct(a): return machine.Direct(machine.Changed(function, a))
+        case _: return machine.Unary(function, Shared.new(from))
+
+fn combined(function: filter.Binary, left: machine.Code, right: machine.Code) -> machine.Code:
+    match (left, right):
+        case(machine.Direct(a), machine.Direct(b)):
+            return machine.Direct(machine.Combined(function, a, b))
+        case _: return machine.Binary(function, Shared.new(left), Shared.new(right))
+
+fn chosen(given: machine.Code, then: machine.Code, otherwise: machine.Code) -> machine.Code:
+    match (given, then, otherwise):
+        case(machine.Direct(a), machine.Direct(b), machine.Direct(c)):
+            return machine.Direct(machine.Chosen(a, b, c))
+        case(machine.Direct(a), _, _):
+            return machine.Test(a, Shared.new(then), Shared.new(otherwise))
+        case _:
+            return machine.Choice(Shared.new(given), Shared.new(then), Shared.new(otherwise))
+
+fn tested(from: machine.Code) -> machine.Code:
+    match from:
+        case machine.Direct(a): return machine.Direct(machine.Tested(a))
+        case _: return machine.Truth(Shared.new(from))
+
+fn truth(isTrue: bool) -> machine.Code:
+    return machine.Direct(machine.Fixed(value.Bool(isTrue)))
+
+fn preferred(left: machine.Code, right: machine.Code) -> machine.Code:
+    match (left, right):
+        case(machine.Direct(a), machine.Direct(b)): return machine.Direct(machine.Fallback(a, b))
+        case(machine.Direct(a), _): return machine.Preferred(a, Shared.new(right))
+        case _: return machine.Other(Shared.new(left), Shared.new(right))
+
+fn attempted(body: machine.Code, handler: machine.Code) -> machine.Code:
+    match body:
+        case machine.Direct(a): return machine.Tried(a, Shared.new(handler))
+        case _: return machine.Attempt(Shared.new(body), Shared.new(handler))
+
+fn bound(names: List[string], env: machine.Env, known: Variables) -> Variables:
+    decreases len(names)
+    if len(names) == 0:
+        return known
+    outer = bound(names[:len(names) - 1], machine.below(env), known)
+    return outer.put(names[len(names) - 1], machine.valueAt(env, 0))
+
+fn outcomeOf(trace: machine.Trace) -> Outcome:
+    decreases size(trace)
+    match trace:
+        case machine.Ended: return Outcome([], None)
+        case machine.Failed(why): return Outcome([], Some(why))
+        case machine.Step(rest): return outcomeOf(rest)
+        case machine.Made(given, rest): return followed(one(given), outcomeOf(rest))
+
 fn run(program: filter.Filter, input: value.Value, scope: Scope) -> Outcome:
     decreases scope.calls, size(program), 4, 0
     match turn(program, input, scope):
         case Done(found): return found
         case Next(given, now, value, here):
             return followed(Outcome(given, None), run(now, value, here))
+
+law codeGivesTheSame(
+    program: filter.Filter,
+    names: List[string],
+    known: Variables,
+    input: value.Value,
+    env: Shared[machine.Env],
+    scope: Scope
+):
+    code = compiled(program, names, known)
+    require code is Some
+    require scope.values == bound(names, env.value, known)
+    ensure outcomeOf(machine.traced(code.value, input, env)) == run(program, input, scope)
 
 fn turn(program: filter.Filter, input: value.Value, scope: Scope) -> next: Turn:
     decreases scope.calls, size(program), 3, 0
@@ -460,18 +610,9 @@ fn trimmedOf(updated: Result[Changed, value.Value]) -> Outcome:
             return outcome(functions.deletePaths(whole, value.Array(dropped)))
 
 fn limited(count: value.Value, found: Outcome) -> Outcome:
-    match countWanted(count):
+    match machine.countWanted(count):
         case Ok(wanted): return cut(found, wanted)
         case Err(why): return Outcome([], Some(why))
-
-fn countWanted(count: value.Value) -> wanted: Result[int, value.Value]:
-    ensure wanted is Ok implies wanted.value >= 0
-    size = functions.toFloat(count)
-    if size is None:
-        return Err(value.String("Invalid arguments to limit"))
-    if not size.value >= 0.0:
-        return Err(value.String("limit doesn't support negative count"))
-    return Ok(max(0, functions.whole(f64.ceil(size.value))))
 
 fn cut(found: Outcome, wanted: int) -> Outcome:
     require wanted >= 0
@@ -583,7 +724,7 @@ fn numbers(from: value.Value, to: value.Value, step: value.Value) -> Outcome:
     by = functions.toFloat(step)
     if start is None or end is None or by is None:
         return outcome(functions.failure("Range bounds must be numeric"))
-    return rangeFrom(start.value, end.value, by.value, longestRange)
+    return rangeFrom(start.value, end.value, by.value, machine.longestRange)
 
 fn rangeFrom(at: f64, end: f64, by: f64, left: int) -> Outcome:
     decreases left

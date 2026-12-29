@@ -1,3 +1,4 @@
+use evaluation
 use filter
 use std::errors
 use std::fs
@@ -106,7 +107,7 @@ fn execute(options: Options, filterText: bytes, move input: Input) -> int:
             return 3
         case Ok(program): return writeResults(withClock(options, filterText), program, input)
 
-fn writeResults(options: Options, program: filter.Filter, move input: Input) -> int:
+fn writeResults(options: Options, move program: filter.Filter, move input: Input) -> int:
     hasError = input.hasError
     mut given = input
     mut text: bytes = given.text.replace("")
@@ -121,7 +122,8 @@ fn writeResults(options: Options, program: filter.Filter, move input: Input) -> 
         _ = os.stderr().write("jiku: error: the input is too long\n")
         return 2
     mut out = buffered.Writer.new(os.stdout())
-    match answerAll(program, options, text, mut out):
+    ready = evaluation.Program.of(program, options.variables.clone())
+    match answerAll(ready, options, text, mut out):
         case Err(why): return wroteNothing(why)
         case Ok(ending):
             match out.flush():
