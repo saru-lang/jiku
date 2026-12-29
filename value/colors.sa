@@ -60,8 +60,6 @@ fn appendItemsPainted(
         return
     mut i = 0
     while i < n:
-        invariant i <= n and i <= len(items)
-        invariant out == old(out) + itemsPainted(items, i, style, colors, start)
         decreases n - i
         proof:
             itemsPaintedStep(items, i, style, colors, start)
@@ -95,8 +93,6 @@ fn appendNamesPainted(
         return
     mut i = 0
     while i < n:
-        invariant i <= n and i <= len(names)
-        invariant out == old(out) + namesPainted(members, names, i, style, colors, start)
         decreases n - i
         last = members.get(names[i])
         if last is None:

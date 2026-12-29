@@ -65,13 +65,16 @@ impl implodedFirst(items: List[value.Value], n: int) -> Result[value.Value, valu
         mut text = char.fromValid(0xfffd).text()
         if found is Some:
             text = found.value.text()
+        proof:
+            assert implodedFirst(items, i + 1) == plus(value.String(out), value.String(text))
+            assert implodedFirst(items, i + 1) == Ok(value.String(out + text))
         out.append(text)
     return Ok(value.String(out))
 
 lemma implodedFirstFails(items: List[value.Value], n: int, i: int):
     require 0 <= i and i < n and n <= len(items)
     require toFloat(items[i]) is None
-    require all(toFloat(items[k]) is Some for k in range(i))
+    require implodedFirst(items, i) is Ok
     ensure implodedFirst(items, n)
         == failure(
             described(items[i]) + " can't be imploded, unicode codepoint needs to be numeric"
@@ -79,17 +82,6 @@ lemma implodedFirstFails(items: List[value.Value], n: int, i: int):
     decreases n - i
     if i + 1 < n:
         implodedFirstFails(items, n - 1, i)
-    else:
-        implodedFirstWorks(items, i)
-
-lemma implodedFirstWorks(items: List[value.Value], k: int):
-    require 0 <= k and k <= len(items)
-    require all(toFloat(items[j]) is Some for j in range(k))
-    ensure implodedFirst(items, k) is Ok
-    ensure implodedFirst(items, k).value is value.String
-    decreases k
-    if k > 0:
-        implodedFirstWorks(items, k - 1)
 
 impl join(given: value.Value, by: value.Value) -> Result[value.Value, value.Value]:
     items = try valuesOf(given)
@@ -108,7 +100,6 @@ impl joinedFirst(
     match first:
         case value.String(text):
             out.append(text.clone())
-            assert joinedFirst(items, by, 1) == Ok(value.String(out))
         case _:
             if n > 1:
                 proof:
@@ -116,8 +107,6 @@ impl joinedFirst(
             return plus(value.String(""), first)
     mut i = 1
     while i < n:
-        invariant i <= n
-        invariant 1 <= i and joinedFirst(items, by, i) == Ok(value.String(out))
         decreases n - i
         word = wordOf(items[i])
         match word:
@@ -128,20 +117,16 @@ impl joinedFirst(
                             assert plus(value.String(out), by) == Ok(value.String(f"{out}{gap}"))
                             assert joinedFirst(items, by, i + 1)
                                 == plus(value.String(f"{out}{gap}"), word)
-                            grown = f"{out}{gap}{text}"
                             assert joinedFirst(items, by, i + 1)
                                 == Ok(value.String(f"{out}{gap}{text}"))
                         out.append(gap.clone())
                         out.append(text.clone())
-                        assert out == grown
                     case value.Null:
                         proof:
                             assert plus(value.String(out), by) == Ok(value.String(out))
                             assert joinedFirst(items, by, i + 1) == plus(value.String(out), word)
-                            grown = f"{out}{text}"
                             assert joinedFirst(items, by, i + 1) == Ok(value.String(f"{out}{text}"))
                         out.append(text.clone())
-                        assert out == grown
                     case _: return joinedStepFrom(items, by, n, i, out, word)
             case _: return joinedStepFrom(items, by, n, i, out, word)
         i += 1
@@ -191,8 +176,7 @@ lemma joinedFirstFailsAt(items: List[value.Value], by: value.Value, i: int, out:
             plusOfStringOk(value.String(out.clone()), by)
             wordOfIsNeverNull(items[i])
             plusOfStringAndOther(grown, wordOf(items[i]))
-        case Err(_):
-            plusOfStringErr(value.String(out.clone()), by)
+        case Err(_): pass
 
 lemma plusOfStringOk(a: value.Value, b: value.Value):
     require a is value.String and plus(a, b) is Ok
@@ -201,11 +185,6 @@ lemma plusOfStringOk(a: value.Value, b: value.Value):
 
 lemma wordOfIsNeverNull(given: value.Value):
     ensure not wordOf(given) is value.Null
-    pass
-
-lemma plusOfStringErr(a: value.Value, b: value.Value):
-    require a is value.String and plus(a, b) is Err
-    ensure not b is value.String and not b is value.Null
     pass
 
 impl wordOf(given: value.Value) -> value.Value:
@@ -269,7 +248,6 @@ impl trimSuffix(given: value.Value, part: value.Value) -> Result[value.Value, va
 
 impl joined(cs: List[char]) -> string:
     mut out: string = ""
-    for i, c in cs:
-        invariant out == joined(cs[:i])
+    for c in cs:
         out.append(c.text())
     return out

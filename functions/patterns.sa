@@ -111,8 +111,6 @@ impl matches(given: value.Value, sought: value.Value) -> Result[value.Value, val
     mut base = 0
     for i, one in found:
         invariant out == [matchShown(search.text, found[j], names) for j in range(i)]
-        invariant 0 <= cut and cut <= len(search.text.bytes)
-        invariant base == charactersTo(search.text.bytes, cut)
         span = spanOf(one, 0)
         startAt = countedFrom(search.text.bytes, cut, base, span.start)
         endAt = countedFrom(search.text.bytes, cut, base, span.end)
@@ -146,13 +144,17 @@ fn matchShownAt(
     ensure result == matchShown(text, found, names)
     span = spanOf(found, 0)
     groups = capturesShown(text, found, names, span.start, startAt)
-    mut members: Map[string, value.Value] = Map.new()
-    members.put("offset", numberOf(startAt))
-    members.put("length", numberOf(endAt - startAt))
-    members.put("string", value.String(partOf(text, span)))
-    members.put("captures", value.Array(value.Items.of(groups)))
     assert endAt - startAt == charactersIn(text.bytes, span)
-    return value.Object(value.Members.of(members))
+    return objectOfFour(
+        "offset",
+        numberOf(startAt),
+        "length",
+        numberOf(endAt - startAt),
+        "string",
+        value.String(partOf(text, span)),
+        "captures",
+        value.Array(value.Items.of(groups))
+    )
 
 fn capturesShown(
     text: string, found: regex.Match, names: List[string], start: int, before: int
@@ -172,12 +174,16 @@ fn captureShownAt(
     ensure result == captureShown(text, found, names, group)
     name = nameShown(names, group)
     if group < 0 or group >= len(found.groups) or found.groups[group] is None:
-        mut missing: Map[string, value.Value] = Map.new()
-        missing.put("offset", value.Number(-1.0))
-        missing.put("string", value.Null)
-        missing.put("length", value.Number(0.0))
-        missing.put("name", name)
-        return value.Object(value.Members.of(missing))
+        return objectOfFour(
+            "offset",
+            value.Number(-1.0),
+            "string",
+            value.Null,
+            "length",
+            value.Number(0.0),
+            "name",
+            name
+        )
     span = found.groups[group].value
     middle = start if 0 <= start <= len(text.bytes) else 0
     counted = before if 0 <= start <= len(text.bytes) else 0
@@ -185,15 +191,30 @@ fn captureShownAt(
     offset = numberOf(startAt)
     length = numberOf(countedFrom(text.bytes, middle, counted, span.end) - startAt)
     part = value.String(partOf(text, span))
-    mut members: Map[string, value.Value] = Map.new()
-    members.put("offset", offset)
+    assert length == numberOf(charactersIn(text.bytes, span))
     if span.start >= span.end:
-        members.put("string", part)
-        members.put("length", length)
-    else:
-        members.put("length", length)
-        members.put("string", part)
-    members.put("name", name)
+        return objectOfFour("offset", offset, "string", part, "length", length, "name", name)
+    return objectOfFour("offset", offset, "length", length, "string", part, "name", name)
+
+fn objectOfFour(
+    first: string,
+    move one: value.Value,
+    second: string,
+    move two: value.Value,
+    third: string,
+    move three: value.Value,
+    fourth: string,
+    move four: value.Value
+) -> value.Value:
+    require first != second and first != third and first != fourth
+    require second != third and second != fourth and third != fourth
+    pair = [Map.Entry(first, one), Map.Entry(second, two)]
+    ensure result == value.Object(pair + [Map.Entry(third, three), Map.Entry(fourth, four)])
+    mut members: Map[string, value.Value] = Map.new()
+    members.put(first, one)
+    members.put(second, two)
+    members.put(third, three)
+    members.put(fourth, four)
     return value.Object(value.Members.of(members))
 
 impl charactersTo(s: bytes, end: int) -> int:
@@ -253,6 +274,15 @@ impl pieces(given: value.Value, sought: value.Value) -> Result[value.Value, valu
     found = matchesOf(search)
     mut gaps = [value.String(gapAhead(search.text, found, i)) for i in range(len(found))]
     gaps.push(value.String(rest(search.text, found)))
+    proof:
+        places = matchesOf(search)
+        assert pieces(given, sought)
+            == Ok(
+                value.Array(
+                    [value.String(gapAhead(search.text, places, i)) for i in range(len(places))]
+                        + [value.String(rest(search.text, places))]
+                )
+            )
     return Ok(value.Array(value.Items.of(gaps)))
 
 impl edits(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:

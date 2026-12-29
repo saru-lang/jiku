@@ -23,6 +23,9 @@ impl keys(given: value.Value, areSorted: bool) -> Result[value.Value, value.Valu
             for i, name, _ in found:
                 invariant out == [value.String(found[j].key) for j in range(i)]
                 out.push(value.String(name.clone()))
+            proof:
+                names = [m.key for m in found]
+                assert out == [value.String(name) for name in names]
             return Ok(value.Array(value.Items.of(out)))
         case _: return failure(described(given) + " has no keys")
 
@@ -53,13 +56,13 @@ impl index(given: value.Value, key: value.Value) -> Result[value.Value, value.Va
             match key:
                 case value.Number(_) | value.Literal(_):
                     return Ok(itemAt(items.list(), wholeOf(key)))
-                case value.Object(bounds): return sliced(given, bounds.map())
+                case value.Object(_): return sliced(given, key)
                 case value.Array(part):
                     return Ok(value.Array(value.Items.of(startsOf(items.list(), part.list()))))
                 case _: return indexFailure(given, key)
         case value.String(_):
             match key:
-                case value.Object(bounds): return sliced(given, bounds.map())
+                case value.Object(_): return sliced(given, key)
                 case _: return indexFailure(given, key)
         case _: return indexFailure(given, key)
 
@@ -67,7 +70,10 @@ fn indexFailure(given: value.Value, key: value.Value) -> Result[value.Value, val
     ensure result == failure("Cannot index " + typeName(given) + " with " + described(key))
     return failure("Cannot index " + typeName(given) + " with " + described(key))
 
-fn sliced(given: value.Value, bounds: Map[string, value.Value]) -> Result[value.Value, value.Value]:
+fn sliced(given: value.Value, key: value.Value) -> Result[value.Value, value.Value]:
+    require (given is value.Array or given is value.String) and key is value.Object
+    ensure result == index(given, key)
+    bounds = key.members.map()
     if not hasBounds(bounds):
         return failure("Array/string slice indices must be integers")
     missing = value.Null
@@ -185,7 +191,6 @@ impl flat(items: List[value.Value], n: int, depth: int) -> List[value.Value]:
         return []
     mut out: List[value.Value] = []
     for i in range(n):
-        invariant out == flat(items, i, depth)
         proof:
             flatStep(items, i, depth)
         flattenInto(mut out, items[i], depth)
