@@ -102,7 +102,6 @@ impl shownFrom(moment: time.Moment, zone: string, layout: bytes, at: int) -> byt
     mut out: bytes = ""
     mut i = at
     while 0 <= i and i < len(layout):
-        invariant out + shownFrom(moment, zone, layout, i) == shownFrom(moment, zone, layout, at)
         decreases len(layout) - i
         if layout[i] != '%' or i + 1 >= len(layout):
             proof:
@@ -227,7 +226,6 @@ lemma readFromPiece(s: bytes, layout: bytes, i: int, before: Reading, next: Read
 impl afterBlanks(s: bytes, at: int) -> end: int:
     mut i = at
     while i >= 0 and i < len(s) and isBlank(s[i]):
-        invariant afterBlanks(s, i) == afterBlanks(s, at)
         decreases len(s) - i
         proof:
             afterBlanksStep(s, i)
@@ -243,7 +241,6 @@ impl digitsEnd(s: bytes, at: int, width: int) -> end: int:
     mut i = at
     mut left = width
     while left > 0 and i >= 0 and i < len(s) and '0' <= s[i] <= '9':
-        invariant digitsEnd(s, i, left) == digitsEnd(s, at, width)
         decreases left
         proof:
             digitsEndStep(s, i, left)
@@ -264,7 +261,6 @@ impl hasWord(s: bytes, at: int, word: string) -> bool:
 impl wordEnd(s: bytes, at: int) -> end: int:
     mut i = at
     while i >= 0 and i < len(s) and not isBlank(s[i]):
-        invariant wordEnd(s, i) == wordEnd(s, at)
         decreases len(s) - i
         proof:
             wordEndStep(s, i)

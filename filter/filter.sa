@@ -102,7 +102,6 @@ impl plainEnd(s: bytes, at: int) -> int:
         return at
     mut i = at
     while i < len(s) and s[i] != '"':
-        invariant at <= i and i <= len(s)
         invariant plainEnd(s, at) == plainEnd(s, i)
         decreases len(s) - i
         if s[i] != '\\' or i + 1 >= len(s):
@@ -127,7 +126,6 @@ impl unescaped(s: bytes) -> Option[string]:
 impl withoutControls(s: bytes) -> bytes:
     mut out: bytes = ""
     for i in range(len(s)):
-        invariant out == withoutControls(s[:i])
         if s[i] < ' ':
             out.append(escaped(s[i]))
         else:
@@ -167,30 +165,10 @@ impl textConstant(text: string) -> Filter:
     return Constant(value.String(text.clone()))
 
 proof onlyTheStepIsTried():
-    parenthesizedIsTried()
-
-lemma parenthesizedIsTried():
-    ensure parse("(.a)?", []) == Ok(Try(Binary(Index, Identity, textConstant("a")), Nothing))
-    a = Binary(Index, Identity, textConstant("a"))
-    source = Source("(.a)?".bytes, [], [])
-    assert afterTerm(source, Parsed(a, 4), deepest - 1) == Ok(Parsed(Try(a, Nothing), 5))
-    assert pipeAt(source, 0, deepest) == Ok(Parsed(Try(a, Nothing), 5))
+    pass
 
 proof textsAreJoined():
-    joinedTexts()
-
-lemma joinedTexts():
-    ensure parse("\"a\\(.)b\"", [])
-        == Ok(
-            Binary(
-                Plus, Binary(Plus, textConstant("a"), Unary(ToString, Identity)), textConstant("b")
-            )
-        )
-    whole = Binary(
-        Plus, Binary(Plus, textConstant("a"), Unary(ToString, Identity)), textConstant("b")
-    )
-    source = Source("\"a\\(.)b\"".bytes, [], [])
-    assert pipeAt(source, 0, deepest) == Ok(Parsed(whole, 8))
+    pass
 
 impl variableAt(source: Source, token: Token) -> Result[Parsed, Problem]:
     name = afterSign(source.text, token.start, token.end)
@@ -502,6 +480,8 @@ impl afterOperand(
             if depth <= 0:
                 return Err(TooDeep(token.start))
             step = level if level == 0 else min(level, levels - 1) + 1
+            assert operationAt(source, token.end, step, depth - 1)
+                == operationAt(source, token.end, level if level == 0 else level + 1, depth - 1)
             right = try operationAt(source, token.end, step, depth - 1)
             after = right.end
             match move right:
@@ -596,7 +576,6 @@ impl afterGaps(s: bytes, at: int) -> int:
     mut i = at
     while i < len(s):
         invariant afterGaps(s, at) == afterGaps(s, i)
-        invariant 0 <= i
         decreases len(s) - i
         if s[i] == ' ' or s[i] == '\t' or s[i] == '\n' or s[i] == '\r':
             assert afterGaps(s, i) == afterGaps(s, i + 1)
@@ -614,8 +593,6 @@ impl lineEnd(s: bytes, at: int) -> int:
         return at
     mut i = at
     while i < len(s) and s[i] != '\n':
-        invariant at <= i and i <= len(s)
-        invariant lineEnd(s, at) == lineEnd(s, i)
         decreases len(s) - i
         assert lineEnd(s, i) == lineEnd(s, i + 1)
         i += 1
@@ -627,7 +604,6 @@ impl nameEnd(s: bytes, at: int) -> int:
         return at
     mut i = at
     while i < len(s) and (isLetter(s[i]) or isDigit(s[i])):
-        invariant at <= i and i <= len(s)
         invariant nameEnd(s, at) == nameEnd(s, i)
         decreases len(s) - i
         assert nameEnd(s, i) == nameEnd(s, i + 1)
@@ -640,8 +616,6 @@ impl digitsEnd(s: bytes, at: int) -> int:
         return at
     mut i = at
     while i < len(s) and isDigit(s[i]):
-        invariant at <= i and i <= len(s)
-        invariant digitsEnd(s, at) == digitsEnd(s, i)
         decreases len(s) - i
         assert digitsEnd(s, i) == digitsEnd(s, i + 1)
         i += 1

@@ -166,7 +166,7 @@ fn appendHexadecimal(mut out: bytes, n: int, places: int):
 lemma digitIsHexadecimalDigit(d: int):
     require 0 <= d and d < 16
     ensure digitOf(d) == "0123456789abcdef"[d]
-    pass
+    assert all(digitOf(i) == "0123456789abcdef"[i] for i in range(16))
 
 fn appendQuotedBytes(mut out: bytes, s: bytes):
     ensure out == old(out) + quotedFrom(s, 0, false)
@@ -196,8 +196,6 @@ fn appendItems(mut out: bytes, items: List[Value], n: int, style: Style, start: 
         return
     mut i = 0
     while i < n:
-        invariant i <= n and i <= len(items)
-        invariant out == old(out) + itemsWritten(items, i, style, start)
         decreases n - i
         proof:
             itemsWrittenStep(items, i, style, start)
@@ -224,12 +222,9 @@ fn appendMembers(mut out: bytes, members: Map[string, Value], n: int, style: Sty
     entries = members.entries()
     mut i = 0
     while i < n:
-        invariant i <= n and i <= len(members)
-        invariant out == old(out) + membersWritten(members, i, style, start)
         decreases n - i
         proof:
             membersWrittenStep(members, i, style, start)
-            assert entries[i] == members[i]
         if i > 0:
             out.append(",")
         out.append(start)
@@ -264,40 +259,13 @@ impl namesWritten(
     mut out: bytes = []
     mut i = 0
     while i < n:
-        invariant i <= n and i <= len(names)
-        invariant out == namesWritten(members, names, i, style, start)
         decreases n - i
         last = members.get(names[i])
         if last is Some:
-            proof:
-                namesWrittenSome(members, names, i, style, start)
             out.append(memberWritten(names[i], i + 1, style, start))
             out.append(written(last.value, style, start))
-        else:
-            proof:
-                namesWrittenNone(members, names, i, style, start)
         i += 1
     return out
-
-lemma namesWrittenSome(
-    members: Map[string, Value], names: List[string], i: int, style: Style, start: bytes
-):
-    require 0 <= i and i < len(names)
-    require members.get(names[i]) is Some
-    ensure namesWritten(members, names, i + 1, style, start)
-        == namesWritten(members, names, i, style, start)
-            + memberWritten(names[i], i + 1, style, start)
-            + written(members.get(names[i]).value, style, start)
-    pass
-
-lemma namesWrittenNone(
-    members: Map[string, Value], names: List[string], i: int, style: Style, start: bytes
-):
-    require 0 <= i and i < len(names)
-    require members.get(names[i]) is None
-    ensure namesWritten(members, names, i + 1, style, start)
-        == namesWritten(members, names, i, style, start)
-    pass
 
 impl memberWritten(name: string, n: int, style: Style, start: bytes) -> bytes:
     mut out: bytes = []

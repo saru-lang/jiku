@@ -51,8 +51,6 @@ pub impl next(s: bytes, at: int) -> n: Next:
 impl spacesEnd(s: bytes, at: int) -> end: int:
     mut i = at
     while i < len(s) and isSpace(s[i]):
-        invariant at <= i and i <= len(s)
-        invariant spacesEnd(s, at) == spacesEnd(s, i)
         decreases len(s) - i
         proof:
             assert spacesEnd(s, i) == spacesEnd(s, i + 1)
@@ -64,8 +62,6 @@ impl spacesEnd(s: bytes, at: int) -> end: int:
 impl wordEnd(s: bytes, at: int) -> end: int:
     mut i = at
     while i < len(s) and not isSpace(s[i]) and not s[i] in punctuation:
-        invariant at <= i and i <= len(s)
-        invariant wordEnd(s, at) == wordEnd(s, i)
         decreases len(s) - i
         proof:
             assert wordEnd(s, i) == wordEnd(s, i + 1)

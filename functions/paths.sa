@@ -31,9 +31,6 @@ impl keysOfFirst(paths: List[value.Value], n: int) -> Result[List[List[value.Val
     mut out: List[List[value.Value]] = []
     mut i = 0
     while i < n:
-        invariant 0 <= i and i <= n
-        invariant all(paths[j] is value.Array for j in range(i))
-        invariant keysOfFirst(paths, i) == Ok(out)
         decreases n - i
         match paths[i]:
             case value.Array(keys): out.push(keys.list().clone())
@@ -47,21 +44,12 @@ impl keysOfFirst(paths: List[value.Value], n: int) -> Result[List[List[value.Val
 
 lemma keysOfFirstBad(paths: List[value.Value], n: int, i: int):
     require 0 <= i and i < n and n <= len(paths)
-    require all(paths[j] is value.Array for j in range(i))
-    require not (paths[i] is value.Array)
+    require keysOfFirst(paths, i) is Ok and not paths[i] is value.Array
     ensure keysOfFirst(paths, n)
         == Err(value.String("Path must be specified as array, not " + typeName(paths[i])))
     decreases n - i
     if n > i + 1:
         keysOfFirstBad(paths, n - 1, i)
-    if n == i + 1:
-        keysOfFirstGood(paths, i)
-
-lemma keysOfFirstGood(paths: List[value.Value], n: int):
-    require 0 <= n and n <= len(paths)
-    require all(paths[j] is value.Array for j in range(n))
-    ensure keysOfFirst(paths, n) == Ok([keysAt(paths[j]) for j in range(n)])
-    decreases n
 
 impl withoutPaths(
     move given: value.Value, paths: List[List[value.Value]], depth: int, left: int
@@ -113,8 +101,6 @@ impl groupEnd(paths: List[List[value.Value]], n: int, depth: int) -> int:
         return n
     mut end = n
     while end < len(paths) and sameKey(paths[end - 1], paths[end], depth):
-        invariant n <= end and end <= len(paths)
-        invariant groupEnd(paths, n, depth) == groupEnd(paths, end, depth)
         decreases len(paths) - end
         assert groupEnd(paths, end, depth) == groupEnd(paths, end + 1, depth)
         end += 1
@@ -193,8 +179,6 @@ fn markAll(mut marks: List[bool], keys: List[value.Value], count: int):
     ensure marks == [any(isPlaceOf(k, i, count) for k in keys) for i in range(count)]
     mut j = 0
     while j < len(keys):
-        invariant 0 <= j and j <= len(keys)
-        invariant len(marks) == count
         invariant all(
             marks[i] == any(isPlaceOf(keys[at], i, count) for at in range(j)) for i in range(count)
         )
@@ -257,8 +241,6 @@ impl longest(paths: List[List[value.Value]], n: int) -> int:
     mut best = 0
     mut i = 0
     while i < n:
-        invariant 0 <= i and i <= n
-        invariant longest(paths, i) == best
         decreases n - i
         proof:
             assert longest(paths, i + 1) == max(longest(paths, i), len(paths[i]))
@@ -291,7 +273,7 @@ impl withPart(
             match move given:
                 case value.Null:
                     return Ok(
-                        value.Object(value.Members.of(putMember(Map.new(), name.clone(), part)))
+                        value.Object(value.Members.of(Map.from([Map.Entry(name.clone(), part)])))
                     )
                 case value.Object(members):
                     return Ok(
@@ -347,11 +329,8 @@ impl withItem(
         _ = out[at].replace(part)
         return Ok(value.Array(value.Items.of(out)))
     count = at - len(items)
-    proof:
-        was = items
     mut out = items
-    for j in range(count):
-        invariant out == was + [value.Null for _ in range(j)]
+    for _ in range(count):
         out.push(value.Null)
     out.push(part)
     return Ok(value.Array(value.Items.of(out)))
@@ -386,9 +365,10 @@ fn openedAt(move given: value.Value, keys: List[value.Value], i: int) -> Opened:
 
 fn openedMember(move members: Map[string, value.Value], keys: List[value.Value], i: int) -> Opened:
     require 0 <= i < len(keys)
-    require isThere(value.Object(members), keys, i)
-    ensure valueAt(value.Object(members), keys, i) == Ok(result.part)
-    ensure result.whole == withHole(value.Object(members), keys, i)
+    given = value.Object(members)
+    require isThere(given, keys, i)
+    ensure valueAt(given, keys, i) == Ok(result.part)
+    ensure result.whole == withHole(given, keys, i)
     decreases len(keys) - i, 0
     proof:
         was = members
@@ -415,9 +395,10 @@ fn openedMember(move members: Map[string, value.Value], keys: List[value.Value],
 
 fn openedItem(move items: List[value.Value], keys: List[value.Value], i: int) -> Opened:
     require 0 <= i < len(keys)
-    require isThere(value.Array(items), keys, i)
-    ensure valueAt(value.Array(items), keys, i) == Ok(result.part)
-    ensure result.whole == withHole(value.Array(items), keys, i)
+    given = value.Array(items)
+    require isThere(given, keys, i)
+    ensure valueAt(given, keys, i) == Ok(result.part)
+    ensure result.whole == withHole(given, keys, i)
     decreases len(keys) - i, 0
     proof:
         was = items
@@ -467,15 +448,13 @@ lemma holeTakesInMember(
     new: value.Value
 ):
     require 0 <= i < len(keys) and keys[i] == value.String(name)
-    require isThere(value.Object(members), keys, i)
-    ensure withValueAt(withHole(value.Object(members), keys, i), keys, i, new)
-        == withValueAt(value.Object(members), keys, i, new)
+    given = value.Object(members)
+    require isThere(given, keys, i)
+    ensure withValueAt(withHole(given, keys, i), keys, i, new) == withValueAt(given, keys, i, new)
     decreases len(keys) - i, 0
     part = members.getOr(name, value.Null)
     hole = withHole(part, keys, i + 1)
     holeTakes(part, keys, i + 1, new)
-    opened = members.put(name, hole)
-    assert withHole(value.Object(members), keys, i) == value.Object(opened)
     indexOfPut(members, name, hole)
     assert index(value.Object(members), keys[i]) == Ok(part)
     made = withValueAt(part, keys, i + 1, new)
@@ -495,9 +474,9 @@ lemma putTwice(
 
 lemma holeTakesInItem(items: List[value.Value], keys: List[value.Value], i: int, new: value.Value):
     require 0 <= i < len(keys) and (keys[i] is value.Number or keys[i] is value.Literal)
-    require isThere(value.Array(items), keys, i)
-    ensure withValueAt(withHole(value.Array(items), keys, i), keys, i, new)
-        == withValueAt(value.Array(items), keys, i, new)
+    given = value.Array(items)
+    require isThere(given, keys, i)
+    ensure withValueAt(withHole(given, keys, i), keys, i, new) == withValueAt(given, keys, i, new)
     decreases len(keys) - i, 0
     at = placeOf(items, keys[i])
     hole = withHole(items[at], keys, i + 1)
@@ -513,22 +492,18 @@ lemma holeTakesInItem(items: List[value.Value], keys: List[value.Value], i: int,
 
 lemma indexOfHole(items: List[value.Value], key: value.Value, hole: value.Value):
     require key is value.Number or key is value.Literal
-    require 0 <= placeOf(items, key) < len(items)
-    ensure index(
-        value.Array(items[:placeOf(items, key)] + [hole] + items[placeOf(items, key) + 1:]), key
-    )
-        == Ok(hole)
+    at = placeOf(items, key)
+    require 0 <= at < len(items)
+    ensure index(value.Array(items[:at] + [hole] + items[at + 1:]), key) == Ok(hole)
     pass
 
 lemma stepInto(
     given: value.Value, keys: List[value.Value], i: int, part: value.Value, new: value.Value
 ):
     require 0 <= i < len(keys) and index(given, keys[i]) == Ok(part)
-    ensure withValueAt(part, keys, i + 1, new) is Ok
-        implies withValueAt(given, keys, i, new)
-            == withPart(given, keys[i], withValueAt(part, keys, i + 1, new).value)
-    ensure withValueAt(part, keys, i + 1, new) is Err
-        implies withValueAt(given, keys, i, new) == withValueAt(part, keys, i + 1, new)
+    made = withValueAt(part, keys, i + 1, new)
+    whole = withValueAt(given, keys, i, new)
+    ensure whole == (withPart(given, keys[i], made.value) if made is Ok else made)
     pass
 
 lemma partInArray(items: List[value.Value], key: value.Value, at: int, part: value.Value):
@@ -537,8 +512,7 @@ lemma partInArray(items: List[value.Value], key: value.Value, at: int, part: val
     require 0 <= at and at < len(items) and at <= largestPlace
     ensure withPart(value.Array(items), key, part)
         == Ok(value.Array(items[:at] + [part] + items[at + 1:]))
-    assert withItem(items, wholeOf(key), part)
-        == Ok(value.Array(items[:at] + [part] + items[at + 1:]))
+    pass
 
 proof whatWasThereIsTheOpenedPart(given: value.Value, path: value.Value):
     thereIsAPart(given, path.items, 0)
@@ -589,6 +563,9 @@ impl withValueAt(
                 if 0 <= at and at < len(items.list()) and at <= largestPlace:
                     proof:
                         was = items
+                        assert original == value.Array(was)
+                        assert itemAt(was, wholeOf(keys[i])) == was[at]
+                        assert index(value.Array(was), keys[i]) == Ok(was[at])
                     mut out = items.taken()
                     part = out[at].replace(value.Null)
                     inner = try withValueAt(part, keys, i + 1, new)
@@ -596,10 +573,7 @@ impl withValueAt(
                         kept = inner
                     _ = out[at].replace(inner)
                     proof:
-                        assert itemAt(was, wholeOf(keys[i])) == was[at]
-                        assert index(value.Array(was), keys[i]) == Ok(was[at])
                         partInArray(was, keys[i], at, kept)
-                        assert original == value.Array(was)
                         assert withValueAt(original, keys, i, new) == Ok(value.Array(out))
                     return Ok(value.Array(value.Items.of(out)))
             whole = value.Array(value.Items.of(items.taken()))
@@ -636,9 +610,10 @@ fn withMemberChanged(
         case value.String(name):
             place = members.index(name)
             if place is Some:
+                at = place.value
                 proof:
                     was = members
-                at = place.value
+                    assert index(value.Object(was), keys[i]) == Ok(was[at].value)
                 mut out = members
                 part = out.entries()[at].value.clone()
                 out.setValue(at, value.Null)
@@ -647,7 +622,6 @@ fn withMemberChanged(
                     kept = inner
                 out.setValue(at, inner)
                 proof:
-                    assert index(value.Object(was), keys[i]) == Ok(was[at].value)
                     assert out == was.put(name, kept)
                     assert withPart(value.Object(was), keys[i], kept) == Ok(value.Object(out))
                 return Ok(value.Object(value.Members.of(out)))

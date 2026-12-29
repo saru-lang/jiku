@@ -111,8 +111,6 @@ fn sumArraysFrom(items: List[value.Value], n: int, start: int) -> Result[value.V
         case _: pass
     mut i = start + 1
     while i < n:
-        invariant i <= n
-        invariant start < i and sumOfFirst(items, i) == Ok(value.Array(collected))
         decreases n - i
         assert sumOfFirst(items, i + 1) == plus(value.Array(collected), items[i])
         match items[i]:
@@ -158,8 +156,6 @@ fn sumTextsFrom(items: List[value.Value], n: int, start: int) -> Result[value.Va
         case _: pass
     mut i = start + 1
     while i < n:
-        invariant i <= n
-        invariant start < i and sumOfFirst(items, i) == Ok(value.String(collected))
         decreases n - i
         assert sumOfFirst(items, i + 1) == plus(value.String(collected), items[i])
         match items[i]:
@@ -191,7 +187,6 @@ fn sumObjectsFrom(items: List[value.Value], n: int, start: int) -> Result[value.
     mut total = items[start].clone()
     mut i = start + 1
     while i < n:
-        invariant start < i and i <= n
         invariant sumOfFirst(items, i) == Ok(total)
         decreases n - i
         match items[i]:
@@ -200,8 +195,6 @@ fn sumObjectsFrom(items: List[value.Value], n: int, start: int) -> Result[value.
                 step = plus(total.clone(), items[i])
                 match step:
                     case Ok(grown):
-                        proof:
-                            sumOfFirstStepOk(items, i, total, grown)
                         total = grown.clone()
                     case Err(_):
                         proof:
@@ -212,18 +205,12 @@ fn sumObjectsFrom(items: List[value.Value], n: int, start: int) -> Result[value.
         i += 1
     return Ok(total)
 
-lemma sumOfFirstStepOk(items: List[value.Value], i: int, total: value.Value, grown: value.Value):
-    require 0 <= i and i < len(items)
-    require sumOfFirst(items, i) == Ok(total)
-    require plus(total, items[i]) == Ok(grown)
-    ensure sumOfFirst(items, i + 1) == Ok(grown)
-    pass
-
 lemma sumOfFirstStepErr(items: List[value.Value], i: int, total: value.Value):
     require 0 <= i and i < len(items)
     require sumOfFirst(items, i) == Ok(total)
-    require plus(total, items[i]) is Err
-    ensure sumOfFirst(items, i + 1) == plus(total, items[i])
+    grown = plus(total, items[i])
+    require grown is Err
+    ensure sumOfFirst(items, i + 1) == grown
     pass
 
 fn sumRestFrom(items: List[value.Value], n: int, start: int) -> Result[value.Value, value.Value]:
@@ -251,6 +238,13 @@ fn sumRestFrom(items: List[value.Value], n: int, start: int) -> Result[value.Val
                 return plus(total.clone(), items[i])
         i += 1
     return Ok(total)
+
+lemma sumOfFirstStepOk(items: List[value.Value], i: int, total: value.Value, grown: value.Value):
+    require 0 <= i and i < len(items)
+    require sumOfFirst(items, i) == Ok(total)
+    require plus(total, items[i]) == Ok(grown)
+    ensure sumOfFirst(items, i + 1) == Ok(grown)
+    pass
 
 pub impl plus(move a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
     match move a:

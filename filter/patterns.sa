@@ -36,8 +36,7 @@ impl lastFirst(parts: List[Pattern]) -> List[Pattern]:
 
 impl stepsOf(parts: List[Pattern]) -> List[Step]:
     mut out: List[Step] = []
-    for i, part in parts:
-        invariant out == stepsOf(parts[:i])
+    for part in parts:
         out.append(part.steps)
     return out
 
@@ -106,15 +105,13 @@ fn afterSign(s: bytes, at: int, end: int) -> string:
 impl knowing(source: Source, choices: List[Pattern]) -> Source:
     names = namesOf(choices)
     mut variables = source.variables.clone()
-    for i, step in names:
-        invariant variables == source.variables + [s.name for s in names[:i]]
+    for step in names:
         variables.push(step.name.clone())
     return Source(source.text.clone(), variables, source.functions.clone())
 
 impl namesOf(choices: List[Pattern]) -> List[Step]:
     mut out: List[Step] = []
-    for i, pattern in choices:
-        invariant out == namesOf(choices[:i])
+    for pattern in choices:
         out.append(pattern.names)
     return out
 

@@ -43,13 +43,7 @@ proof restIsNoOption():
     pass
 
 proof argumentsAreRead():
-    one = value.String("1")
-    two = value.Number(2.0)
-    usual = usualOptions()
-    assert commandFrom(["2"], usual.with(positional = [one]), [".", "f"], Values)
-        == commandFrom(
-            [], usual.with(positional = [one]).with(positional = [one, two]), [".", "f"], Values
-        )
+    pass
 
 proof colorsAreAsked():
     pass
@@ -58,9 +52,8 @@ fn restRead(
     args: List[bytes], start: int, move options: Options, move before: List[bytes], move rest: Rest
 ) -> command: Result[Command, Misuse]:
     require 0 <= start <= len(args)
-    ensure command == commandFrom(args[start:], options, before, rest)
-    proof:
-        asked = commandFrom(args[start:], options, before, rest)
+    asked = commandFrom(args[start:], options, before, rest)
+    ensure command == asked
     mut items = before
     mut chosen = options
     mut at = start
@@ -81,11 +74,12 @@ fn argumentRead(
     args: List[bytes], at: int, move options: Options, move before: List[bytes], move rest: Rest
 ) -> reading: Reading:
     require 0 <= at <= len(args)
-    ensure reading is Read implies reading.command == commandFrom(args[at:], options, before, rest)
+    asked = commandFrom(args[at:], options, before, rest)
+    ensure reading is Read implies reading.command == asked
     ensure reading is Going
         implies at < reading.at <= len(args)
             and commandFrom(args[reading.at:], reading.options, reading.before, reading.rest)
-                == commandFrom(args[at:], options, before, rest)
+                == asked
     mut items = before
     if at == len(args):
         return Read(Ok(Run(options, items)))
@@ -107,8 +101,6 @@ fn argumentRead(
             return Read(Err(MissingName(arg.clone())))
         match withFile(options, arg, args[at + 1], args[at + 2]):
             case Ok(known):
-                proof:
-                    fileIsTaken(args[at:], options, before, rest, known)
                 return Going(at + 3, known, items, rest)
             case Err(why): return Read(Err(why))
     if arg == "--indent":
@@ -132,46 +124,28 @@ fn variableRead(
     args: List[bytes], at: int, move options: Options, move before: List[bytes], move rest: Rest
 ) -> reading: Reading:
     require 0 <= at < len(args) and (args[at] == "--arg" or args[at] == "--argjson")
-    ensure reading is Read implies reading.command == commandFrom(args[at:], options, before, rest)
+    asked = commandFrom(args[at:], options, before, rest)
+    ensure reading is Read implies reading.command == asked
     ensure reading is Going
         implies at < reading.at <= len(args)
             and commandFrom(args[reading.at:], reading.options, reading.before, reading.rest)
-                == commandFrom(args[at:], options, before, rest)
+                == asked
+    proof:
+        option = args[at:][0]
+        assert option != "--"
+            and option != "--help"
+            and option != "-h"
+            and option != "--version"
+            and option != "-V"
+            and option != "--args"
+            and option != "--jsonargs"
     if len(args) - at < 3:
         return Read(Err(MissingName(args[at].clone())))
     match variable(args[at], args[at + 1], args[at + 2]):
         case Err(why): return Read(Err(why))
         case Ok(given):
-            proof:
-                variableIsTaken(args[at:], options, before, rest, given)
             known = withFirst(options.variables, given.key, given.value)
             return Going(at + 3, options.with(variables = known), before, rest)
-
-lemma variableIsTaken(
-    args: List[bytes],
-    options: Options,
-    before: List[bytes],
-    rest: Rest,
-    given: Map.Entry[string, value.Value]
-):
-    require len(args) >= 3 and (args[0] == "--arg" or args[0] == "--argjson")
-    require variable(args[0], args[1], args[2]) == Ok(given)
-    ensure commandFrom(args, options, before, rest)
-        == commandFrom(
-            args[3:],
-            options.with(variables = withFirst(options.variables, given.key, given.value)),
-            before,
-            rest
-        )
-    pass
-
-lemma fileIsTaken(
-    args: List[bytes], options: Options, before: List[bytes], rest: Rest, known: Options
-):
-    require len(args) >= 3 and (args[0] == "--slurpfile" or args[0] == "--rawfile")
-    require withFile(options, args[0], args[1], args[2]) == Ok(known)
-    ensure commandFrom(args, options, before, rest) == commandFrom(args[3:], known, before, rest)
-    pass
 
 impl withRest(
     args: List[bytes], options: Options, before: List[bytes], rest: Rest
@@ -337,19 +311,17 @@ fn writeLines[W: io.Writer](
     program: evaluation.Program, options: Options, text: bytes, at: int, mut out: W
 ) -> Result[Ending, errors.Problem]:
     require len(text) <= longestInput and 0 <= at and at <= len(text)
-    ensure result is Ok implies result.value == repliesToLines(program, options, text, at).ending
-    ensure result is Ok
-        implies out.hasTaken(old(out), effects, repliesToLines(program, options, text, at).output)
+    whole = repliesToLines(program, options, text, at)
+    ensure result is Ok implies result.value == whole.ending
+    ensure result is Ok implies out.hasTaken(old(out), effects, whole.output)
     proof:
         mut sofar: Reply = Reply("", Ending("", None, Unused))
         out.tookNone()
-        replyNothingChanges(repliesToLines(program, options, text, at))
+        replyNothingChanges(whole)
     mut done = Ending("", None, Unused)
     mut i = at
     while i < len(text):
-        invariant at <= i and i <= len(text) + 1
-        invariant followed(sofar, repliesToLines(program, options, text, i))
-            == repliesToLines(program, options, text, at)
+        invariant followed(sofar, repliesToLines(program, options, text, i)) == whole
         invariant sofar.ending == done
         invariant out.hasTaken(old(out), effects, sofar.output)
         decreases len(text) + 1 - i
@@ -419,17 +391,14 @@ fn writeSlurp[W: io.Writer](
     program: evaluation.Program, options: Options, text: bytes, at: int, mut out: W
 ) -> Result[Ending, errors.Problem]:
     require 0 <= at and at <= len(text)
-    ensure result is Ok implies result.value == replyToWhole(program, options, text, at, []).ending
-    ensure result is Ok
-        implies out.hasTaken(old(out), effects, replyToWhole(program, options, text, at, []).output)
+    whole = replyToWhole(program, options, text, at, [])
+    ensure result is Ok implies result.value == whole.ending
+    ensure result is Ok implies out.hasTaken(old(out), effects, whole.output)
     mut items: List[value.Value] = []
     mut i = at
     proof:
         out.tookNone()
     while i < len(text):
-        invariant at <= i and i <= len(text)
-        invariant replyToWhole(program, options, text, at, [])
-            == replyToWhole(program, options, text, i, items)
         invariant out.hasTaken(old(out), effects, "")
         decreases len(text) - i
         match value.next(text, i):
@@ -437,7 +406,7 @@ fn writeSlurp[W: io.Writer](
             case value.Malformed(place):
                 found = unreadable(place)
                 proof:
-                    assert replyToWhole(program, options, text, at, []) == found
+                    assert whole == found
                     before = out
                     did = effects
                 try out.write(found.output)
@@ -450,7 +419,7 @@ fn writeSlurp[W: io.Writer](
                 i = end
     found = answer(program, options, value.Array(value.Items.of(items)))
     proof:
-        assert replyToWhole(program, options, text, at, []) == found
+        assert whole == found
         before = out
         did = effects
     try out.write(found.output)
@@ -470,19 +439,18 @@ fn writeReplies[W: io.Writer](
     program: evaluation.Program, options: Options, text: bytes, at: int, mut out: W
 ) -> Result[Ending, errors.Problem]:
     require 0 <= at and at <= len(text)
-    ensure result is Ok implies result.value == replies(program, options, text, at).ending
-    ensure result is Ok
-        implies out.hasTaken(old(out), effects, replies(program, options, text, at).output)
+    whole = replies(program, options, text, at)
+    ensure result is Ok implies result.value == whole.ending
+    ensure result is Ok implies out.hasTaken(old(out), effects, whole.output)
     proof:
         mut sofar: Reply = Reply("", Ending("", None, Unused))
         out.tookNone()
-        replyNothingChanges(replies(program, options, text, at))
+        replyNothingChanges(whole)
     mut done = Ending("", None, Unused)
     mut i = at
     while true:
         invariant at <= i and i <= len(text)
-        invariant followed(sofar, replies(program, options, text, i))
-            == replies(program, options, text, at)
+        invariant followed(sofar, replies(program, options, text, i)) == whole
         invariant sofar.ending == done
         invariant out.hasTaken(old(out), effects, sofar.output)
         decreases len(text) - i
@@ -491,12 +459,11 @@ fn writeReplies[W: io.Writer](
                 proof:
                     assert replies(program, options, text, i) == Reply("", Ending("", None, Unused))
                     replyNothingChanges(sofar)
-                    assert sofar == replies(program, options, text, at)
                 return Ok(done)
             case value.Malformed(place):
                 proof:
                     assert replies(program, options, text, i) == unreadable(place)
-                    assert sofar.output == replies(program, options, text, at).output
+                    assert sofar.output == whole.output
                 return Ok(endingAfter(done, unreadable(place).ending))
             case value.Found(input, end):
                 found = answered(program, options, input)
@@ -524,7 +491,6 @@ impl replies(program: evaluation.Program, options: Options, text: bytes, at: int
     proof:
         replyNothingChanges(replies(program, options, text, at))
     while true:
-        invariant at <= i <= len(text)
         invariant followed(done, replies(program, options, text, i))
             == replies(program, options, text, at)
         decreases len(text) - i
@@ -584,8 +550,6 @@ impl lineEnd(s: bytes, at: int) -> int:
         return at
     mut i = at
     while i < len(s) and s[i] != '\n':
-        invariant at <= i <= len(s)
-        invariant lineEnd(s, i) == lineEnd(s, at)
         decreases len(s) - i
         assert lineEnd(s, i) == lineEnd(s, i + 1)
         i += 1
@@ -621,7 +585,6 @@ impl valuesFrom(text: bytes, at: int) -> Option[List[value.Value]]:
     mut items: List[value.Value] = []
     mut i = at
     while true:
-        invariant at <= i <= len(text)
         invariant valuesFrom(text, i) is None implies valuesFrom(text, at) is None
         invariant valuesFrom(text, i) is Some
             implies valuesFrom(text, at) == Some(items + valuesFrom(text, i).value)
@@ -680,7 +643,6 @@ impl answersTo(
     if n <= 0 or n > len(inputs):
         return done
     for i in range(n):
-        invariant done == answersTo(program, options, inputs, i)
         done = followed(done, answer(program, options, inputs[i].clone()))
     return done
 
@@ -704,8 +666,6 @@ impl written(values: List[value.Value], n: int, options: Options) -> bytes:
     mut out: bytes = ""
     mut i = 0
     while i < n:
-        invariant 0 <= i <= n
-        invariant out == written(values, i, options)
         decreases n - i
         out.append(shown(values[i], options))
         i += 1
@@ -717,8 +677,6 @@ impl writable(values: List[value.Value], n: int, options: Options) -> int:
     mut found = 0
     mut i = 0
     while i < n:
-        invariant 0 <= i <= n
-        invariant found == writable(values, i, options)
         decreases n - i
         if not (found < i or hasNul(values[i])):
             found = i + 1

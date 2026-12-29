@@ -5,7 +5,7 @@ pub impl order(a: Value, b: Value) -> Order:
     if a is String and b is String:
         return orderOfBytes(a.text, b.text)
     if rank(a) != rank(b):
-        return orderOfKinds(a, b)
+        return Before if rank(a) < rank(b) else After
     match (a, b):
         case(Null, _) |(Bool(_), _): return Same
         case(String(first), String(second)): return orderOfBytes(first, second)
@@ -13,7 +13,6 @@ pub impl order(a: Value, b: Value) -> Order:
             if len(xs.list()) == 1 and len(ys.list()) == 1:
                 proof:
                     orderOfOneItem(xs.list()[0], ys.list()[0])
-                    assert xs == [xs[0]] and ys == [ys[0]]
                 return order(xs.list()[0], ys.list()[0])
             return orderOfItemsAsTheyAre(xs.list(), ys.list(), 0)
         case(Object(ms), Object(ns)):
@@ -22,16 +21,10 @@ pub impl order(a: Value, b: Value) -> Order:
             return orderOfMembers(ms.map(), ns.map(), names, 0) if here is Same else here
         case _: return orderOfNumbers(a, b)
 
-fn orderOfKinds(a: Value, b: Value) -> Order:
-    return Before if rank(a) < rank(b) else After
-
 lemma orderOfOneItem(x: Value, y: Value):
     ensure orderOfItems([x], [y], 0) == order(x, y)
     if order(x, y) is Same:
         assert orderOfItems([x], [y], 1) == orderOfSizes(1, 1)
-        assert orderOfSizes(1, 1) is Same
-    else:
-        assert orderOfItems([x], [y], 0) == order(x, y)
 
 fn orderOfItemsAsTheyAre(xs: List[Value], ys: List[Value], i: int) -> Order:
     require 0 <= i and i <= len(xs) and i <= len(ys)
@@ -39,8 +32,6 @@ fn orderOfItemsAsTheyAre(xs: List[Value], ys: List[Value], i: int) -> Order:
     decreases size(xs) + size(ys), 0, len(xs) - i
     mut j = i
     while j < len(xs) and j < len(ys):
-        invariant i <= j and j <= len(xs) and j <= len(ys)
-        invariant orderOfItems(xs, ys, i) == orderOfItems(xs, ys, j)
         decreases len(xs) - j
         first = order(xs[j], ys[j])
         if first is not Same:
@@ -62,8 +53,6 @@ impl orderOfBytes(a: bytes, b: bytes) -> Order:
     mut i = 0
     n = min(len(a), len(b))
     while i < n and a[i] == b[i]:
-        invariant 0 <= i and i <= n
-        invariant orderOfBytesFrom(a, b, 0) == orderOfBytesFrom(a, b, i)
         decreases n - i
         i += 1
     if i < n:
