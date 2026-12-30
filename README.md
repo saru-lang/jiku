@@ -89,18 +89,17 @@ Milliseconds and megabytes for 200,000 records in 32 MB, on an Apple silicon Mac
 
 | Filter | jiku | jq | jaq |
 | --- | --- | --- | --- |
-| `.` | 166 ms, 343 MB | 978 ms, 353 MB | 348 ms, 411 MB |
-| `.[].owner.login` | 148 ms, 276 MB | 464 ms, 343 MB | 267 ms, 411 MB |
-| `map(select(.active)) \| length` | 144 ms, 264 MB | 496 ms, 349 MB | 252 ms, 414 MB |
-| `map(.price) \| add` | 134 ms, 270 MB | 494 ms, 355 MB | 245 ms, 418 MB |
-| `group_by(.owner.login) \| map({login: .[0].owner.login, count: length})` | 325 ms, 328 MB | 854 ms, 362 MB | 413 ms, 452 MB |
-| `sort_by(.name) \| .[0]` | 311 ms, 329 MB | 832 ms, 373 MB | 416 ms, 443 MB |
+| `.` | 164 ms, 361 MB | 968 ms, 355 MB | 350 ms, 411 MB |
+| `.[].owner.login` | 107 ms, 282 MB | 467 ms, 340 MB | 265 ms, 411 MB |
+| `map(select(.active)) \| length` | 98 ms, 276 MB | 500 ms, 342 MB | 252 ms, 414 MB |
+| `map(.price) \| add` | 97 ms, 288 MB | 493 ms, 350 MB | 245 ms, 418 MB |
+| `group_by(.owner.login) \| map({login: .[0].owner.login, count: length})` | 196 ms, 324 MB | 848 ms, 362 MB | 408 ms, 452 MB |
+| `sort_by(.name) \| .[0]` | 179 ms, 321 MB | 817 ms, 368 MB | 401 ms, 443 MB |
 
-Counted in instructions, functions that call themselves, `reduce`, `foreach`, `[ ]`, `{ }`, `path` and assignments take less than with jaq, and many of them less than half. `python3 tests/cost.py` shows it for each filter of [costs.txt](tests/costs.txt). A few take more:
+Counted in instructions, functions that call themselves, `reduce`, `foreach`, `[ ]`, `{ }`, `path` and assignments take less than with jaq, and many of them less than half. `python3 tests/cost.py` shows it for each filter of [costs.txt](tests/costs.txt). Two take more:
 
-- `walk(.)` two fifths more. Here `walk` is a function in the language of jq, with two calls for each value, and in jaq it is part of the program. With a filter that changes something it takes a quarter of what jaq does.
-- `todate | fromdate` a sixth more, since each date goes through its layout letter by letter.
-- `.[].a += 1` a tenth more. The list of places holds each object until its turn, so the change copies it once.
+- `walk(.)` a third more. Here `walk` is a function in the language of jq, with two calls for each value, and in jaq it is part of the program. With a filter that changes something it takes a quarter of what jaq does.
+- `.[].a += 1` 3 % more. The list of places holds each object until its turn, so the change copies it once.
 
 ## Development
 

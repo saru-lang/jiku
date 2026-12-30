@@ -48,13 +48,13 @@ pub impl deletePaths(
     match paths:
         case value.Array(found):
             ordered = inOrder(found.list())
-            mut keys: List[List[value.Value]] = []
+            mut keys: List[view List[value.Value]] = []
             mut i = 0
             while i < len(ordered):
                 invariant keysOfFirst(ordered, i) == Ok(keys)
                 decreases len(ordered) - i
                 match ordered[i]:
-                    case value.Array(path): keys.push(path.list().clone())
+                    case value.Array(path): keys.push(path.list())
                     case _:
                         proof:
                             keysOfFirstBad(ordered, len(ordered), i)
@@ -76,7 +76,7 @@ lemma keysOfFirstBad(paths: List[value.Value], n: int, i: int):
         keysOfFirstBad(paths, n - 1, i)
 
 impl withoutPaths(
-    move given: value.Value, paths: List[List[value.Value]], depth: int, left: int
+    move given: value.Value, paths: List[view List[value.Value]], depth: int, left: int
 ) -> Result[value.Value, value.Value]:
     decreases left, 2, 0
     trimmed = try withoutGroups(Trimmed(given, []), paths, 0, depth, left)
@@ -84,7 +84,7 @@ impl withoutPaths(
         case Trimmed(whole, dropped): return withoutParts(whole, dropped)
 
 impl withoutGroups(
-    move before: Trimmed, paths: List[List[value.Value]], start: int, depth: int, left: int
+    move before: Trimmed, paths: List[view List[value.Value]], start: int, depth: int, left: int
 ) -> Result[Trimmed, value.Value]:
     decreases left, 1, len(paths) - start
     if start < 0 or start >= len(paths) or left <= 0:
@@ -93,8 +93,6 @@ impl withoutGroups(
         was = before
     match move before:
         case Trimmed(given, names):
-            proof:
-                assert was == Trimmed(given, names)
             mut whole = given
             mut dropped = names
             mut at = start
@@ -120,7 +118,7 @@ impl keyAt(keys: List[value.Value], depth: int) -> value.Value:
         return keys[depth].clone()
     return value.Null
 
-impl groupEnd(paths: List[List[value.Value]], n: int, depth: int) -> int:
+impl groupEnd(paths: List[view List[value.Value]], n: int, depth: int) -> int:
     if n <= 0 or n >= len(paths):
         return n
     mut end = n
@@ -208,11 +206,6 @@ fn markAll(mut marks: List[bool], keys: List[value.Value], count: int):
         )
         decreases len(keys) - j
         markKey(mut marks, keys[j], count)
-        proof:
-            assert all(
-                marks[i] == any(isPlaceOf(keys[at], i, count) for at in range(j + 1))
-                for i in range(count)
-            )
         j += 1
 
 fn markKey(mut marks: List[bool], key: value.Value, count: int):
@@ -259,15 +252,13 @@ fn isBoundsKey(key: value.Value) -> bool:
             return hasBounds(given)
         case _: return false
 
-impl longest(paths: List[List[value.Value]], n: int) -> int:
+impl longest(paths: List[view List[value.Value]], n: int) -> int:
     if n <= 0 or n > len(paths):
         return 0
     mut best = 0
     mut i = 0
     while i < n:
         decreases n - i
-        proof:
-            assert longest(paths, i + 1) == max(longest(paths, i), len(paths[i]))
         best = max(best, len(paths[i]))
         i += 1
     return best

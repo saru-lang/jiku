@@ -101,16 +101,22 @@ fn addPlaces(mut out: List[value.Value], keys: List[value.Value], given: value.V
         case value.Array(items):
             for i, item in items.list():
                 invariant out == old(out) + placesOfItems(keys, items, i)
-                path = longer(keys, value.Number(f64(i)))
-                out.push(placeAt(path, item))
-                addPlaces(mut out, path, item)
+                addPlace(mut out, longer(keys, value.Number(f64(i))), item)
         case value.Object(members):
             for i, member in members.map().entries():
                 invariant out == old(out) + placesOfMembers(keys, members, i)
-                path = longer(keys, value.String(member.key.clone()))
-                out.push(placeAt(path, member.value))
-                addPlaces(mut out, path, member.value)
+                addPlace(mut out, longer(keys, value.String(member.key.clone())), member.value)
         case _: pass
+
+fn addPlace(mut out: List[value.Value], move path: List[value.Value], given: value.Value):
+    ensure out == old(out) + [placeAt(path, given)] + placesBelow(path, given)
+    decreases size(given), 2
+    count = len(path)
+    mut place = path
+    place.push(given.clone())
+    items = value.Items.of(place)
+    out.push(value.Array(items.clone()))
+    addPlaces(mut out, items.list()[:count], given)
 
 impl partsBelow(given: value.Value) -> List[value.Value]:
     mut out: List[value.Value] = []

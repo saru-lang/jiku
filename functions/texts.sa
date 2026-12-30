@@ -92,7 +92,7 @@ impl join(given: value.Value, by: value.Value) -> Result[value.Value, value.Valu
     return Ok(value.String(""))
 
 impl joinedFirst(
-    items: List[value.Value], by: value.Value, n: int
+    items: List[view value.Value], by: value.Value, n: int
 ) -> Result[value.Value, value.Value]:
     if n <= 0 or n > len(items):
         return Ok(value.Null)
@@ -141,7 +141,7 @@ lemma joinedFirstPropagates(items: List[value.Value], by: value.Value, n: int, i
     pass
 
 fn joinedStepFrom(
-    items: List[value.Value], by: value.Value, n: int, i: int, out: string, word: value.Value
+    items: List[view value.Value], by: value.Value, n: int, i: int, out: string, word: value.Value
 ) -> Result[value.Value, value.Value]:
     require 1 <= i and i < n and n <= len(items)
     require joinedFirst(items, by, i) == Ok(value.String(out))
