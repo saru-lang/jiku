@@ -663,3 +663,46 @@ setpath(("a", "b") | [.]; 1, 2)?, try setpath(error("a"); error("b")) catch .
 try path(error([.]|.[0])) catch ., try path(error(.a?, 1)) catch ., try error("a", "b") catch ., [error(empty)]
 try setpath([[1], 0, "a"]; 1) catch ., try setpath([[[1]], [2]]; 1) catch ., try setpath([[]]; 1) catch .
 [(1, "a", null, [2]) | try tonumber catch 0, try error catch ., try (.a | error) catch 1]
+[label $out | .[]?, break $out, 1]
+[label $out | .[]? | if type == "number" then break $out else . end]
+[label $a | (label $b | 1, break $a, 2), 3]
+[label $a | (label $b | 1, break $b, 2), 3]
+[label $f | def g: break $f; label $f | 1, g, 2]
+def f(g): label $out | g, break $out, 1; [f(f(., 2))]
+[range(4) as $i | label $x | $i, (if $i == 2 then break $x else empty end), 9]
+[label $x | try (1, break $x) catch 2, 3]
+try (label $x | error("a")) catch .
+[label $x | (break $x)?, 1]
+label $x | reduce (1, 2) as $i (0; if $i == 2 then break $x else . + $i end)
+[label $x | foreach (1, 2, 3) as $i (0; . + $i; if . > 2 then ., break $x else . end)]
+[label $x | {a: (1, break $x)}]
+def r: label $x | if . > 3 then ., break $x, 7 else (. + 1 | r), . end; [1 | r]
+[paths] == [path(label $x | .. | if . == null then break $x else . end)]
+debug
+debug("a", .)
+debug(empty)
+[.[]? | debug(1)] | length
+stderr
+(1, "a", [2]) | stderr
+path(debug)
+[debug, stderr] | length
+halt
+1, halt, 2
+try halt catch 1
+halt_error
+halt_error(3)
+halt_error(0)
+halt_error(256 + 7)
+halt_error(1.9)
+halt_error("a")
+try halt_error(null) catch .
+{a: 1} | halt_error
+"no line end" | halt_error(1)
+null | halt_error
+[., input_line_number]
+input_filename
+[limit(2; repeat(1))]
+input_line_number as $n | [$n, input_line_number]
+[label $x | try (break $x) catch type, 7]
+[label $a | try (label $b | try (break $a) catch 5) catch 6]
+[label $x | 1, try (break $x) catch error, 2]

@@ -1,3 +1,4 @@
+use std::fs
 use std::os::process
 use std::test
 use std::time
@@ -91,6 +92,27 @@ fn optionsDoWhatJqDoes():
             args = [word.clone() for word in line.split(" ")]
             compare(jq, args, line)
 
+fn inputsAreReadAsJqReadsThem():
+    jq = pathOfJq()
+    mut long: bytes = "[1,\""
+    for _ in range(500):
+        long.append("0123456789")
+    long.append("\"] {} 1 2\n3\n")
+    given = [
+        ("inputs.json", embed("inputs.json").clone()),
+        ("blank.json", "\n\n8\n\n\n"),
+        ("end.json", "7"),
+        ("bad.json", "1 {a 2\n3\n"),
+        ("long.json", long),
+        ("marks.json", "\x1e1\n\x1e[2]\n\x1e{}\n\x1e4\n")
+    ]
+    for file in given:
+        test.check(fs.write(file.first, file.second) is Ok, "no file could be written")
+    for line in embed("readings.txt").split("\n"):
+        if line != "":
+            args = [word.clone() for word in line.split(" ")]
+            compare(jq, args, line)
+
 fn streamsAreThoseOfJq():
     jq = pathOfJq()
     withKeysOnce = answerOf(jq, ["-c", "."], embed("inputs.json"), "the inputs").output
@@ -124,6 +146,10 @@ fn withoutPlace(said: bytes) -> bytes:
     if said.startsWith("parse error"):
         return "parse error"
     if said.startsWith("error") and said.contains(" (while parsing "):
+        return "error: not JSON"
+    if said.startsWith("error") and said.contains(" at line ") and said.contains(", column "):
+        return "error: not JSON"
+    if said.startsWith("error: parse error at byte "):
         return "error: not JSON"
     if said.startsWith("error (at "):
         place = said.cut(")")

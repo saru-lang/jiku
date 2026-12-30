@@ -1,0 +1,281 @@
+use machine
+use std::errors
+use std::fs
+use std::fs::tree
+use std::io
+use std::os
+use value
+
+const windowSize = 0x10000
+const mostAtOnce = 0x4000000
+const lineChunk = 4095
+
+type Begun(start: int, name: value.Value)
+
+type Inputs(
+    paths: List[bytes],
+    next: int,
+    isStandard: bool,
+    current: Option[fs.File],
+    size: int,
+    cut: bytes,
+    hasMark: bool,
+    countsLines: bool,
+    hasFailed: bool,
+    begun: List[Begun],
+    file: int,
+    count: int,
+    passed: int,
+    lines: int,
+    column: int,
+    ghost told: bytes
+) implements Source:
+    fn given(self) -> bytes:
+        return self.told
+
+    fn left(self) -> int:
+        return self.size
+
+    fn read(mut self, mut into: bytes, isLarge: bool) -> Result[bool, errors.Problem]:
+        start = len(into)
+        while true:
+            invariant into == old(into) and start == len(into) and self.told == old(self).told
+            invariant effects.areFileAccesses()
+            if self.current is None:
+                isOpen = self.openNext()
+                if not isOpen:
+                    return Ok(false)
+            try self.readOn(mut into, isLarge)
+            if len(into) > start:
+                proof:
+                    self.told = self.told + into[start:]
+                self.count = sumOf(self.count, len(into) - start)
+                return Ok(true)
+
+    fn openNext(mut self) -> bool:
+        ensure self.told == old(self).told and effects.areFileAccesses()
+        if self.isStandard:
+            self.isStandard = false
+            self.begin(os.stdin(), value.String("<stdin>"))
+            return true
+        while 0 <= self.next and self.next < len(self.paths):
+            invariant self.told == old(self).told and effects.areFileAccesses()
+            decreases len(self.paths) - self.next
+            path = self.paths[self.next].clone()
+            self.next += 1
+            match fs.open(path):
+                case Err(why): self.complain(path, why)
+                case Ok(file):
+                    self.begin(file, value.String(nameOf(path)))
+                    return true
+        return false
+
+    fn begin(mut self, move file: fs.File, move name: value.Value):
+        ensure self.told == old(self).told and effects.areFileAccesses()
+        self.size = 0
+        match file.info():
+            case Ok(info):
+                if info.kind is tree.File:
+                    self.size = info.size
+            case Err(_): pass
+        self.begun.push(Begun(self.count, name))
+        self.current = Some(file)
+
+    fn complain(mut self, path: bytes, why: errors.Problem):
+        ensure self == old(self).with(hasFailed = true) and effects.areFileAccesses()
+        _ = os.stderr().write(f"jiku: error: Could not open file {path}: {why.text()}\n")
+        self.hasFailed = true
+
+    fn readOn(mut self, mut into: bytes, isLarge: bool) -> Result[Void, errors.Problem]:
+        ensure self.told == old(self).told and effects.areFileAccesses()
+        ensure into == old(into) + into[len(old(into)):]
+        ensure result is Err implies into == old(into)
+        start = len(into)
+        proof:
+            before = into
+        into.append(self.cut)
+        self.cut.clear()
+        mut most = windowSize
+        if isLarge:
+            most = max(most, min(self.size, max(mostAtOnce, start)))
+        found = match self.current:
+            case Some(file): file.read(mut into, most)
+            case None: Ok(0)
+        proof:
+            assert start <= len(into) and into[:start] == before
+        match found:
+            case Err(why):
+                into.truncate(start)
+                self.current = None
+                self.size = 0
+                if self.next == 0:
+                    return Err(why)
+                if 0 < self.next <= len(self.paths):
+                    path = self.paths[self.next - 1].clone()
+                    self.complain(path, why)
+            case Ok(count):
+                self.size = max(max(self.size, 0) - count, 0)
+                if count == 0:
+                    self.current = None
+                    self.size = 0
+                else:
+                    self.keepCut(mut into, start)
+                cleanFrom(mut into, start, self.hasMark)
+        proof:
+            assert start <= len(into) and into[:start] == before
+            assert into == into[:start] + into[start:]
+        return Ok
+
+    fn keepCut(mut self, mut into: bytes, start: int):
+        require 0 <= start <= len(into)
+        ensure self.told == old(self).told
+        ensure start <= len(into) and into[:start] == old(into)[:start]
+        size = cutSize(into[start:])
+        if size > 0:
+            self.cut.append(into[len(into) - size:])
+            into.truncate(len(into) - size)
+
+    fn place(mut self, text: bytes, count: int) -> machine.Place:
+        ensure self.given() == old(self).given()
+        n = max(0, min(count, len(text)))
+        at = whereItEnds(text, n)
+        place = sumOf(self.passed, at)
+        mut from = 0
+        while 0 <= self.file and self.file < len(self.begun) - 1:
+            invariant self.told == old(self).told and 0 <= from <= at <= len(text)
+            decreases len(self.begun) - self.file
+            start = sumOf(self.begun[self.file + 1].start, 0)
+            if start > place:
+                break
+            self.file += 1
+            from = max(0, min(start - sumOf(self.passed, 0), at))
+            self.lines = 0
+            self.column = 0
+        found = self.lineAt(text, from, at, n)
+        line = max(found, 0)
+        self.passed = sumOf(self.passed, n)
+        if 0 <= self.file < len(self.begun):
+            return machine.Place(self.begun[self.file].name.clone(), line)
+        return machine.Place(value.Null, line)
+
+    fn lineAt(mut self, text: bytes, from: int, at: int, count: int) -> int:
+        require 0 <= from <= at <= count and count <= len(text)
+        ensure self.told == old(self).told
+        if not self.countsLines:
+            return 0
+        self.goBy(text[from:at])
+        mut line = self.lines
+        size = lineEnd(text, at) - at
+        if at + size < len(text)
+                and sumOf(self.column, size) // lineChunk == self.column // lineChunk:
+            line = sumOf(line, 1)
+        self.goBy(text[at:count])
+        return line
+
+    fn goBy(mut self, text: bytes):
+        ensure self.told == old(self).told and 0 <= self.column
+        mut lines = 0
+        mut column = max(self.column, 0)
+        for i, byte in text:
+            invariant 0 <= lines <= i and 0 <= column
+            if byte == '\n':
+                lines += 1
+                column = 0
+            else:
+                column = sumOf(column, 1)
+        self.lines = sumOf(self.lines, lines)
+        self.column = column
+
+fn sumOf(a: int, b: int) -> int:
+    ensure 0 <= result <= farthest
+    low = max(0, min(a, farthest))
+    more = max(0, min(b, farthest))
+    return min(low + more, farthest)
+
+fn nameOf(path: bytes) -> string:
+    if len(path) > longestInput:
+        return ""
+    return string.fromValid(path.toUtf8())
+
+fn cleanFrom(mut into: bytes, start: int, hasMark: bool):
+    require 0 <= start <= len(into)
+    ensure start <= len(into) and into[:start] == old(into)[:start]
+    if not into[start:].isUtf8() and len(into) <= longestInput:
+        clean = into[start:].toUtf8()
+        into.truncate(start)
+        into.append(clean)
+    if hasMark:
+        plain = into[start:].replace("\x1e", "\n")
+        into.truncate(start)
+        into.append(plain)
+
+fn cutSize(text: bytes) -> size: int:
+    ensure 0 <= size <= len(text)
+    n = len(text)
+    for back in range(1, 4):
+        if back > n:
+            return 0
+        byte = text[n - back]
+        if byte >= 0xc0:
+            if back == 1 or back == 2 and byte >= 0xe0 or back == 3 and byte >= 0xf0:
+                return back
+            return 0
+        if byte < 0x80:
+            return 0
+    return 0
+
+fn whereItEnds(text: bytes, count: int) -> at: int:
+    require 0 <= count <= len(text)
+    ensure 0 <= at <= count
+    if count == 0:
+        return 0
+    last = text[count - 1]
+    if count < len(text) and not last in "\"]}\n":
+        return count
+    return count - 1
+
+type Errors(ghost told: bytes) implements io.Writer:
+    fn hasTaken(self, was: Errors, did: List[effects.Effect], data: bytes) -> bool:
+        return self.told == was.told + data
+
+    fn write(mut self, data: bytes) -> Result[Void, errors.Problem]:
+        ensure result is Ok
+        _ = os.stderr().write(data)
+        proof:
+            self.told = self.told + data
+        return Ok
+
+    proof tookNone(self):
+        pass
+
+    proof tookMore(
+        self,
+        was: Errors,
+        now: Errors,
+        a: List[effects.Effect],
+        x: bytes,
+        b: List[effects.Effect],
+        y: bytes
+    ):
+        pass
+
+fn filesOf(options: Options, paths: List[bytes]) -> Inputs:
+    ensure result.given() == ""
+    return Inputs(
+        paths.clone(),
+        0,
+        len(paths) == 0,
+        None,
+        0,
+        "",
+        options.hasMark,
+        options.countsLines,
+        false,
+        [],
+        0,
+        0,
+        0,
+        0,
+        0,
+        ""
+    )

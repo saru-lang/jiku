@@ -17,10 +17,15 @@ proof functionsAreNamed():
 proof assignmentsBindBetweenAlternativesAndOr():
     pass
 
+proof labelsAreNamed():
+    pass
+
 impl boundAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 9
     if isNext(source, at, "def"):
         return definedAt(source, tokenAt(source.text, at).end, depth)
+    if isNext(source, at, "label"):
+        return labelAt(source, tokenAt(source.text, tokenAt(source.text, at).end), depth)
     first = try operationAt(source, at, 0, depth)
     if not isNext(source, first.end, "as"):
         return Ok(first)
@@ -30,6 +35,31 @@ impl boundAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
     body = try expect(source, chosen.end, "|")
     found = try pipeAt(knowing(source, chosen.choices), body, depth - 1)
     return Ok(Parsed(matched(first.filter, chosen.choices, found.filter), found.end))
+
+impl labelAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 8
+    if depth <= 0:
+        return Err(TooDeep(token.start))
+    if token.kind is not Binding:
+        return Err(Unexpected(token.start))
+    name = labelOf(source, token)
+    mut names = source.variables.clone()
+    names.push(name.clone())
+    inner = Source(source.text.clone(), names, source.functions.clone())
+    body = try pipeAt(inner, try expect(source, token.end, "|"), depth - 1)
+    match move body:
+        case Parsed(whole, end): return Ok(Parsed(Label(name, Part.of(whole)), end))
+
+impl labelOf(source: Source, token: Token) -> string:
+    return f"*label-{afterSign(source.text, token.start, token.end)}"
+
+impl breakAt(source: Source, token: Token) -> Result[Parsed, Problem]:
+    if token.kind is not Binding:
+        return Err(Unexpected(token.start))
+    name = labelOf(source, token)
+    if not name in source.variables:
+        return Err(Unbound(token.start, name))
+    return Ok(Parsed(Act(Break, Variable(name)), token.end))
 
 proof patternsBindEachName():
     pass
@@ -197,6 +227,7 @@ impl wordAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]
         case "true": return Ok(Parsed(Constant(value.Bool(true)), token.end))
         case "false": return Ok(Parsed(Constant(value.Bool(false)), token.end))
         case "if": return conditionAt(source, token.end, depth - 1)
+        case "break": return breakAt(source, tokenAt(source.text, token.end))
         case "reduce" | "foreach": return foldAt(source, name, token.end, depth - 1)
         case "try":
             body = try termAt(source, token.end, depth - 1)

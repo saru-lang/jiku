@@ -1,16 +1,13 @@
 use evaluation
 use filter
+use machine
 use std::errors
 use std::fs
-use std::io
-use std::io::buffered
 use std::os
 use std::time
 use value
 
 const monthsShown = 1600
-
-type Input(text: bytes, hasError: bool)
 
 fn main(args: List[bytes]) -> int:
     match readCommand(args):
@@ -40,7 +37,7 @@ fn runCommand(options: Options, arguments: List[bytes]) -> int:
                 case Err(code): return code
                 case Ok(known):
                     files = arguments[min(1, len(arguments)):]
-                    return execute(known, filterText, inputTextOf(known, files))
+                    return execute(known, filterText, files)
 
 fn withColorAsked(options: Options) -> Options:
     if options.color is not Unsaid:
@@ -97,7 +94,7 @@ fn contentFrom(file: Named, text: bytes) -> Result[value.Value, int]:
             return Err(2)
         case Some(given): return Ok(given)
 
-fn execute(options: Options, filterText: bytes, move input: Input) -> int:
+fn execute(options: Options, filterText: bytes, files: List[bytes]) -> int:
     mut names = options.variables.keys()
     names.push("ARGS")
     names.push("ENV")
@@ -105,39 +102,26 @@ fn execute(options: Options, filterText: bytes, move input: Input) -> int:
         case Err(why):
             _ = os.stderr().write(f"jiku: error: {problemText(why, filterText)}\n")
             return 3
-        case Ok(program): return writeResults(withClock(options, filterText), program, input)
+        case Ok(program): return writeResults(withClock(options, filterText), program, files)
 
-fn writeResults(options: Options, move program: filter.Filter, move input: Input) -> int:
-    hasError = input.hasError
-    mut given = input
-    mut text: bytes = given.text.replace("")
-    if len(text) > longestInput:
-        _ = os.stderr().write("jiku: error: the input is too long\n")
-        return 2
-    if not text.isUtf8():
-        text = text.toUtf8()
-    if options.hasMark:
-        text = separated(text, options)
-    if len(text) > longestInput:
-        _ = os.stderr().write("jiku: error: the input is too long\n")
-        return 2
-    mut out = buffered.Writer.new(os.stdout())
+fn writeResults(options: Options, move program: filter.Filter, files: List[bytes]) -> int:
     ready = evaluation.Program.of(program, options.variables.clone())
-    match answerAll(ready, options, text, mut out):
-        case Err(why): return wroteNothing(why)
+    mut console = Console(filesOf(options, files), os.stdout(), Errors(""))
+    done = answerAll(ready, options, mut console, machine.Supply([], None))
+    match done:
+        case Err(why):
+            if why is not errors.Closed:
+                _ = os.stderr().write(f"jiku: error: {why.text()}\n")
+            return 2
         case Ok(ending):
-            match out.flush():
-                case Err(why): return wroteNothing(why)
-                case Ok:
-                    _ = os.stderr().write(ending.messages)
-                    if hasError:
-                        return 2
-                    return exitStatus(ending, options)
-
-fn wroteNothing(why: errors.Problem) -> int:
-    if not why is errors.Closed:
-        _ = os.stderr().write(f"jiku: error: {why.text()}\n")
-    return 2
+            match ending.unreadable:
+                case Some(why):
+                    _ = os.stderr().write(f"jiku: error: Could not read the input: {why.text()}\n")
+                    return 2
+                case None: pass
+            if console.source.hasFailed:
+                return 2
+            return exitStatus(ending, options)
 
 fn withClock(options: Options, filterText: bytes) -> Options:
     mut variables = options.variables.clone()
@@ -151,7 +135,12 @@ fn withClock(options: Options, filterText: bytes) -> Options:
     if filterText.contains("localtime"):
         zone = localZone()
         variables.put("*zone", zoneShown(zone))
-    return options.clone().with(variables = variables)
+    countsLines = filterText.contains("input_line_number")
+    out = os.stdout()
+    isShown = options.isUnbuffered or os.isTerminal(out)
+    return options.clone().with(
+        variables = variables, countsLines = countsLines, isUnbuffered = isShown
+    )
 
 fn environmentShown() -> value.Value:
     mut members: Map[string, value.Value] = Map.new()
@@ -204,26 +193,6 @@ fn rowShown(change: time.Change) -> value.Value:
         value.String(name)
     ]
     return value.Array(value.Items.of(row))
-
-fn inputTextOf(options: Options, files: List[bytes]) -> Input:
-    if options.isInputNull:
-        return Input("", false)
-    if len(files) == 0:
-        mut source = os.stdin()
-        match io.readAll(mut source, longestInput + 1):
-            case Ok(text): return Input(text, false)
-            case Err(why):
-                _ = os.stderr().write(f"jiku: error: Could not read the input: {why.text()}\n")
-                return Input("", true)
-    mut text: bytes = ""
-    mut failed = false
-    for file in files:
-        match fs.read(file):
-            case Ok(found): text.append(found)
-            case Err(why):
-                _ = os.stderr().write(f"jiku: error: Could not open file {file}: {why.text()}\n")
-                failed = true
-    return Input(text, failed)
 
 fn refuse(why: Misuse) -> int:
     _ = os.stderr().write(

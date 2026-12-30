@@ -1,0 +1,77 @@
+-c [.,input]
+-c [.,(try(input)catch("none"))]
+-nc [inputs]|length
+-nc input,input
+-nc [limit(3;inputs)],input
+-nc first(inputs),[inputs]
+-nc reduce(inputs)as$x(0;.+1)
+-nc [inputs|type]|group_by(.)|map(length)
+-nc (input-input),(input|input)
+-nc {(input|tostring):input,a:input}
+-nc "\(input)\(input)"
+-nc [inputs|input]
+-nc inputs|[.,(try(input)catch(.))]
+-nc input|=input
+-nc path(input)
+-nc [inputs]|input
+-nc label$x|inputs|if(.==false)then(.,break$x)else(.)end
+-nc isempty(inputs),input
+-nc any(inputs;.==null),input
+-nc limit(input;1,2,3)
+-nc input_filename,(input|input_filename),input_line_number
+-c input_filename inputs.json
+-c [input_filename,input_line_number] inputs.json inputs.json
+-nc [inputs|input_line_number]
+-nc [inputs]|length,input_line_number
+-c . nothing.json
+-nc 1 nothing.json
+-nc [inputs]|length inputs.json inputs.json
+-Rc [.,input]
+-Rnc [inputs]|length
+-Rnc input,input_line_number
+-Rrc input_line_number
+-sc [length,input_line_number,(try(input)catch(.))]
+-nsc input|length
+-Rsnc input|length
+--stream -nc [limit(3;inputs)]
+--stream -nc first(inputs|select(length==1))
+--seq -c [.,input] marks.json
+-e halt
+-e 1,halt
+-e null,halt
+-en halt_error(-1)
+-n halt_error(-1)
+-n halt_error(1000000)
+-e false|halt_error(2)
+-nS {b:1,a:2}|debug
+-nSc {b:1,a:2}|stderr
+-nC [1,{a:null}]|debug
+-nC {a:1}|halt_error
+-na "é"|debug
+-na "é"|stderr
+-nr "a"|debug
+-nj "a","b"|debug
+--unbuffered -c .,input
+break$x
+label$x|break$y
+label$x|1
+label
+--raw-output0 -n "a",halt,"b"
+-c input_line_number,length long.json
+-c [.,input_line_number,input_filename] end.json blank.json
+-c [.,input_line_number,input_filename] blank.json end.json blank.json
+-nc [inputs],input_line_number,input_filename blank.json end.json
+-c input_filename nothing.json blank.json
+-nc input,1 nothing.json
+-c . blank.json nothing.json end.json
+-Rc [.,input_line_number] blank.json end.json
+-sc [.,input_line_number,input_filename] blank.json end.json
+-c .,input bad.json
+-nc input,(try(input)catch(0)),input bad.json
+-nc [inputs] bad.json
+-c [.,input] bad.json
+-e . bad.json
+-e . end.json nothing.json
+-e halt end.json nothing.json
+--seq -nc [inputs] marks.json
+-c input,. nothing.json end.json

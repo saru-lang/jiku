@@ -10,26 +10,27 @@ const builtins = [
     "IN/1 IN/2 INDEX/1 INDEX/2 JOIN/2 JOIN/3 JOIN/4 abs/0 acos/0 acosh/0 add/0 add/1 all/0",
     "all/1 all/2 any/0 any/1 any/2 arrays/0 ascii_downcase/0 ascii_upcase/0 asin/0 asinh/0",
     "atan/0 atan2/2 atanh/0 booleans/0 bsearch/1 builtins/0 capture/1 capture/2 cbrt/0 ceil/0",
-    "combinations/0 combinations/1 contains/1 copysign/2 cos/0 cosh/0 del/1 delpaths/1 drem/2",
-    "empty/0 endswith/1 env/0 erf/0 erfc/0 error/0 error/1 exp/0 exp10/0 exp2/0 explode/0",
-    "expm1/0 fabs/0 fdim/2 finites/0 first/0 first/1 flatten/0 flatten/1 floor/0 fmax/2",
-    "fmin/2 fmod/2 format/1 frexp/0 from_entries/0 fromdate/0 fromdateiso8601/0 fromjson/0",
-    "fromstream/1 gamma/0 getpath/1 gmtime/0 group_by/1 gsub/2 gsub/3 has/1 have_decnum/0",
-    "have_literal_numbers/0 hypot/2 implode/0 in/1 index/1 indices/1 infinite/0 inside/1",
-    "isempty/1 isfinite/0 isinfinite/0 isnan/0 isnormal/0 iterables/0 j0/0 j1/0 jn/2 join/1",
-    "keys/0 keys_unsorted/0 last/0 last/1 ldexp/2 length/0 lgamma/0 lgamma_r/0 limit/2",
-    "localtime/0 log/0 log10/0 log1p/0 log2/0 logb/0 ltrim/0 ltrimstr/1 map/1 map_values/1",
-    "match/1 match/2 max/0 max_by/1 min/0 min_by/1 mktime/0 modf/0 nan/0 nearbyint/0",
-    "nextafter/2 nexttoward/2 normals/0 not/0 now/0 nth/1 nth/2 nulls/0 numbers/0 objects/0",
-    "path/1 paths/0 paths/1 pick/1 pow/2 range/1 range/2 range/3 recurse/0 recurse/1",
-    "recurse/2 remainder/2 repeat/1 reverse/0 rindex/1 rint/0 round/0 rtrim/0 rtrimstr/1",
-    "scalars/0 scalb/2 scalbln/2 scan/1 scan/2 select/1 setpath/2 significand/0 sin/0 sinh/0",
-    "skip/2 sort/0 sort_by/1 split/1 split/2 splits/1 splits/2 sqrt/0 startswith/1",
-    "strflocaltime/1 strftime/1 strings/0 strptime/1 sub/2 sub/3 tan/0 tanh/0 test/1 test/2",
-    "tgamma/0 to_entries/0 toboolean/0 todate/0 todateiso8601/0 tojson/0 tonumber/0",
-    "tostream/0 tostring/0 transpose/0 trim/0 trimstr/1 trunc/0 truncate_stream/1 type/0",
-    "unique/0 unique_by/1 until/2 utf8bytelength/0 values/0 walk/1 while/2 with_entries/1",
-    "y0/0 y1/0 yn/2"
+    "combinations/0 combinations/1 contains/1 copysign/2 cos/0 cosh/0 debug/0 debug/1 del/1",
+    "delpaths/1 drem/2 empty/0 endswith/1 env/0 erf/0 erfc/0 error/0 error/1 exp/0 exp10/0",
+    "exp2/0 explode/0 expm1/0 fabs/0 fdim/2 finites/0 first/0 first/1 flatten/0 flatten/1",
+    "floor/0 fmax/2 fmin/2 fmod/2 format/1 frexp/0 from_entries/0 fromdate/0",
+    "fromdateiso8601/0 fromjson/0 fromstream/1 gamma/0 getpath/1 gmtime/0 group_by/1 gsub/2",
+    "gsub/3 halt/0 halt_error/0 halt_error/1 has/1 have_decnum/0 have_literal_numbers/0",
+    "hypot/2 implode/0 in/1 index/1 indices/1 infinite/0 input/0 input_filename/0",
+    "input_line_number/0 inputs/0 inside/1 isempty/1 isfinite/0 isinfinite/0 isnan/0",
+    "isnormal/0 iterables/0 j0/0 j1/0 jn/2 join/1 keys/0 keys_unsorted/0 last/0 last/1",
+    "ldexp/2 length/0 lgamma/0 lgamma_r/0 limit/2 localtime/0 log/0 log10/0 log1p/0 log2/0",
+    "logb/0 ltrim/0 ltrimstr/1 map/1 map_values/1 match/1 match/2 max/0 max_by/1 min/0",
+    "min_by/1 mktime/0 modf/0 nan/0 nearbyint/0 nextafter/2 nexttoward/2 normals/0 not/0",
+    "now/0 nth/1 nth/2 nulls/0 numbers/0 objects/0 path/1 paths/0 paths/1 pick/1 pow/2",
+    "range/1 range/2 range/3 recurse/0 recurse/1 recurse/2 remainder/2 repeat/1 reverse/0",
+    "rindex/1 rint/0 round/0 rtrim/0 rtrimstr/1 scalars/0 scalb/2 scalbln/2 scan/1 scan/2",
+    "select/1 setpath/2 significand/0 sin/0 sinh/0 skip/2 sort/0 sort_by/1 split/1 split/2",
+    "splits/1 splits/2 sqrt/0 startswith/1 stderr/0 strflocaltime/1 strftime/1 strings/0",
+    "strptime/1 sub/2 sub/3 tan/0 tanh/0 test/1 test/2 tgamma/0 to_entries/0 toboolean/0",
+    "todate/0 todateiso8601/0 tojson/0 tonumber/0 tostream/0 tostring/0 transpose/0 trim/0",
+    "trimstr/1 trunc/0 truncate_stream/1 type/0 unique/0 unique_by/1 until/2 utf8bytelength/0",
+    "values/0 walk/1 while/2 with_entries/1 y0/0 y1/0 yn/2"
 ]
 const isoTime = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -110,6 +111,9 @@ pub type Filter = Identity
     | PathsOf(body: Filter)
     | SetPath(path: Filter, new: Filter)
     | Update(target: Filter, change: Filter)
+    | Label(name: string, body: Part)
+    | Ask(question: Question)
+    | Act(action: Action, from: Filter)
     | Define(name: string, parameters: List[string], body: Part, rest: Part)
     | Call(name: string, arguments: List[Part]) implements Clone
 
@@ -119,6 +123,10 @@ type Part = Filter implements Clone:
 
     fn whole(self) -> Filter:
         ensure result == self
+
+pub type Question = NextInput | FileName | LineNumber
+
+pub type Action = Debug | Show | Break | Halt | HaltWith
 
 pub type Pair(key: Filter, value: Filter) implements Clone
 
@@ -330,6 +338,11 @@ law assignmentsBindBetweenAlternativesAndOr():
     ensure parse(". = null // null", [])
         == Ok(Alternative(Bind(one, "*change", Update(Identity, Variable("*change"))), one))
 
+law labelsAreNamed():
+    ensure parse("label $a | break $a", [])
+        == Ok(Label("*label-a", Act(Break, Variable("*label-a"))))
+    ensure parse("break $a", []) == Err(Unbound(6, "*label-a"))
+
 fn pipeAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 11
     if depth <= 0:
@@ -341,6 +354,8 @@ fn boundAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
     decreases depth, 9
     if isNext(source, at, "def"):
         return definedAt(source, tokenAt(source.text, at).end, depth)
+    if isNext(source, at, "label"):
+        return labelAt(source, tokenAt(source.text, tokenAt(source.text, at).end), depth)
     first = try operationAt(source, at, 0, depth)
     if not isNext(source, first.end, "as"):
         return Ok(first)
@@ -373,6 +388,28 @@ fn definedAt(source: Source, at: int, depth: int) -> Result[Parsed, Problem]:
     inner = Source(source.text, source.variables, source.functions + [found.name])
     rest = try pipeAt(inner, found.end, depth - 1)
     return Ok(Parsed(Define(found.name, found.parameters, found.body, rest.filter), rest.end))
+
+fn labelAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
+    decreases depth, 8
+    if depth <= 0:
+        return Err(TooDeep(token.start))
+    if token.kind is not Binding:
+        return Err(Unexpected(token.start))
+    name = labelOf(source, token)
+    inner = Source(source.text, source.variables + [name], source.functions)
+    body = try pipeAt(inner, try expect(source, token.end, "|"), depth - 1)
+    return Ok(Parsed(Label(name, body.filter), body.end))
+
+fn labelOf(source: Source, token: Token) -> string:
+    return "*label-" + textOf(source.text, token.start + 1, token.end)
+
+fn breakAt(source: Source, token: Token) -> Result[Parsed, Problem]:
+    if token.kind is not Binding:
+        return Err(Unexpected(token.start))
+    name = labelOf(source, token)
+    if not name in source.variables:
+        return Err(Unbound(token.start, name))
+    return Ok(Parsed(Act(Break, Variable(name)), token.end))
 
 fn functionAt(source: Source, at: int, depth: int) -> Result[Function, Problem]:
     decreases depth, 12
@@ -729,6 +766,7 @@ fn wordAt(source: Source, token: Token, depth: int) -> Result[Parsed, Problem]:
         case "true": return Ok(Parsed(Constant(value.Bool(true)), token.end))
         case "false": return Ok(Parsed(Constant(value.Bool(false)), token.end))
         case "if": return conditionAt(source, token.end, depth - 1)
+        case "break": return breakAt(source, tokenAt(source.text, token.end))
         case "reduce" | "foreach": return foldAt(source, name, token.end, depth - 1)
         case "try":
             body = try termAt(source, token.end, depth - 1)
@@ -800,6 +838,10 @@ fn libraryText(title: string) -> Option[string]:
     match title:
         case "recurse/1": return Some("def recurse(f): def r: ., (f | r); r;")
         case "recurse/2": return Some("def recurse(f; g): def r: ., (f | select(g) | r); r;")
+        case "inputs/0":
+            return Some(
+                "def inputs: try repeat(input) catch if . == \"break\" then empty else error end;"
+            )
         case "repeat/1": return Some("def repeat(f): def r: f, r; r;")
         case "while/2":
             return Some("def while(c; f): def r: if c then ., (f | r) else empty end; r;")
@@ -949,6 +991,13 @@ fn definitionOfNone(name: string) -> Option[Filter]:
         return Some(Unary(function.value, Identity))
     match name:
         case "empty": return Some(Nothing)
+        case "input": return Some(Ask(NextInput))
+        case "input_filename": return Some(Ask(FileName))
+        case "input_line_number": return Some(Ask(LineNumber))
+        case "debug": return Some(ahead(Act(Debug, Identity)))
+        case "stderr": return Some(ahead(Act(Show, Identity)))
+        case "halt": return Some(Act(Halt, Identity))
+        case "halt_error": return Some(haltedWith(numberConstant(5.0)))
         case "now": return Some(Variable("*now"))
         case "builtins": return Some(builtinsListed())
         case "env": return Some(Variable("ENV"))
@@ -1068,6 +1117,13 @@ fn ofType(name: string) -> Filter:
 fn isOfType(name: string) -> Filter:
     return Binary(Equal, Unary(TypeName, Identity), textConstant(name))
 
+fn ahead(message: Filter) -> Filter:
+    return Comma(message, Identity)
+
+fn haltedWith(status: Filter) -> Filter:
+    both = Collect(Comma(Identity, Variable("*status")))
+    return Bind(status, "*status", Act(HaltWith, both))
+
 fn builtinsListed() -> Filter:
     return Constant(
         value.Array([value.String(name) for name in string.join(builtins, " ").split(" ")])
@@ -1100,6 +1156,8 @@ fn definitionOfOne(name: string, argument: Filter) -> Option[Filter]:
         return Some(Binary(function.value, Identity, argument))
     match name:
         case "map": return Some(map(argument))
+        case "debug": return Some(ahead(Pipe(argument, Act(Debug, Identity))))
+        case "halt_error": return Some(haltedWith(argument))
         case "select": return Some(select(argument))
         case "error": return Some(Pipe(argument, Unary(Fail, Identity)))
         case "strflocaltime":

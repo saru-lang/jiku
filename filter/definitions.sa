@@ -48,6 +48,13 @@ impl definition(name: string, move arguments: List[Filter]) -> Option[Filter]:
             return None
         case _: return None
 
+impl ahead(move message: Filter) -> Filter:
+    return Comma(message, Part.of(Identity))
+
+impl haltedWith(move status: Filter) -> Filter:
+    both = Collect(Comma(Identity, Part.of(Variable("*status"))))
+    return Bind(status, "*status", Part.of(Act(HaltWith, both)))
+
 impl builtinsListed() -> Filter:
     text = string.join(builtins, " ")
     names = [value.String(name.clone()) for name in text.split(" ")]
@@ -79,6 +86,9 @@ impl definitionOfOne(name: string, move argument: Filter) -> Option[Filter]:
         return Some(Binary(function.value, Identity, argument))
     match name:
         case "map": return Some(map(argument))
+        case "debug":
+            return Some(ahead(Pipe(argument, Part.of(Act(Debug, Identity)))))
+        case "halt_error": return Some(haltedWith(argument))
         case "select": return Some(select(argument))
         case "error": return Some(Pipe(argument, Part.of(Unary(Fail, Identity))))
         case "strflocaltime":

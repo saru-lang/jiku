@@ -3,7 +3,7 @@ Usage: jiku [OPTIONS] FILTER [FILE...]
 
 Reads JSON from the files or the standard input, and writes what the filter gives for each value.
 
-  -n, --null-input           read nothing, and use null as the only input
+  -n, --null-input           use null as the only input, and read only what input and inputs ask for
   -R, --raw-input            read each line as a string
   -s, --slurp                read all inputs into one array, or with -R into one string
       --stream               read each value as a stream of its leaves with their paths
@@ -18,8 +18,8 @@ Reads JSON from the files or the standard input, and writes what the filter give
   -M, --monochrome-output    write no colors, which wins over -C
       --tab                  indent with tabs
       --indent N             indent with N spaces, 0 to 7
-      --unbuffered           for scripts written for jq, and changes nothing
-  -b, --binary               the same
+      --unbuffered           write each result at once, also to a file or a pipe
+  -b, --binary               for scripts written for jq, and changes nothing
   -e, --exit-status          exit with 1 if the last result is false or null, with 4 if there is none
   -f, --from-file            the first argument is a file with the filter
       --arg NAME TEXT        set $NAME to a string

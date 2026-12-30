@@ -1,11 +1,17 @@
 use evaluation
 use filter
+use machine
 use std::errors
 use std::io
 use std::text::scanner
 use value
 
+const byteOrderMark: bytes = "\xef\xbb\xbf"
+const largestStatus = 0x7fffffff
+const farthest = 0x1000000000000000
+const longestEscape = 12
 const longestInput = 0x1000000000000
+const nulText = "Cannot dump a string containing NUL with --raw-output0 option"
 
 type Command = Run(options: Options, arguments: List[bytes]) | Help | Version
 
@@ -20,6 +26,8 @@ type Options(
     endsWithNul: bool,
     hasMark: bool,
     isStream: bool,
+    isUnbuffered: bool,
+    countsLines: bool,
     color: Color,
     style: value.Style,
     variables: evaluation.Variables,
@@ -39,14 +47,78 @@ type Misuse = UnknownOption(option: bytes)
     | NoJson(option: bytes)
     | BadIndent
 
-type Reply(output: bytes, ending: Ending)
+type Reply(output: bytes, messages: bytes, last: Option[value.Value], state: State)
 
-type Ending(messages: bytes, last: Option[value.Value], state: State)
+type State = Unused | Finished | Failed | Stopped(status: int) | Starved
 
-type State = Unused | Finished | Failed
+type Played(reply: Reply, at: int)
+
+type Step(seen: int, isOver: bool, place: machine.Place)
+
+type Progress(supply: machine.Supply, at: int)
+
+type Reading = More
+    | Over
+    | Taken(items: List[value.Value], count: int)
+    | Unreadable(at: int, count: int)
+
+type Ending(
+    last: Option[value.Value],
+    state: State,
+    unreadable: Option[errors.Problem],
+    ghost steps: List[Step],
+    ghost told: List[effects.Effect],
+    ghost said: List[effects.Effect]
+)
+
+type Desk(
+    text: bytes,
+    start: int,
+    held: bytes,
+    waiting: List[machine.Supplied],
+    next: int,
+    place: machine.Place,
+    last: machine.Place,
+    isBegun: bool,
+    isOver: bool,
+    problem: Option[errors.Problem],
+    count: int,
+    ghost steps: List[Step],
+    ghost told: List[effects.Effect],
+    ghost said: List[effects.Effect],
+    ghost supply: machine.Supply,
+    ghost passed: int,
+    ghost at: int,
+    ghost output: bytes,
+    ghost messages: bytes,
+    ghost sent: bytes
+)
+
+type Spent(last: Option[value.Value], state: State)
+
+type Taking = Input(value: value.Value) | Broken(why: value.Value) | NoMore | Unknown
+
+type Console[S: Source, W: io.Writer, E: io.Writer](source: S, out: W, err: E)
+
+interface Source:
+    ghost fn given(self) -> bytes
+
+    fn read(mut self, mut into: bytes, isLarge: bool) -> more: Result[bool, errors.Problem]:
+        ensure into == old(into) + into[len(old(into)):]
+        ensure self.given() == old(self).given() + into[len(old(into)):]
+        ensure more is Ok implies more.value == (len(into) > len(old(into)))
+        ensure effects.areFileAccesses()
+
+    fn left(self) -> int
+
+    fn place(mut self, text: bytes, count: int) -> place: machine.Place:
+        ensure self.given() == old(self).given()
+        ensure place.line >= 0
 
 fn usualOptions() -> Options:
     return Options(
+        false,
+        false,
         false,
         false,
         false,
@@ -219,7 +291,8 @@ fn withOption(options: Options, option: bytes) -> Result[Options, Misuse]:
         case "--raw-output0": return Ok(options.with(isRaw = true, endsWithNul = true))
         case "--seq": return Ok(options.with(hasMark = true))
         case "--stream": return Ok(options.with(isStream = true))
-        case "--binary" | "--unbuffered": return Ok(options)
+        case "--binary": return Ok(options)
+        case "--unbuffered": return Ok(options.with(isUnbuffered = true))
         case "--tab": return Ok(withIndent(options, Some("\t")))
         case _: return withLetters(options, option, len(option))
 
@@ -255,80 +328,261 @@ fn message(why: Misuse) -> string:
         case NoJson(option): return "invalid JSON text passed to " + textOf(option)
         case BadIndent: return "--indent takes a number between 0 and 7"
 
-fn answerAll[W: io.Writer](
-    program: evaluation.Program, options: Options, text: bytes, mut out: W
+fn answerAll[S: Source, W: io.Writer, E: io.Writer](
+    program: evaluation.Program,
+    options: Options,
+    mut console: Console[S, W, E],
+    ghost foreseen: machine.Supply
 ) -> Result[Ending, errors.Problem]:
-    require len(text) <= longestInput
-    ensure result is Ok implies result.value == reply(program, options, text).ending
-    ensure result is Ok
-        implies out.hasTaken(old(out), effects, reply(program, options, text).output)
+    require console.source.given() == ""
+    given = console.source.given()
+    expected = reply(program, options, foreseen)
+    ensure result is Ok implies areSteps(result.value.steps, given)
+    ensure result is Ok and supplied(options, given, result.value.steps) == foreseen
+        implies console.out.hasTaken(old(console).out, result.value.told, expected.output)
+            and console.err.hasTaken(old(console).err, result.value.said, expected.messages)
+            and result.value.state == expected.state
+            and result.value.last == expected.last
 
-fn reply(program: evaluation.Program, options: Options, text: bytes) -> Reply:
-    require len(text) <= longestInput
-    if options.isInputNull:
-        return answer(program, options, value.Null)
-    if options.isInputText and options.isInputJoined:
-        return answer(program, options, valueOfText(text))
-    if options.isInputText:
-        return repliesToLines(program, options, text, 0)
+fn areSteps(steps: List[Step], text: bytes) -> bool:
+    return all(0 <= step.seen <= len(text) for step in steps)
+
+fn supplied(options: Options, text: bytes, steps: List[Step]) -> machine.Supply:
+    return progress(options, text, steps, len(steps)).supply
+
+fn progress(options: Options, text: bytes, steps: List[Step], n: int) -> done: Progress:
+    decreases n
+    ensure done.at >= 0
+    if n <= 0 or n > len(steps):
+        return Progress(machine.Supply([], None), 0)
+    return stepped(options, text, progress(options, text, steps, n - 1), steps[n - 1])
+
+fn stepped(options: Options, text: bytes, before: Progress, step: Step) -> done: Progress:
+    ensure before.at >= 0 implies done.at >= 0
+    if before.supply.end is Some or not before.at <= step.seen <= len(text):
+        return before
+    known = before.supply.items
+    match readingOf(options, text[before.at:step.seen], isBegun(before), step.isOver):
+        case More: return before
+        case Over: return Progress(machine.Supply(known, Some(step.place)), before.at)
+        case Taken(items, count):
+            more = [machine.Supplied(Ok(item), step.place) for item in items]
+            return Progress(machine.Supply(known + more, None), before.at + max(count, 0))
+        case Unreadable(at, count):
+            one = machine.Supplied(Err(unreadableAt(before.at, at)), step.place)
+            return Progress(machine.Supply(known + [one], None), before.at + max(count, 0))
+
+fn isBegun(before: Progress) -> bool:
+    return before.at > 0 or len(before.supply.items) > 0
+
+fn unreadableAt(passed: int, at: int) -> value.Value:
+    return value.String(f"parse error at byte {min(passed + at, farthest)}")
+
+fn readingOf(options: Options, text: bytes, isLater: bool, isOver: bool) -> reading: Reading:
+    ensure reading is Taken implies 0 <= reading.count <= len(text)
+    ensure isOver implies reading is not More
+    ensure reading is Unreadable implies 0 <= reading.count <= len(text) and 0 <= reading.at
     if options.isInputJoined:
-        return replyToWhole(program, options, text, markEnd(text), [])
-    return replies(program, options, text, markEnd(text))
+        if not isOver:
+            return More
+        return Over if isLater else wholeOf(options, text)
+    if options.isInputText:
+        return lineOf(text, isOver)
+    if not isLater and not isOver and len(text) < 3 and byteOrderMark.startsWith(text):
+        return More
+    at = 0 if isLater else markEnd(text)
+    match value.next(text, at):
+        case value.End: return Over if isOver else More
+        case value.Found(given, end):
+            if not isOver and isCutAt(text, end, options.countsLines):
+                return More
+            return Taken(partsOf(given, options), end)
+        case value.Malformed(place):
+            if not isOver and isCutWithin(text, place):
+                return More
+            return Unreadable(place, afterLine(text, place))
+
+law whatIsCutWaits():
+    usual = usualOptions()
+    ensure readingOf(usual, "1\n", false, false) == Taken([value.Number(1.0)], 1)
+    ensure readingOf(usual, "\xef\xbb", false, false) == More
+    ensure readingOf(usual, "[1] 23", true, false) == Taken([value.Array([value.Number(1.0)])], 3)
+    ensure readingOf(usual, " 23", true, false) == More
+    ensure readingOf(usual, " 23", true, true) == Taken([value.Number(23.0)], 3)
+    ensure readingOf(usual, " ", true, true) == Over
+
+fn wholeOf(options: Options, text: bytes) -> whole: Reading:
+    ensure whole is Taken or whole is Unreadable
+    ensure whole is Taken implies whole.count == len(text)
+    ensure whole is Unreadable implies whole.count == len(text) and 0 <= whole.at
+    if options.isInputText:
+        return Taken([value.String(textOf(text))], len(text))
+    return allOf(options, text, markEnd(text), [])
+
+fn allOf(options: Options, text: bytes, at: int, before: List[value.Value]) -> whole: Reading:
+    decreases len(text) - at
+    require 0 <= at <= len(text)
+    ensure whole is Taken or whole is Unreadable
+    ensure whole is Taken implies whole.count == len(text)
+    ensure whole is Unreadable implies whole.count == len(text) and 0 <= whole.at
+    match value.next(text, at):
+        case value.End: return Taken([value.Array(before)], len(text))
+        case value.Malformed(place): return Unreadable(place, len(text))
+        case value.Found(given, end):
+            return allOf(options, text, end, before + partsOf(given, options))
+
+fn lineOf(text: bytes, isOver: bool) -> line: Reading:
+    ensure line is not Unreadable
+    ensure line is Taken implies 0 <= line.count <= len(text)
+    end = lineEnd(text, 0)
+    if end >= len(text) and not isOver:
+        return More
+    if len(text) == 0:
+        return Over
+    return Taken([value.String(textOf(text[:end]))], min(end + 1, len(text)))
+
+law linesAreTakenOneByOne():
+    ensure lineOf("a\nb", false) == Taken([value.String("a")], 2)
+    ensure lineOf("b", false) == More
+    ensure lineOf("b", true) == Taken([value.String("b")], 1)
+    ensure lineOf("", true) == Over
+
+fn isCutAt(text: bytes, end: int, needsLine: bool) -> bool:
+    require 0 < end <= len(text)
+    if needsLine and lineEnd(text, end) >= len(text):
+        return true
+    return end >= len(text) and not text[end - 1] in "\"]}"
+
+fn isCutWithin(text: bytes, at: int) -> bool:
+    require 0 <= at <= len(text)
+    if at < len(text) and text[at] == '\\':
+        return len(text) - at < longestEscape
+    return wordEnd(text, at) >= len(text)
+
+fn wordEnd(text: bytes, at: int) -> end: int:
+    decreases len(text) - at
+    require 0 <= at <= len(text)
+    ensure at <= end <= len(text)
+    if at < 0 or at >= len(text) or text[at] in " \t\r\n\"[]{},:":
+        return at
+    return wordEnd(text, at + 1)
+
+fn afterLine(text: bytes, at: int) -> end: int:
+    require 0 <= at <= len(text)
+    ensure at <= end <= len(text)
+    return min(lineEnd(text, at) + 1, len(text))
 
 fn markEnd(text: bytes) -> at: int:
     ensure 0 <= at <= len(text)
-    return 3 if text.startsWith("\xef\xbb\xbf") else 0
-
-fn replies(program: evaluation.Program, options: Options, text: bytes, at: int) -> Reply:
-    decreases len(text) - at
-    require 0 <= at <= len(text)
-    match value.next(text, at):
-        case value.End: return Reply("", Ending("", None, Unused))
-        case value.Malformed(place): return unreadable(place)
-        case value.Found(input, end):
-            return followed(answered(program, options, input), replies(program, options, text, end))
-
-fn replyToWhole(
-    program: evaluation.Program, options: Options, text: bytes, at: int, before: List[value.Value]
-) -> Reply:
-    decreases len(text) - at
-    require 0 <= at <= len(text)
-    match value.next(text, at):
-        case value.End: return answer(program, options, value.Array(before))
-        case value.Malformed(place): return unreadable(place)
-        case value.Found(input, end):
-            return replyToWhole(program, options, text, end, before + partsOf(input, options))
-
-fn repliesToLines(program: evaluation.Program, options: Options, text: bytes, at: int) -> Reply:
-    decreases len(text) - at
-    require len(text) <= longestInput
-    if at < 0 or at >= len(text):
-        return Reply("", Ending("", None, Unused))
-    end = lineEnd(text, at)
-    first = answer(program, options, valueOfText(text[at:end]))
-    return followed(first, repliesToLines(program, options, text, end + 1))
+    return 3 if text.startsWith(byteOrderMark) else 0
 
 fn lineEnd(s: bytes, at: int) -> end: int:
     decreases len(s) - at
     ensure at <= end and (at <= len(s) implies end <= len(s))
     return at if at < 0 or at >= len(s) or s[at] == '\n' else lineEnd(s, at + 1)
 
-fn valueOfText(s: bytes) -> value.Value:
-    require len(s) <= longestInput
-    return value.String(textOf(s.toUtf8()))
+fn partsOf(input: value.Value, options: Options) -> List[value.Value]:
+    return value.eventsOf(input) if options.isStream else [input]
+
+fn reply(program: evaluation.Program, options: Options, supply: machine.Supply) -> Reply:
+    if options.isInputNull:
+        return answer(program, options, value.Null, supply, 0).reply
+    return replies(program, options, supply, 0)
+
+fn replies(program: evaluation.Program, options: Options, supply: machine.Supply, at: int) -> Reply:
+    decreases len(supply.items) - at
+    if at < 0 or at >= len(supply.items):
+        return Reply("", "", None, Starved if supply.end is None else Unused)
+    match supply.items[at].given:
+        case Err(why): return Reply("", unreadableText(why), None, Failed)
+        case Ok(input):
+            found = answer(program, options, input, supply, at + 1)
+            if isLast(found.reply.state):
+                return found.reply
+            next = max(found.at, at + 1)
+            return followed(found.reply, replies(program, options, supply, next))
+
+fn isLast(state: State) -> bool:
+    return state is Stopped or state is Starved
+
+fn unreadableText(why: value.Value) -> bytes:
+    return "jiku: " + (why.text.bytes if why is value.String else value.write(why)) + "\n"
 
 fn followed(first: Reply, second: Reply) -> Reply:
     return Reply(
         first.output + second.output,
-        Ending(
-            first.ending.messages + second.ending.messages,
-            first.ending.last if second.ending.last is None else second.ending.last,
-            first.ending.state if second.ending.state is Unused else second.ending.state
-        )
+        first.messages + second.messages,
+        first.last if second.last is None else second.last,
+        first.state if second.state is Unused else second.state
     )
 
-fn unreadable(at: int) -> Reply:
-    return Reply("", Ending("jiku: parse error at byte " + at.decimal() + "\n", None, Failed))
+fn answer(
+    program: evaluation.Program,
+    options: Options,
+    input: value.Value,
+    supply: machine.Supply,
+    at: int
+) -> Played:
+    return played(options, evaluation.answers(supply, program, input), supply, at)
+
+fn played(options: Options, found: evaluation.Outcome, supply: machine.Supply, at: int) -> Played:
+    decreases size(found)
+    match found:
+        case evaluation.Done: return Played(Reply("", "", None, Finished), at)
+        case evaluation.Failed(why): return Played(lastWords(why), at)
+        case evaluation.Gives(given, rest):
+            if options.endsWithNul and hasNul(given):
+                return Played(Reply("", failureText(value.String(nulText)), None, Failed), at)
+            return after(
+                Reply(shown(given, options), "", Some(given), Unused),
+                played(options, rest, supply, at)
+            )
+        case evaluation.Tells(message, rest):
+            said = Reply("", messageText(message, options), None, Unused)
+            return after(said, played(options, rest, supply, at))
+        case evaluation.Asks(question, answers):
+            next = placeAfter(question, supply, at)
+            return played(options, evaluation.answerAt(answers, at), supply, next)
+
+fn after(first: Reply, rest: Played) -> Played:
+    return Played(followed(first, rest.reply), rest.at)
+
+fn takingAt(supply: machine.Supply, at: int) -> Taking:
+    if 0 <= at < len(supply.items):
+        match supply.items[at].given:
+            case Ok(input): return Input(input)
+            case Err(why): return Broken(why)
+    return NoMore if supply.end is Some else Unknown
+
+fn placeAfter(question: filter.Question, supply: machine.Supply, at: int) -> int:
+    return at + 1 if question is filter.NextInput and at <= len(supply.items) else at
+
+fn lastWords(why: machine.Stop) -> Reply:
+    match why:
+        case machine.Raised(said): return Reply("", failureText(said), None, Failed)
+        case machine.Halted(by):
+            message = by.value.message
+            text = haltText(message.value) if message is Some else ""
+            return Reply("", text, None, Stopped(by.value.status))
+        case machine.Waiting: return Reply("", "", None, Starved)
+
+fn haltText(message: value.Value) -> bytes:
+    match message:
+        case value.Null: return ""
+        case value.String(text): return text.bytes
+        case _: return value.write(message) + "\n"
+
+fn messageText(message: machine.Message, options: Options) -> bytes:
+    match message:
+        case machine.Debugged(given):
+            both = value.Array([value.String("DEBUG:"), given])
+            return value.write(both, options.style.with(indent = None)) + "\n"
+        case machine.Shown(given):
+            return given.text.bytes if given is value.String else value.write(given)
+
+fn valueOfText(s: bytes) -> value.Value:
+    require len(s) <= longestInput
+    return value.String(textOf(s.toUtf8()))
 
 fn contentOf(text: bytes, isText: bool) -> Option[value.Value]:
     require len(text) <= longestInput
@@ -350,55 +604,6 @@ fn argumentsShown(options: Options) -> value.Value:
     return value.pairOf(
         "positional", value.Array(options.positional), "named", value.Object(options.variables)
     )
-
-fn separated(text: bytes, options: Options) -> bytes:
-    return text.replace("\x1e", "\n") if options.hasMark else text
-
-fn partsOf(input: value.Value, options: Options) -> List[value.Value]:
-    return value.eventsOf(input) if options.isStream else [input]
-
-fn answered(program: evaluation.Program, options: Options, input: value.Value) -> Reply:
-    parts = partsOf(input, options)
-    return answersTo(program, options, parts, len(parts))
-
-fn answersTo(
-    program: evaluation.Program, options: Options, inputs: List[value.Value], n: int
-) -> Reply:
-    decreases n
-    if n <= 0 or n > len(inputs):
-        return Reply("", Ending("", None, Unused))
-    return followed(
-        answersTo(program, options, inputs, n - 1), answer(program, options, inputs[n - 1])
-    )
-
-fn answer(program: evaluation.Program, options: Options, input: value.Value) -> Reply:
-    found = evaluation.answers(program, input)
-    count = writable(found.values, len(found.values), options)
-    last = Some(found.values[count - 1]) if count > 0 else None
-    output = written(found.values, count, options)
-    if count < len(found.values):
-        why = "Cannot dump a string containing NUL with --raw-output0 option"
-        return Reply(output, Ending(failureText(value.String(why)), last, Failed))
-    if found.failure is None:
-        return Reply(output, Ending("", last, Finished))
-    return Reply(output, Ending(failureText(found.failure.value), last, Failed))
-
-fn written(values: List[value.Value], n: int, options: Options) -> bytes:
-    decreases n
-    if n <= 0 or n > len(values):
-        return ""
-    return written(values, n - 1, options) + shown(values[n - 1], options)
-
-fn writable(values: List[value.Value], n: int, options: Options) -> count: int:
-    decreases n
-    require 0 <= n <= len(values)
-    ensure 0 <= count <= n
-    if n <= 0 or not options.endsWithNul:
-        return n
-    before = writable(values, n - 1, options)
-    if before < n - 1 or hasNul(values[n - 1]):
-        return before
-    return n
 
 fn hasNul(given: value.Value) -> bool:
     return given is value.String and 0 in given.text.bytes
@@ -429,9 +634,12 @@ fn failureText(why: value.Value) -> bytes:
         case value.String(text): return "jiku: error: " + text.bytes + "\n"
         case _: return "jiku: error (not a string): " + value.write(why) + "\n"
 
-fn exitStatus(ending: Ending, options: Options) -> int:
-    if ending.state is Failed:
-        return 5
+fn exitStatus(ending: Ending, options: Options) -> code: int:
+    ensure 0 <= code < 256
+    match ending.state:
+        case Stopped(status): return haltStatus(status, options.hasExitStatus)
+        case Failed: return 5
+        case _: pass
     if not options.hasExitStatus:
         return 0
     if ending.last is None:
@@ -439,6 +647,13 @@ fn exitStatus(ending: Ending, options: Options) -> int:
     match ending.last.value:
         case value.Null | value.Bool(false): return 1
         case _: return 0
+
+fn haltStatus(status: int, isExact: bool) -> code: int:
+    ensure 0 <= code < 256
+    within = max(-largestStatus - 1, min(status, largestStatus))
+    if within < 0:
+        return -within % 256 if isExact else 0
+    return within % 256
 
 fn problemText(why: filter.Problem, text: bytes) -> string:
     match why:

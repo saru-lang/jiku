@@ -101,3 +101,11 @@
 2000	-	([range(N) | "abc"] | add) as $text | [range(N) as $i | $i] | length
 5000	-	[range(N) | "user\(.)" | sub("[0-9]+"; "x")] | length
 5000	-	"^u" as $re | [range(N) | "user\(.)" | select(test($re))] | length
+10000	range(N)	[., (try input catch null)]
+10000	range(N)	[., inputs] | length
+10000	range(N)	reduce inputs as $x (.; . + $x)
+10000	range(N)	input_line_number
+10000	-	[range(N) | label $x | ., break $x] | length
+10000	-	label $x | range(N) | if . == N - 1 then break $x else empty end
+2000	-	range(N) | label $a | label $b | break $a
+10000	-	[range(N) | debug] | length

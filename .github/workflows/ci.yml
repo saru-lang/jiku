@@ -68,5 +68,6 @@ jobs:
           echo "$HOME/counting/usr/bin" >> "$GITHUB_PATH"
           echo "VALGRIND_LIB=$HOME/counting/usr/libexec/valgrind" >> "$GITHUB_ENV"
       - run: saru build -o "$RUNNER_TEMP/jiku" .
+      - run: python3 tests/follow.py --jiku "$RUNNER_TEMP/jiku"
       - run: python3 tests/cost.py --jiku "$RUNNER_TEMP/jiku" --jq ~/counting/jq | tee "$GITHUB_STEP_SUMMARY"
         shell: bash
