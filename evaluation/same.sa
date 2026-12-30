@@ -1,27 +1,81 @@
 use filter
 use value
 
+lemma eachOfOne(from: Outcome, step: fn(value.Value) -> Outcome):
+    require from is Gives and from.rest is Done
+    ensure each(from, step) == step(from.value)
+    endedIsNothing(step(from.value))
+
+lemma endedIsNothing(found: Outcome):
+    ensure followed(found, Done) == found
+    decreases size(found)
+    match found:
+        case Gives(_, rest) | Tells(_, rest): endedIsNothing(rest)
+        case Asks(_, answers): endsAreNothing(answers)
+        case _: pass
+
+lemma endsAreNothing(answers: Answers):
+    ensure eachFollowed(answers, Done) == answers
+    decreases size(answers)
+    match answers:
+        case Always(answer): endedIsNothing(answer)
+        case Once(answer, rest):
+            endedIsNothing(answer)
+            endsAreNothing(rest)
+
+fn valuesIn(found: Outcome) -> List[value.Value]:
+    decreases size(found)
+    match found:
+        case Done | Failed(_): return []
+        case Gives(given, rest): return [given] + valuesIn(rest)
+        case Asks(_, answers): return valuesInAnswers(answers)
+        case Tells(_, rest): return valuesIn(rest)
+
+fn valuesInAnswers(answers: Answers) -> List[value.Value]:
+    decreases size(answers)
+    match answers:
+        case Always(answer): return valuesIn(answer)
+        case Once(answer, rest): return valuesIn(answer) + valuesInAnswers(rest)
+
 lemma followedIsAssociative(a: Outcome, b: Outcome, c: Outcome):
     ensure followed(followed(a, b), c) == followed(a, followed(b, c))
-    pass
+    decreases size(a)
+    match a:
+        case Gives(_, rest) | Tells(_, rest): followedIsAssociative(rest, b, c)
+        case Asks(_, answers): answersAreAssociative(answers, b, c)
+        case _: pass
+
+lemma answersAreAssociative(answers: Answers, b: Outcome, c: Outcome):
+    ensure eachFollowed(eachFollowed(answers, b), c) == eachFollowed(answers, followed(b, c))
+    decreases size(answers)
+    match answers:
+        case Always(answer): followedIsAssociative(answer, b, c)
+        case Once(answer, rest):
+            followedIsAssociative(answer, b, c)
+            answersAreAssociative(rest, b, c)
 
 lemma eachSame(from: Outcome, f: fn(value.Value) -> Outcome, g: fn(value.Value) -> Outcome):
-    require all(f(from.values[i]) == g(from.values[i]) for i in range(len(from.values)))
+    require all(f(v) == g(v) for v in valuesIn(from))
     ensure each(from, f) == each(from, g)
-    eachFirstSame(from.values, len(from.values), f, g)
+    decreases size(from)
+    match from:
+        case Gives(given, rest):
+            assert valuesIn(from) == [given] + valuesIn(rest)
+            assert f(given) == g(given)
+            eachSame(rest, f, g)
+        case Tells(_, rest): eachSame(rest, f, g)
+        case Asks(_, answers): eachAnswerSame(answers, f, g)
+        case _: pass
 
-lemma eachFirstSame(
-    values: List[value.Value], n: int, f: fn(value.Value) -> Outcome, g: fn(value.Value) -> Outcome
+lemma eachAnswerSame(
+    answers: Answers, f: fn(value.Value) -> Outcome, g: fn(value.Value) -> Outcome
 ):
-    require 0 <= n and n <= len(values)
-    require all(f(values[i]) == g(values[i]) for i in range(n))
-    ensure eachFirst(values, n, f) == eachFirst(values, n, g)
-    decreases n
-    if n > 0:
-        eachFirstSame(values, n - 1, f, g)
-        assert f(values[n - 1]) == g(values[n - 1])
-
-lemma eachOfOne(from: Outcome, step: fn(value.Value) -> Outcome):
-    require len(from.values) == 1 and from.failure is None
-    ensure each(from, step) == step(from.values[0])
-    pass
+    require all(f(v) == g(v) for v in valuesInAnswers(answers))
+    ensure eachAnswer(answers, f) == eachAnswer(answers, g)
+    decreases size(answers)
+    match answers:
+        case Always(answer): eachSame(answer, f, g)
+        case Once(answer, rest):
+            assert valuesInAnswers(answers) == valuesIn(answer) + valuesInAnswers(rest)
+            eachSame(answer, f, g)
+            eachAnswerSame(rest, f, g)

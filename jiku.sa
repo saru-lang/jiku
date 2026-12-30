@@ -1,15 +1,24 @@
 use evaluation
 use filter
+use machine
 use std::encoding::json
 use std::errors
 use std::io
 use value
 
-type Reading = Read(command: Result[Command, Misuse])
+const mostHeld = 0x10000
+
+type Parsing = Read(command: Result[Command, Misuse])
     | Going(at: int, options: Options, before: List[bytes], rest: Rest)
+
+type Scan(at: int, depth: int, where: Where, isWhole: bool)
+
+type Where = Between | InWord | InText | Escaped
 
 impl usualOptions() -> Options:
     return Options(
+        false,
+        false,
         false,
         false,
         false,
@@ -72,7 +81,7 @@ fn restRead(
 
 fn argumentRead(
     args: List[bytes], at: int, move options: Options, move before: List[bytes], move rest: Rest
-) -> reading: Reading:
+) -> reading: Parsing:
     require 0 <= at <= len(args)
     asked = commandFrom(args[at:], options, before, rest)
     ensure reading is Read implies reading.command == asked
@@ -122,7 +131,7 @@ fn argumentRead(
 
 fn variableRead(
     args: List[bytes], at: int, move options: Options, move before: List[bytes], move rest: Rest
-) -> reading: Reading:
+) -> reading: Parsing:
     require 0 <= at < len(args) and (args[at] == "--arg" or args[at] == "--argjson")
     asked = commandFrom(args[at:], options, before, rest)
     ensure reading is Read implies reading.command == asked
@@ -250,7 +259,8 @@ impl withOption(options: Options, option: bytes) -> Result[Options, Misuse]:
         case "--raw-output0": return Ok(options.clone().with(isRaw = true, endsWithNul = true))
         case "--seq": return Ok(options.clone().with(hasMark = true))
         case "--stream": return Ok(options.clone().with(isStream = true))
-        case "--binary" | "--unbuffered": return Ok(options.clone())
+        case "--binary": return Ok(options.clone())
+        case "--unbuffered": return Ok(options.clone().with(isUnbuffered = true))
         case "--tab": return Ok(withIndent(options, Some("\t")))
         case _: return withLetters(options, option, len(option))
 
@@ -282,152 +292,1063 @@ impl withLetter(options: Options, option: bytes, letter: int) -> Result[Options,
         case 'f': return Ok(options.clone().with(isFilterInFile = true))
         case _: return Err(UnknownOption(option.clone()))
 
-impl answerAll[W: io.Writer](
-    program: evaluation.Program, options: Options, text: bytes, mut out: W
+impl answerAll[S: Source, W: io.Writer, E: io.Writer](
+    program: evaluation.Program,
+    options: Options,
+    mut console: Console[S, W, E],
+    ghost foreseen: machine.Supply
 ) -> Result[Ending, errors.Problem]:
+    mut desk = newDesk()
+    proof:
+        console.out.tookNone()
+        console.err.tookNone()
+        nothingIsRead(options, console.source.given(), desk)
+        assert isWritten(old(console), console, desk)
+    spent = try runAll(program, options, mut console, mut desk, old(console), foreseen)
+    try flush(options, old(console), mut console, mut desk)
+    proof:
+        steps = desk.steps
+        assert supplied(options, console.source.given(), steps) == desk.supply
+        assert desk.supply == foreseen implies isForeseen(desk, foreseen)
+        assert desk.output == desk.sent
+    match move spent:
+        case Spent(last, state): return Ok(endingOf(desk, last, state))
+
+fn newDesk() -> Desk:
+    ensure result
+        == Desk(
+            "",
+            0,
+            "",
+            [],
+            0,
+            machine.Place(value.Null, 0),
+            machine.Place(value.Null, 0),
+            false,
+            false,
+            None,
+            0,
+            [],
+            [],
+            [],
+            machine.Supply([], None),
+            0,
+            0,
+            "",
+            "",
+            ""
+        )
+    return Desk(
+        "",
+        0,
+        "",
+        [],
+        0,
+        machine.Place(value.Null, 0),
+        machine.Place(value.Null, 0),
+        false,
+        false,
+        None,
+        0,
+        [],
+        [],
+        [],
+        machine.Supply([], None),
+        0,
+        0,
+        "",
+        "",
+        ""
+    )
+
+lemma nothingIsRead(options: Options, given: bytes, desk: Desk):
+    require given == "" and desk == newDesk()
+    ensure isRead(options, given, desk) and isPlaced(desk)
+    assert progress(options, given, [], 0) == Progress(machine.Supply([], None), 0)
+    assert machine.placeAfter(machine.Supply([], None), 0) == machine.Place(value.Null, 0)
+
+fn isRead(options: Options, given: bytes, desk: Desk) -> bool:
+    done = progress(options, given, desk.steps, len(desk.steps))
+    return areSteps(desk.steps, given)
+        and done == Progress(desk.supply, desk.passed)
+        and 0 <= desk.passed <= len(given)
+        and desk.count == min(desk.passed, farthest)
+        and 0 <= desk.start <= len(desk.text)
+        and desk.text[desk.start:] == given[desk.passed:]
+        and desk.isBegun == isBegun(done)
+
+fn isPlaced(desk: Desk) -> bool:
+    items = desk.supply.items
+    return 0 <= desk.at <= len(items) + 1
+        and desk.isOver == (desk.supply.end is Some)
+        and (desk.supply.end is Some implies desk.supply.end.value == desk.last)
+        and (desk.at > len(items) implies desk.isOver or desk.problem is Some)
+        and 0 <= desk.next <= len(desk.waiting)
+        and desk.waiting[desk.next:] == items[min(desk.at, len(items)):]
+        and desk.place == machine.placeAfter(desk.supply, desk.at)
+
+fn isWritten[S: Source, W: io.Writer, E: io.Writer](
+    first: Console[S, W, E], now: Console[S, W, E], desk: Desk
+) -> bool:
+    return now.out.hasTaken(first.out, desk.told, desk.sent)
+        and now.err.hasTaken(first.err, desk.said, desk.messages)
+        and desk.output == desk.sent + desk.held
+
+fn runAll[S: Source, W: io.Writer, E: io.Writer](
+    program: evaluation.Program,
+    options: Options,
+    mut console: Console[S, W, E],
+    mut desk: Desk,
+    ghost first: Console[S, W, E],
+    ghost foreseen: machine.Supply
+) -> Result[Spent, errors.Problem]:
+    require isSound(options, first, console, desk)
+    require desk.at == 0 and desk.output == "" and desk.messages == ""
+    whole = reply(program, options, foreseen)
+    ensure result is Ok implies isSound(options, first, console, desk)
+    ensure result is Ok and isForeseen(desk, foreseen)
+        implies Reply(desk.output, desk.messages, result.value.last, result.value.state) == whole
     if options.isInputNull:
-        return writeOne(answer(program, options, value.Null), mut out)
-    if options.isInputText and options.isInputJoined:
-        return writeOne(answer(program, options, valueOfShortText(text)), mut out)
-    if options.isInputText:
-        return writeLines(program, options, text, 0, mut out)
-    if options.isInputJoined:
-        return writeSlurp(program, options, text, markEnd(text), mut out)
-    return writeReplies(program, options, text, markEnd(text), mut out)
-
-fn writeOne[W: io.Writer](move found: Reply, mut out: W) -> Result[Ending, errors.Problem]:
-    ensure result is Ok implies result.value == found.ending
-    ensure result is Ok implies out.hasTaken(old(out), effects, found.output)
-    try out.write(found.output)
-    match move found:
-        case Reply(_, ending): return Ok(ending)
-
-fn valueOfShortText(s: bytes) -> value.Value:
-    require len(s) <= longestInput
-    ensure result == valueOfText(s)
-    return value.String(textOf(s.toUtf8()))
-
-fn writeLines[W: io.Writer](
-    program: evaluation.Program, options: Options, text: bytes, at: int, mut out: W
-) -> Result[Ending, errors.Problem]:
-    require len(text) <= longestInput and 0 <= at and at <= len(text)
-    whole = repliesToLines(program, options, text, at)
-    ensure result is Ok implies result.value == whole.ending
-    ensure result is Ok implies out.hasTaken(old(out), effects, whole.output)
-    proof:
-        mut sofar: Reply = Reply("", Ending("", None, Unused))
-        out.tookNone()
-        replyNothingChanges(whole)
-    mut done = Ending("", None, Unused)
-    mut i = at
-    while i < len(text):
-        invariant followed(sofar, repliesToLines(program, options, text, i)) == whole
-        invariant sofar.ending == done
-        invariant out.hasTaken(old(out), effects, sofar.output)
-        decreases len(text) + 1 - i
-        end = lineEnd(text, i)
-        found = answer(program, options, valueOfShortText(text[i:end]))
+        running = program.start(value.Null, foreseen)
         proof:
-            before = out
-            did = effects
-            assert repliesToLines(program, options, text, i)
-                == followed(found, repliesToLines(program, options, text, end + 1))
-        try out.write(found.output)
-        proof:
-            out.tookMore(old(out), before, did, sofar.output, effects[len(did):], found.output)
-            followedIsAssociative(sofar, found, repliesToLines(program, options, text, end + 1))
-            sofar = followed(sofar, found)
-        match move found:
-            case Reply(_, ending):
-                done = endingAfterMove(done, ending)
-        i = end + 1
+            found = played(options, running.rest, foreseen, 0)
+            assert whole == found.reply
+        spent = try runOne(options, mut console, mut desk, running, first, foreseen)
+        return Ok(spent)
+    mut last: Option[value.Value] = None
+    mut state = Unused
     proof:
-        assert repliesToLines(program, options, text, i) == Reply("", Ending("", None, Unused))
-        replyNothingChanges(sofar)
-    return Ok(done)
+        nothingFollows(whole)
+    while true:
+        invariant isSound(options, first, console, desk) and desk.at >= 0
+        invariant isForeseen(desk, foreseen)
+            implies followed(
+                Reply(desk.output, desk.messages, last, state),
+                replies(program, options, foreseen, desk.at)
+            )
+                == whole
+        proof:
+            at = desk.at
+            before = Reply(desk.output, desk.messages, last, state)
+            left = replies(program, options, foreseen, at)
+        taken = try take(options, mut console, mut desk, first, foreseen)
+        match move taken:
+            case Input(input):
+                proof:
+                    output = desk.output
+                    messages = desk.messages
+                    middle = desk
+                running = program.start(input, foreseen)
+                proof:
+                    found = answer(program, options, input, foreseen, at + 1)
+                    assert running.rest == evaluation.answers(foreseen, program, input)
+                spent = try runOne(options, mut console, mut desk, running, first, foreseen)
+                isEnd = isLast(spent.state)
+                proof:
+                    if isForeseen(desk, foreseen):
+                        assert isForeseen(middle, foreseen)
+                        assert takingAt(foreseen, at) == Input(input)
+                        assert 0 <= at < len(foreseen.items)
+                        assert foreseen.items[at].given == Ok(input)
+                        assert middle.at == at + 1
+                        assert desk.output == output + found.reply.output
+                        assert desk.messages == messages + found.reply.messages
+                        assert spent == Spent(found.reply.last, found.reply.state)
+                        positionGrows(
+                            options, evaluation.answers(foreseen, program, input), foreseen, at + 1
+                        )
+                        assert found.at == desk.at and max(found.at, at + 1) == found.at
+                        if isEnd:
+                            assert left == found.reply
+                        else:
+                            rest = replies(program, options, foreseen, found.at)
+                            assert left == followed(found.reply, rest)
+                            repliesJoin(before, found.reply, rest)
+                match move spent:
+                    case Spent(more, now):
+                        if more is Some:
+                            last = more
+                        if now is not Unused:
+                            state = now
+                if isEnd:
+                    return Ok(Spent(last, state))
+            case Broken(why):
+                proof:
+                    if isForeseen(desk, foreseen):
+                        assert takingAt(foreseen, at) == Broken(why)
+                        brokenIsLast(program, options, foreseen, at, why)
+                        assert left == Reply("", unreadableText(why), None, Failed)
+                        assert followed(before, left)
+                            == Reply(
+                                before.output, before.messages + unreadableText(why), last, Failed
+                            )
+                try say(options, first, mut console, mut desk, unreadableText(why))
+                return Ok(Spent(last, Failed))
+            case NoMore:
+                proof:
+                    if isForeseen(desk, foreseen):
+                        assert takingAt(foreseen, at) == NoMore
+                        nothingIsLeft(program, options, foreseen, at)
+                        assert followed(before, left) == before
+                return Ok(Spent(last, state))
+            case Unknown:
+                proof:
+                    if isForeseen(desk, foreseen):
+                        assert takingAt(foreseen, at) == Unknown
+                        nothingIsLeft(program, options, foreseen, at)
+                        assert followed(before, left)
+                            == Reply(before.output, before.messages, last, Starved)
+                return Ok(Spent(last, Starved))
 
-lemma replyNothingChanges(a: Reply):
-    ensure followed(Reply("", Ending("", None, Unused)), a) == a
-    ensure followed(a, Reply("", Ending("", None, Unused))) == a
+fn isSound[S: Source, W: io.Writer, E: io.Writer](
+    options: Options, first: Console[S, W, E], now: Console[S, W, E], desk: Desk
+) -> bool:
+    return isWritten(first, now, desk)
+        and isRead(options, now.source.given(), desk)
+        and isPlaced(desk)
+
+fn runOne[S: Source, W: io.Writer, E: io.Writer](
+    options: Options,
+    mut console: Console[S, W, E],
+    mut desk: Desk,
+    move begun: evaluation.Running,
+    ghost first: Console[S, W, E],
+    ghost foreseen: machine.Supply
+) -> Result[Spent, errors.Problem]:
+    require isSound(options, first, console, desk) and not begun.isWaiting
+    require begun.supply == foreseen
+    whole = played(options, begun.rest, foreseen, old(desk).at)
+    ensure result is Ok implies isSound(options, first, console, desk)
+    ensure result is Ok and isForeseen(desk, foreseen)
+        implies isForeseen(old(desk), foreseen)
+            and desk.output == old(desk).output + whole.reply.output
+            and desk.messages == old(desk).messages + whole.reply.messages
+            and result.value == Spent(whole.reply.last, whole.reply.state)
+            and desk.at == whole.at
+    mut running = begun
+    mut last: Option[value.Value] = None
+    proof:
+        mut done = Reply("", "", None, Unused)
+        nothingFollows(whole.reply)
+    while true:
+        invariant isSound(options, first, console, desk) and not running.isWaiting
+        invariant running.supply == foreseen and done.last == last and done.state is Unused
+        invariant isForeseen(desk, foreseen)
+            implies isForeseen(old(desk), foreseen)
+                and desk.output == old(desk).output + done.output
+                and desk.messages == old(desk).messages + done.messages
+                and after(done, played(options, running.rest, foreseen, desk.at)) == whole
+        proof:
+            at = desk.at
+            now = played(options, running.rest, foreseen, at)
+            before = done
+            was = running.rest
+            middle = desk
+        answer = running.next()
+        match move answer:
+            case machine.Found(given):
+                if options.endsWithNul and hasNul(given):
+                    try say(
+                        options,
+                        first,
+                        mut console,
+                        mut desk,
+                        failureText(value.String(nulText.clone()))
+                    )
+                    proof:
+                        text = failureText(value.String(nulText))
+                        assert now == Played(Reply("", text, None, Failed), at)
+                        assert after(done, now)
+                            == Played(Reply(done.output, done.messages + text, last, Failed), at)
+                    return Ok(Spent(last, Failed))
+                try emit(options, first, mut console, mut desk, given)
+                proof:
+                    one = Reply(shown(given, options), "", Some(given), Unused)
+                    rest = played(options, running.rest, foreseen, at)
+                    assert was == evaluation.Gives(given, running.rest)
+                    assert now == after(one, rest)
+                    repliesJoin(before, one, rest.reply)
+                    done = followed(before, one)
+                    assert after(done, rest) == after(before, now)
+                    if isForeseen(desk, foreseen):
+                        assert isForeseen(middle, foreseen) and desk.at == at
+                        assert after(before, now) == whole
+                        assert middle.output == old(desk).output + before.output
+                        assert middle.messages == old(desk).messages + before.messages
+                        assert desk.output == old(desk).output + done.output
+                        assert desk.messages == old(desk).messages + done.messages
+                last = Some(given)
+            case machine.Telling(message):
+                try say(options, first, mut console, mut desk, messageText(message, options))
+                proof:
+                    one = Reply("", messageText(message, options), None, Unused)
+                    rest = played(options, running.rest, foreseen, at)
+                    assert was == evaluation.Tells(message, running.rest)
+                    assert now == after(one, rest)
+                    repliesJoin(before, one, rest.reply)
+                    done = followed(before, one)
+                    assert after(done, rest) == after(before, now)
+                    if isForeseen(desk, foreseen):
+                        assert isForeseen(middle, foreseen) and desk.at == at
+                        assert after(before, now) == whole
+                        assert middle.output == old(desk).output + before.output
+                        assert middle.messages == old(desk).messages + before.messages
+                        assert desk.output == old(desk).output + done.output
+                        assert desk.messages == old(desk).messages + done.messages
+            case machine.Asking(question):
+                found = try ask(options, mut console, mut desk, question, first, foreseen)
+                running.resume(found, at)
+            case machine.Broken(why):
+                words = lastWords(why)
+                proof:
+                    wordsAreMessages(why)
+                    assert was == evaluation.Failed(why)
+                    assert now == Played(words, at) and words.output == "" and words.last is None
+                    assert after(done, now)
+                        == Played(
+                            Reply(done.output, done.messages + words.messages, last, words.state),
+                            at
+                        )
+                match move words:
+                    case Reply(_, messages, _, state):
+                        if len(messages) > 0:
+                            try say(options, first, mut console, mut desk, messages)
+                        return Ok(Spent(last, state))
+            case _:
+                proof:
+                    assert now == Played(Reply("", "", None, Finished), at)
+                    assert after(done, now)
+                        == Played(Reply(done.output, done.messages, last, Finished), at)
+                return Ok(Spent(last, Finished))
+
+fn emit[S: Source, W: io.Writer, E: io.Writer](
+    options: Options,
+    ghost first: Console[S, W, E],
+    mut console: Console[S, W, E],
+    mut desk: Desk,
+    given: value.Value
+) -> Result[Void, errors.Problem]:
+    require isSound(options, first, console, desk)
+    ensure result is Ok implies isSound(options, first, console, desk)
+    ensure result is Ok implies isSameButWritten(old(desk), desk)
+    ensure result is Ok implies desk.output == old(desk).output + shown(given, options)
+    ensure result is Ok implies desk.messages == old(desk).messages
+    appendShown(mut desk.held, given, options)
+    proof:
+        desk.output = desk.output + shown(given, options)
+        assert isSound(options, first, console, desk)
+    if options.isUnbuffered or len(desk.held) >= mostHeld:
+        try flush(options, first, mut console, mut desk)
+    return Ok
+
+fn isSameButWritten(a: Desk, b: Desk) -> bool:
+    return a.supply == b.supply and a.at == b.at and a.problem == b.problem
+
+fn appendShown(mut out: bytes, given: value.Value, options: Options):
+    ensure out == old(out) + shown(given, options)
+    match given:
+        case value.String(text):
+            if options.isRaw and not options.style.isAscii:
+                out.append(text)
+                appendEnd(mut out, options)
+                return
+        case _: pass
+    if options.hasMark:
+        out.append("\x1e")
+    value.append(mut out, given, options.style)
+    appendEnd(mut out, options)
+
+fn appendEnd(mut out: bytes, options: Options):
+    ensure out == old(out) + endOf(options)
+    if options.endsWithNul:
+        out.push(0)
+    elif not options.isJoined:
+        out.append("\n")
+
+fn ask[S: Source, W: io.Writer, E: io.Writer](
+    options: Options,
+    mut console: Console[S, W, E],
+    mut desk: Desk,
+    question: filter.Question,
+    ghost first: Console[S, W, E],
+    ghost foreseen: machine.Supply
+) -> found: Result[Result[value.Value, machine.Stop], errors.Problem]:
+    require isSound(options, first, console, desk)
+    ensure found is Ok implies isSound(options, first, console, desk)
+    ensure found is Ok
+        implies desk.output == old(desk).output and desk.messages == old(desk).messages
+    ensure found is Ok and isForeseen(desk, foreseen)
+        implies isForeseen(old(desk), foreseen)
+            and machine.replied(found.value) == machine.answerTo(question, foreseen, old(desk).at)
+            and desk.at == placeAfter(question, foreseen, old(desk).at)
+    match question:
+        case filter.FileName:
+            proof:
+                placeIsForeseen(desk, foreseen)
+            return Ok(Ok(desk.place.file.clone()))
+        case filter.LineNumber:
+            proof:
+                placeIsForeseen(desk, foreseen)
+            return Ok(Ok(value.Number(f64(desk.place.line))))
+        case filter.NextInput: pass
+    taken = try take(options, mut console, mut desk, first, foreseen)
+    match move taken:
+        case Input(input): return Ok(Ok(input))
+        case Broken(why): return Ok(Err(machine.Raised(why)))
+        case NoMore: return Ok(Err(machine.Raised(value.String("break"))))
+        case Unknown: return Ok(Err(machine.Waiting))
+
+lemma placeIsForeseen(desk: Desk, foreseen: machine.Supply):
+    require isPlaced(desk)
+    ensure isForeseen(desk, foreseen) implies desk.place == machine.placeAfter(foreseen, desk.at)
+    items = desk.supply.items
+    if isForeseen(desk, foreseen) and 0 < desk.at <= len(items):
+        assert foreseen.items[:len(items)][desk.at - 1] == items[desk.at - 1]
+
+lemma wordsAreMessages(why: machine.Stop):
+    ensure lastWords(why).output == "" and lastWords(why).last is None
+    match why:
+        case machine.Raised(_) | machine.Halted(_) | machine.Waiting: pass
+
+lemma nothingFollows(whole: Reply):
+    ensure followed(Reply("", "", None, Unused), whole) == whole
     pass
 
-lemma followedIsAssociative(a: Reply, b: Reply, c: Reply):
+fn take[S: Source, W: io.Writer, E: io.Writer](
+    options: Options,
+    mut console: Console[S, W, E],
+    mut desk: Desk,
+    ghost first: Console[S, W, E],
+    ghost foreseen: machine.Supply
+) -> found: Result[Taking, errors.Problem]:
+    require isSound(options, first, console, desk)
+    ensure found is Ok implies isSound(options, first, console, desk)
+    ensure found is Ok
+        implies desk.output == old(desk).output and desk.messages == old(desk).messages
+    ensure found is Ok and isForeseen(desk, foreseen)
+        implies isForeseen(old(desk), foreseen)
+            and found.value == takingAt(foreseen, old(desk).at)
+            and desk.at == placeAfter(filter.NextInput, foreseen, old(desk).at)
+    while true:
+        invariant isSound(options, first, console, desk) and desk.at == old(desk).at
+        invariant desk.output == old(desk).output and desk.messages == old(desk).messages
+        invariant isForeseen(desk, foreseen) implies isForeseen(old(desk), foreseen)
+        if desk.next < len(desk.waiting) or desk.isOver or desk.problem is Some:
+            break
+        try fill(options, mut console, mut desk, first, foreseen)
+    proof:
+        if isForeseen(desk, foreseen):
+            nextIsForeseen(desk, foreseen)
+        n = desk.at
+        items = desk.supply.items
+        assert n < len(items) implies desk.waiting[desk.next:][0] == items[n:][0]
+        assert desk.waiting[desk.next:][1:] == items[min(n, len(items)):][1:]
+    if desk.next >= len(desk.waiting):
+        nothing = noneLeft(mut desk)
+        return Ok(nothing)
+    proof:
+        before = desk
+    given = desk.waiting[desk.next].replace(noInput())
+    proof:
+        assert given == items[n]
+        assert desk.waiting[desk.next + 1:] == before.waiting[desk.next + 1:]
+    desk.next += 1
+    proof:
+        assert desk.waiting[desk.next:] == items[n + 1:]
+    if desk.next >= len(desk.waiting):
+        desk.waiting.clear()
+        desk.next = 0
+    proof:
+        desk.at = n + 1
+    match move given:
+        case machine.Supplied(found, place):
+            desk.place = place
+            proof:
+                assert machine.placeAfter(desk.supply, n + 1) == items[n].place
+                assert desk.waiting[desk.next:] == items[min(n + 1, len(items)):]
+                assert isPlaced(desk)
+                assert isRead(options, console.source.given(), desk)
+                assert isWritten(first, console, desk)
+            match move found:
+                case Ok(input): return Ok(Input(input))
+                case Err(why): return Ok(Broken(why))
+
+fn fill[S: Source, W: io.Writer, E: io.Writer](
+    options: Options,
+    mut console: Console[S, W, E],
+    mut desk: Desk,
+    ghost first: Console[S, W, E],
+    ghost foreseen: machine.Supply
+) -> Result[Void, errors.Problem]:
+    require isSound(options, first, console, desk)
+    require desk.next >= len(desk.waiting) and not desk.isOver and desk.problem is None
+    ensure result is Ok implies isSound(options, first, console, desk) and desk.at == old(desk).at
+    ensure result is Ok
+        implies desk.output == old(desk).output and desk.messages == old(desk).messages
+    ensure result is Ok implies isForeseen(desk, foreseen) implies isForeseen(old(desk), foreseen)
+    mut isEnd = false
+    while true:
+        invariant isSound(options, first, console, desk) and desk.at == old(desk).at
+        invariant desk.output == old(desk).output and desk.messages == old(desk).messages
+        invariant desk.supply == old(desk).supply and desk.problem is None and not desk.isOver
+        invariant desk.next >= len(desk.waiting)
+        proof:
+            given = console.source.given()
+            known = desk.supply.items
+            assert given[desk.passed:len(given)] == desk.text[desk.start:]
+            now = Progress(desk.supply, desk.passed)
+            assert desk.count == min(desk.passed, farthest)
+            leastIsKept(desk.passed, 0)
+            assert isBegun(now) == desk.isBegun and now.supply.end is None
+        reading = readingOf(options, desk.text[desk.start:], desk.isBegun, isEnd)
+        proof:
+            found = readingOf(options, given[now.at:len(given)], isBegun(now), isEnd)
+            assert found == reading
+        match move reading:
+            case More:
+                hasMore = try readMore(options, mut console, mut desk, first)
+                isEnd = not hasMore
+                if desk.problem is Some:
+                    return Ok
+            case Over:
+                place = console.source.place(desk.text[desk.start:], len(desk.text) - desk.start)
+                close(options, console.source.given(), mut desk, place, isEnd)
+                return Ok
+            case Taken(items, count):
+                place = console.source.place(desk.text[desk.start:], count)
+                proof:
+                    assert console.source.given() == given
+                    rows = [machine.Supplied(Ok(item), place) for item in items]
+                    readingIsAStep(options, given, now, isEnd, place)
+                    assert stepped(options, given, now, Step(len(given), isEnd, place))
+                        == Progress(machine.Supply(known + rows, None), desk.passed + count)
+                    beginsEarlier(known, rows, foreseen)
+                supplies = [machine.Supplied(Ok(item), place.clone()) for item in move items]
+                advance(options, console.source.given(), mut desk, supplies, count, place, isEnd)
+                return Ok
+            case Unreadable(at, count):
+                place = console.source.place(desk.text[desk.start:], count)
+                proof:
+                    leastIsKept(desk.passed, at)
+                said = unreadable(desk.count, at)
+                proof:
+                    assert console.source.given() == given
+                    row = machine.Supplied(Err(said), place)
+                    readingIsAStep(options, given, now, isEnd, place)
+                    assert said == unreadableAt(desk.passed, at)
+                    assert stepped(options, given, now, Step(len(given), isEnd, place))
+                        == Progress(machine.Supply(known + [row], None), desk.passed + count)
+                    beginsEarlier(known, [row], foreseen)
+                supplies = [machine.Supplied(Err(said), place.clone())]
+                advance(options, console.source.given(), mut desk, supplies, count, place, isEnd)
+                return Ok
+
+lemma leastIsKept(passed: int, more: int):
+    require passed >= 0 and more >= 0
+    ensure min(passed, farthest) <= farthest
+    ensure min(min(passed, farthest) + more, farthest) == min(passed + more, farthest)
+    if passed >= farthest:
+        assert min(passed, farthest) == farthest and min(passed + more, farthest) == farthest
+    else:
+        assert min(passed, farthest) == passed
+
+fn readMore[S: Source, W: io.Writer, E: io.Writer](
+    options: Options, mut console: Console[S, W, E], mut desk: Desk, ghost first: Console[S, W, E]
+) -> Result[bool, errors.Problem]:
+    require isSound(options, first, console, desk) and not desk.isOver and desk.problem is None
+    ensure result is Ok implies isSound(options, first, console, desk) and not desk.isOver
+    ensure result is Ok
+        implies desk.at == old(desk).at
+            and desk.supply == old(desk).supply
+            and desk.output == old(desk).output
+            and desk.messages == old(desk).messages
+    ensure result is Ok
+        implies (old(desk).next >= len(old(desk).waiting) implies desk.next >= len(desk.waiting))
+    try flush(options, first, mut console, mut desk)
+    mut isWide = desk.start == 0 and len(desk.text) >= mostHeld and console.source.left() > 0
+    compact(options, console.source.given(), mut desk)
+    mut scan = Scan(0, 0, Between, false)
+    while true:
+        invariant isSound(options, first, console, desk) and not desk.isOver
+        invariant desk.at == old(desk).at and desk.supply == old(desk).supply
+        invariant desk.output == old(desk).output and desk.messages == old(desk).messages
+        invariant desk.start == 0 and desk.problem is None and isInBounds(scan)
+        invariant old(desk).next >= len(old(desk).waiting) implies desk.next >= len(desk.waiting)
+        proof:
+            given = console.source.given()
+            text = desk.text
+            assert isRead(options, given, desk)
+            assert 0 <= desk.passed <= len(given) and text == given[desk.passed:]
+        found = console.source.read(mut desk.text, options.isInputJoined or isWide)
+        proof:
+            more = desk.text[len(text):]
+            whatIsReadIsKept(options, given, more, desk.steps, len(desk.steps))
+            assert console.source.given() == given + more and desk.text == text + more
+            assert (given + more)[desk.passed:] == given[desk.passed:] + more
+            assert isRead(options, console.source.given(), desk)
+        match move found:
+            case Err(why):
+                desk.problem = Some(why)
+                return Ok(false)
+            case Ok(false): return Ok(false)
+            case Ok(true): pass
+        if options.isInputJoined:
+            continue
+        if isWide:
+            return Ok(true)
+        isWhole = isLikelyWhole(options, mut scan, desk.text)
+        if isWhole:
+            return Ok(true)
+        isWide = console.source.left() > 0
+
+fn compact(options: Options, ghost given: bytes, mut desk: Desk):
+    require isRead(options, given, desk)
+    ensure isRead(options, given, desk) and desk.start == 0
+    ensure desk == old(desk).with(text = desk.text, start = 0)
+    if desk.start > 0:
+        rest = desk.text[desk.start:].clone()
+        desk.text = rest
+        desk.start = 0
+
+fn isInBounds(scan: Scan) -> bool:
+    return 0 <= scan.at and 0 <= scan.depth <= farthest
+
+lemma whatIsReadIsKept(options: Options, text: bytes, more: bytes, steps: List[Step], n: int):
+    require areSteps(steps, text) and 0 <= n <= len(steps)
+    ensure areSteps(steps, text + more)
+    ensure progress(options, text + more, steps, n) == progress(options, text, steps, n)
+    decreases n
+    if n > 0:
+        whatIsReadIsKept(options, text, more, steps, n - 1)
+        step = steps[n - 1]
+        before = progress(options, text, steps, n - 1)
+        if before.at <= step.seen:
+            assert (text + more)[before.at:step.seen] == text[before.at:step.seen]
+
+fn isLikelyWhole(options: Options, mut scan: Scan, text: bytes) -> bool:
+    require isInBounds(scan)
+    ensure isInBounds(scan)
+    if options.isInputText:
+        isDone = hasLineEnd(mut scan, text, scan.at)
+        return isDone
+    mut i = scan.at
+    mut depth = scan.depth
+    mut where = scan.where
+    while i < len(text) and not scan.isWhole:
+        invariant 0 <= i and 0 <= depth <= farthest
+        decreases len(text) - i
+        if where is InText:
+            i = plainEnd(text, i)
+            if i >= len(text):
+                break
+        byte = text[i]
+        i += 1
+        if where is InText:
+            if byte == '\\':
+                where = Escaped
+            elif byte == '"':
+                where = Between
+                scan.isWhole = depth == 0
+        elif where is Escaped or byte == '"':
+            where = InText
+        elif byte == '[' or byte == '{':
+            depth = min(depth + 1, farthest)
+        elif byte == ']' or byte == '}':
+            depth = max(depth - 1, 0)
+            scan.isWhole = depth == 0
+        elif byte == ' ' or byte == '\n' or byte == '\t' or byte == '\r':
+            scan.isWhole = depth == 0 and where is InWord
+        elif depth == 0:
+            where = InWord
+    scan.depth = depth
+    scan.where = where
+    if not scan.isWhole:
+        scan.at = i
+        return false
+    if not options.countsLines:
+        return true
+    isDone = hasLineEnd(mut scan, text, i)
+    return isDone
+
+fn hasLineEnd(mut scan: Scan, text: bytes, start: int) -> bool:
+    require isInBounds(scan) and 0 <= start
+    ensure isInBounds(scan)
+    from = min(start, len(text))
+    scan.at = len(text)
+    return text[from:].contains("\n")
+
+fn plainEnd(text: bytes, from: int) -> int:
+    require 0 <= from
+    ensure from <= result
+    mut i = from
+    while i < len(text) and text[i] != '"' and text[i] != '\\':
+        invariant from <= i
+        decreases len(text) - i
+        i += 1
+    return i
+
+fn close(
+    options: Options, ghost given: bytes, mut desk: Desk, move place: machine.Place, isEnd: bool
+):
+    require isRead(options, given, desk) and isPlaced(desk) and not desk.isOver
+    require desk.problem is None
+    require readingOf(options, desk.text[desk.start:], desk.isBegun, isEnd) is Over
+    ensure isRead(options, given, desk) and isPlaced(desk)
+    ensure isOnlyRead(old(desk), desk) and old(desk).supply.end is None
+    ensure desk.supply == machine.Supply(old(desk).supply.items, Some(place))
+    proof:
+        before = desk
+        step = Step(len(given), isEnd, place)
+        assert given[desk.passed:len(given)] == desk.text[desk.start:]
+        now = Progress(desk.supply, desk.passed)
+        whole = machine.Supply(desk.supply.items, Some(place))
+        assert stepped(options, given, now, step) == Progress(whole, desk.passed)
+        desk.steps = desk.steps + [step]
+        desk.supply = whole
+    desk.last = place
+    desk.isOver = true
+    proof:
+        readGoesOn(options, given, before, desk, step)
+        assert desk.at <= len(whole.items)
+        assert machine.placeAfter(whole, desk.at) == machine.placeAfter(before.supply, desk.at)
+        assert isPlaced(desk)
+
+fn isOnlyRead(a: Desk, b: Desk) -> bool:
+    return a.held == b.held
+        and a.told == b.told
+        and a.said == b.said
+        and a.at == b.at
+        and a.output == b.output
+        and a.messages == b.messages
+        and a.sent == b.sent
+
+lemma readGoesOn(options: Options, given: bytes, before: Desk, now: Desk, step: Step):
+    require isRead(options, given, before) and now.steps == before.steps + [step]
+    done = Progress(now.supply, now.passed)
+    require stepped(options, given, Progress(before.supply, before.passed), step) == done
+    require 0 <= step.seen <= len(given) and 0 <= now.passed <= len(given)
+    require 0 <= now.start <= len(now.text) and now.text[now.start:] == given[now.passed:]
+    require now.count == min(now.passed, farthest) and now.isBegun == isBegun(done)
+    ensure isRead(options, given, now)
+    stepsGoOn(options, given, before.steps, step)
+    assert areSteps(now.steps, given)
+    assert progress(options, given, now.steps, len(now.steps)) == done
+
+lemma stepsGoOn(options: Options, text: bytes, steps: List[Step], step: Step):
+    more = steps + [step]
+    ensure progress(options, text, more, len(more))
+        == stepped(options, text, progress(options, text, steps, len(steps)), step)
+    sameSteps(options, text, steps, more, len(steps))
+    assert more[len(more) - 1] == step
+
+lemma sameSteps(options: Options, text: bytes, steps: List[Step], more: List[Step], n: int):
+    require 0 <= n <= len(steps) <= len(more) and more[:len(steps)] == steps
+    ensure progress(options, text, more, n) == progress(options, text, steps, n)
+    decreases n
+    if n > 0:
+        assert more[:len(steps)][n - 1] == more[n - 1]
+        sameSteps(options, text, steps, more, n - 1)
+
+lemma readingIsAStep(
+    options: Options, given: bytes, now: Progress, isEnd: bool, place: machine.Place
+):
+    require now.supply.end is None and 0 <= now.at <= len(given)
+    found = readingOf(options, given[now.at:len(given)], isBegun(now), isEnd)
+    after = stepped(options, given, now, Step(len(given), isEnd, place))
+    known = now.supply.items
+    ensure found is Taken
+        implies after
+            == Progress(
+                machine.Supply(
+                    known + [machine.Supplied(Ok(item), place) for item in found.items], None
+                ),
+                now.at + found.count
+            )
+    ensure found is Unreadable
+        implies after
+            == Progress(
+                machine.Supply(
+                    known + [machine.Supplied(Err(unreadableAt(now.at, found.at)), place)], None
+                ),
+                now.at + found.count
+            )
+    match found:
+        case Taken(_, count) | Unreadable(_, count): assert max(count, 0) == count
+        case _: pass
+
+lemma beginsEarlier(
+    known: List[machine.Supplied], more: List[machine.Supplied], whole: machine.Supply
+):
+    ensure begins(machine.Supply(known + more, None), whole)
+        implies begins(machine.Supply(known, None), whole)
+    n = len(known)
+    if begins(machine.Supply(known + more, None), whole):
+        assert whole.items[:n] == whole.items[:n + len(more)][:n]
+        assert (known + more)[:n] == known
+
+fn begins(first: machine.Supply, whole: machine.Supply) -> bool:
+    n = len(first.items)
+    return n <= len(whole.items)
+        and whole.items[:n] == first.items
+        and (first.end is Some implies first == whole)
+
+fn advance(
+    options: Options,
+    ghost given: bytes,
+    mut desk: Desk,
+    move supplies: List[machine.Supplied],
+    count: int,
+    ghost place: machine.Place,
+    isEnd: bool
+):
+    require isRead(options, given, desk) and isPlaced(desk) and not desk.isOver
+    require desk.next >= len(desk.waiting) and desk.problem is None
+    require 0 <= count <= len(desk.text) - desk.start
+    require stepped(
+        options, given, Progress(desk.supply, desk.passed), Step(len(given), isEnd, place)
+    )
+        == Progress(machine.Supply(desk.supply.items + supplies, None), desk.passed + count)
+    ensure isRead(options, given, desk) and isPlaced(desk)
+    ensure isOnlyRead(old(desk), desk) and desk.problem is None and old(desk).supply.end is None
+    ensure desk.supply == machine.Supply(old(desk).supply.items + supplies, None)
+    proof:
+        before = desk
+        known = desk.supply.items
+        step = Step(len(given), isEnd, place)
+        assert desk.at == len(known) and desk.waiting[desk.next:] == []
+        text = desk.text[desk.start + count:]
+        assert text == given[desk.passed + count:]:
+            assert desk.text[desk.start:][count:] == text
+            assert given[desk.passed:][count:] == given[desk.passed + count:]
+        desk.steps = desk.steps + [step]
+        desk.supply = machine.Supply(known + supplies, None)
+        desk.passed = desk.passed + count
+    desk.isBegun = desk.isBegun or count > 0 or len(supplies) > 0
+    desk.waiting = supplies
+    desk.next = 0
+    proof:
+        leastIsKept(before.passed, count)
+    desk.count = countedOn(desk.count, count)
+    proof:
+        assert desk.count == min(desk.passed, farthest)
+    dropRead(mut desk.text, mut desk.start, count)
+    proof:
+        assert desk.text[desk.start:] == text
+        readGoesOn(options, given, before, desk, step)
+        assert (known + supplies)[len(known):] == supplies
+        assert min(desk.at, len(known + supplies)) == len(known)
+        assert desk.waiting[desk.next:] == supplies
+        placeIsKept(known, supplies)
+        assert desk.place == machine.placeAfter(desk.supply, desk.at)
+        assert isPlaced(desk)
+
+fn countedOn(count: int, more: int) -> int:
+    require 0 <= count <= farthest and more >= 0
+    ensure result == min(count + more, farthest)
+    return farthest if more >= farthest - count else count + more
+
+fn dropRead(mut text: bytes, mut start: int, count: int):
+    require 0 <= start and 0 <= count <= len(text) - start
+    ensure 0 <= start <= len(text) and text[start:] == old(text)[old(start) + count:]
+    start += count
+    if start == len(text):
+        if start > 4 * mostHeld:
+            text = ""
+        else:
+            text.clear()
+        start = 0
+
+lemma placeIsKept(known: List[machine.Supplied], more: List[machine.Supplied]):
+    n = len(known)
+    ensure machine.placeAfter(machine.Supply(known + more, None), n)
+        == machine.placeAfter(machine.Supply(known, None), n)
+    if n > 0:
+        assert (known + more)[n - 1] == known[n - 1]
+
+fn unreadable(passed: int, at: int) -> value.Value:
+    require 0 <= at and 0 <= passed <= farthest
+    ensure result == unreadableAt(passed, at)
+    place = farthest if at >= farthest - passed else passed + at
+    return value.String(f"parse error at byte {place}")
+
+lemma nextIsForeseen(desk: Desk, foreseen: machine.Supply):
+    require isPlaced(desk) and isForeseen(desk, foreseen)
+    ensure desk.at < len(desk.supply.items) or desk.isOver or desk.problem is Some
+        implies takingAt(desk.supply, desk.at) == takingAt(foreseen, desk.at)
+            and placeAfter(filter.NextInput, desk.supply, desk.at)
+                == placeAfter(filter.NextInput, foreseen, desk.at)
+    items = desk.supply.items
+    if desk.at < len(items):
+        assert foreseen.items[:len(items)][desk.at] == items[desk.at]
+
+fn noneLeft(mut desk: Desk) -> Taking:
+    require isPlaced(desk) and desk.next >= len(desk.waiting)
+    require desk.isOver or desk.problem is Some
+    before = old(desk)
+    ensure result == takingAt(before.supply, before.at) and isPlaced(desk)
+    ensure desk == before.with(place = desk.place, at = desk.at)
+    ensure desk.at == placeAfter(filter.NextInput, before.supply, before.at)
+    proof:
+        if desk.at <= len(before.supply.items):
+            desk.at = desk.at + 1
+    if desk.isOver:
+        desk.place = desk.last.clone()
+        return NoMore
+    desk.place = machine.Place(value.Null, 0)
+    return Unknown
+
+fn noInput() -> machine.Supplied:
+    return machine.Supplied(Ok(value.Null), machine.Place(value.Null, 0))
+
+lemma positionGrows(options: Options, found: evaluation.Outcome, supply: machine.Supply, at: int):
+    ensure played(options, found, supply, at).at >= at
+    decreases size(found)
+    match found:
+        case evaluation.Gives(_, rest) | evaluation.Tells(_, rest):
+            positionGrows(options, rest, supply, at)
+        case evaluation.Asks(question, answers):
+            next = placeAfter(question, supply, at)
+            positionGrows(options, evaluation.answerAt(answers, at), supply, next)
+        case _: pass
+
+lemma repliesJoin(a: Reply, b: Reply, c: Reply):
     ensure followed(followed(a, b), c) == followed(a, followed(b, c))
     pass
 
-fn endingAfterMove(move first: Ending, move second: Ending) -> Ending:
-    ensure result == endingAfter(first, second)
-    match move first:
-        case Ending(messages, last, state):
-            match move second:
-                case Ending(otherMessages, otherLast, otherState):
-                    mut allMessages = messages
-                    allMessages.append(otherMessages)
-                    mut endLast = last
-                    if otherLast is not None:
-                        endLast = otherLast
-                    mut endState = state
-                    if otherState is not Unused:
-                        endState = otherState
-                    return Ending(allMessages, endLast, endState)
+lemma brokenIsLast(
+    program: evaluation.Program, options: Options, supply: machine.Supply, at: int, why: value.Value
+):
+    require at >= 0 and takingAt(supply, at) == Broken(why)
+    ensure replies(program, options, supply, at) == Reply("", unreadableText(why), None, Failed)
+    assert at < len(supply.items)
+    match supply.items[at].given:
+        case Ok(_): assert takingAt(supply, at) is Input
+        case Err(other): assert takingAt(supply, at) == Broken(other) and other == why
 
-fn endingAfter(first: Ending, second: Ending) -> Ending:
-    ensure result == followed(Reply("", first), Reply("", second)).ending
-    return Ending(
-        f"{first.messages}{second.messages}",
-        lastOf(first.last, second.last),
-        stateOf(first.state, second.state)
-    )
-
-fn lastOf(first: Option[value.Value], second: Option[value.Value]) -> Option[value.Value]:
-    match second:
-        case None: return first.clone()
-        case _: return second.clone()
-
-fn stateOf(first: State, second: State) -> State:
-    return first if second is Unused else second
-
-fn writeSlurp[W: io.Writer](
-    program: evaluation.Program, options: Options, text: bytes, at: int, mut out: W
-) -> Result[Ending, errors.Problem]:
-    require 0 <= at and at <= len(text)
-    whole = replyToWhole(program, options, text, at, [])
-    ensure result is Ok implies result.value == whole.ending
-    ensure result is Ok implies out.hasTaken(old(out), effects, whole.output)
-    mut items: List[value.Value] = []
-    mut i = at
+fn say[S: Source, W: io.Writer, E: io.Writer](
+    options: Options,
+    ghost first: Console[S, W, E],
+    mut console: Console[S, W, E],
+    mut desk: Desk,
+    data: bytes
+) -> Result[Void, errors.Problem]:
+    require isSound(options, first, console, desk)
+    ensure result is Ok implies isSound(options, first, console, desk)
+    ensure result is Ok implies isSameButWritten(old(desk), desk)
+    ensure result is Ok implies desk.output == old(desk).output
+    ensure result is Ok implies desk.messages == old(desk).messages + data
+    try flush(options, first, mut console, mut desk)
     proof:
-        out.tookNone()
-    while i < len(text):
-        invariant out.hasTaken(old(out), effects, "")
-        invariant at <= i <= len(text) and whole == replyToWhole(program, options, text, i, items)
-        decreases len(text) - i
-        match value.next(text, i):
-            case value.End: break
-            case value.Malformed(place):
-                found = unreadable(place)
-                proof:
-                    assert whole == found
-                    before = out
-                    did = effects
-                try out.write(found.output)
-                proof:
-                    out.tookMore(old(out), before, did, "", effects[len(did):], found.output)
-                match move found:
-                    case Reply(_, ending): return Ok(ending)
-            case value.Found(input, end):
-                appendParts(mut items, input, options)
-                i = end
-    found = answer(program, options, value.Array(value.Items.of(items)))
-    proof:
-        assert whole == found
-        before = out
+        before = console
         did = effects
-    try out.write(found.output)
+        said = desk.messages
+    try console.err.write(data)
     proof:
-        out.tookMore(old(out), before, did, "", effects[len(did):], found.output)
-    match move found:
-        case Reply(_, ending): return Ok(ending)
+        new = effects[len(did):]
+        console.err.tookMore(first.err, before.err, desk.said, said, new, data)
+        desk.said = desk.said + new
+        desk.messages = desk.messages + data
+    return Ok
+
+lemma nothingIsLeft(program: evaluation.Program, options: Options, supply: machine.Supply, at: int):
+    require at >= 0
+    ensure takingAt(supply, at) == NoMore
+        implies replies(program, options, supply, at) == Reply("", "", None, Unused)
+    ensure takingAt(supply, at) == Unknown
+        implies replies(program, options, supply, at) == Reply("", "", None, Starved)
+    if at < len(supply.items):
+        match supply.items[at].given:
+            case Ok(_): assert takingAt(supply, at) is Input
+            case Err(_): assert takingAt(supply, at) is Broken
+
+fn flush[S: Source, W: io.Writer, E: io.Writer](
+    options: Options, ghost first: Console[S, W, E], mut console: Console[S, W, E], mut desk: Desk
+) -> Result[Void, errors.Problem]:
+    require isSound(options, first, console, desk)
+    ensure result is Ok implies isSound(options, first, console, desk)
+    ensure result is Ok implies desk.held == "" and isSameButWritten(old(desk), desk)
+    ensure result is Ok
+        implies desk.output == old(desk).output and desk.messages == old(desk).messages
+    if len(desk.held) == 0:
+        return Ok
+    proof:
+        before = console
+        did = effects
+        sent = desk.sent
+        held = desk.held
+    try console.out.write(desk.held)
+    proof:
+        new = effects[len(did):]
+        console.out.tookMore(first.out, before.out, desk.told, sent, new, held)
+        desk.told = desk.told + new
+        desk.sent = desk.output
+    if len(desk.held) > 4 * mostHeld:
+        desk.held = ""
+    else:
+        desk.held.clear()
+    return Ok
+
+fn isForeseen(desk: Desk, foreseen: machine.Supply) -> bool:
+    return begins(desk.supply, foreseen) and (desk.problem is Some implies desk.supply == foreseen)
+
+fn endingOf(move desk: Desk, move last: Option[value.Value], move state: State) -> Ending:
+    ensure result == Ending(last, state, desk.problem, desk.steps, desk.told, desk.said)
+    return Ending(last, state, desk.problem, desk.steps, desk.told, desk.said)
+
+impl readingOf(options: Options, text: bytes, isLater: bool, isOver: bool) -> Reading:
+    if options.isInputJoined:
+        if not isOver:
+            return More
+        if isLater:
+            return Over
+        return wholeOf(options, text)
+    if options.isInputText:
+        return lineOf(text, isOver)
+    if not isLater and not isOver and len(text) < 3 and byteOrderMark.startsWith(text):
+        return More
+    mut at = 0
+    if not isLater:
+        at = markEnd(text)
+    match move value.next(text, at):
+        case value.End:
+            if isOver:
+                return Over
+            return More
+        case value.Found(given, end):
+            if not isOver and isCutAt(text, end, options.countsLines):
+                return More
+            if not options.isStream:
+                return Taken([given], end)
+            return Taken(partsOf(given, options), end)
+        case value.Malformed(place):
+            if not isOver and isCutWithin(text, place):
+                return More
+            return Unreadable(place, afterLine(text, place))
+
+proof whatIsCutWaits():
+    pass
+
+impl wholeOf(options: Options, text: bytes) -> Reading:
+    if options.isInputText:
+        return Taken([value.String(textOf(text))], len(text))
+    return allOf(options, text, markEnd(text), [])
+
+impl allOf(options: Options, text: bytes, at: int, move before: List[value.Value]) -> Reading:
+    mut items = before
+    mut i = at
+    while true:
+        invariant 0 <= i <= len(text)
+        invariant allOf(options, text, at, before) == allOf(options, text, i, items)
+        decreases len(text) - i
+        match move value.next(text, i):
+            case value.End: return Taken([value.Array(value.Items.of(items))], len(text))
+            case value.Malformed(place): return Unreadable(place, len(text))
+            case value.Found(given, end):
+                proof:
+                    assert allOf(options, text, i, items)
+                        == allOf(options, text, end, items + partsOf(given, options))
+                appendParts(mut items, given, options)
+                i = end
 
 fn appendParts(mut items: List[value.Value], move input: value.Value, options: Options):
     ensure items == old(items) + partsOf(input, options)
@@ -436,115 +1357,17 @@ fn appendParts(mut items: List[value.Value], move input: value.Value, options: O
     else:
         items.push(input)
 
-fn writeReplies[W: io.Writer](
-    program: evaluation.Program, options: Options, text: bytes, at: int, mut out: W
-) -> Result[Ending, errors.Problem]:
-    require 0 <= at and at <= len(text)
-    whole = replies(program, options, text, at)
-    ensure result is Ok implies result.value == whole.ending
-    ensure result is Ok implies out.hasTaken(old(out), effects, whole.output)
-    proof:
-        mut sofar: Reply = Reply("", Ending("", None, Unused))
-        out.tookNone()
-        replyNothingChanges(whole)
-    mut done = Ending("", None, Unused)
-    mut i = at
-    while true:
-        invariant at <= i and i <= len(text)
-        invariant followed(sofar, replies(program, options, text, i)) == whole
-        invariant sofar.ending == done
-        invariant out.hasTaken(old(out), effects, sofar.output)
-        decreases len(text) - i
-        match value.next(text, i):
-            case value.End:
-                proof:
-                    assert replies(program, options, text, i) == Reply("", Ending("", None, Unused))
-                    replyNothingChanges(sofar)
-                return Ok(done)
-            case value.Malformed(place):
-                proof:
-                    assert replies(program, options, text, i) == unreadable(place)
-                    assert sofar.output == whole.output
-                return Ok(endingAfter(done, unreadable(place).ending))
-            case value.Found(input, end):
-                found = answered(program, options, input)
-                proof:
-                    before = out
-                    did = effects
-                    assert replies(program, options, text, i)
-                        == followed(found, replies(program, options, text, end))
-                try out.write(found.output)
-                proof:
-                    out.tookMore(
-                        old(out), before, did, sofar.output, effects[len(did):], found.output
-                    )
-                    followedIsAssociative(sofar, found, replies(program, options, text, end))
-                    sofar = followed(sofar, found)
-                match move found:
-                    case Reply(_, ending):
-                        done = endingAfterMove(done, ending)
-                i = end
+proof linesAreTakenOneByOne():
+    pass
 
-impl replies(program: evaluation.Program, options: Options, text: bytes, at: int) -> Reply:
-    decreases len(text) - at
-    mut done = Reply("", Ending("", None, Unused))
+impl wordEnd(text: bytes, at: int) -> int:
     mut i = at
-    proof:
-        replyNothingChanges(replies(program, options, text, at))
-    while true:
-        invariant followed(done, replies(program, options, text, i))
-            == replies(program, options, text, at)
+    while i < len(text) and not text[i] in " \t\r\n\"[]{},:":
         decreases len(text) - i
-        match value.next(text, i):
-            case value.End: break
-            case value.Malformed(place):
-                assert replies(program, options, text, i) == unreadable(place)
-                return followed(done, unreadable(place))
-            case value.Found(input, end):
-                proof:
-                    assert replies(program, options, text, i)
-                        == followed(
-                            answered(program, options, input), replies(program, options, text, end)
-                        )
-                    followedIsAssociative(
-                        done,
-                        answered(program, options, input),
-                        replies(program, options, text, end)
-                    )
-                done = followed(done, answered(program, options, input))
-                i = end
-    proof:
-        assert replies(program, options, text, i) == Reply("", Ending("", None, Unused))
-        replyNothingChanges(done)
-    return done
-
-impl replyToWhole(
-    program: evaluation.Program,
-    options: Options,
-    text: bytes,
-    at: int,
-    move before: List[value.Value]
-) -> Reply:
-    mut items = before
-    mut i = at
-    while i < len(text):
-        invariant 0 <= i <= len(text)
-        invariant replyToWhole(program, options, text, at, before)
-            == replyToWhole(program, options, text, i, items)
-        decreases len(text) - i
-        match value.next(text, i):
-            case value.End: break
-            case value.Malformed(place):
-                assert replyToWhole(program, options, text, i, items) == unreadable(place)
-                return unreadable(place)
-            case value.Found(input, end):
-                assert replyToWhole(program, options, text, i, items)
-                    == replyToWhole(program, options, text, end, items + partsOf(input, options))
-                appendParts(mut items, input, options)
-                i = end
-    assert replyToWhole(program, options, text, i, items)
-        == answer(program, options, value.Array(items))
-    return answer(program, options, value.Array(value.Items.of(items)))
+        assert wordEnd(text, i) == wordEnd(text, i + 1)
+        i += 1
+    assert wordEnd(text, i) == i
+    return i
 
 impl lineEnd(s: bytes, at: int) -> int:
     if at < 0 or at >= len(s):
@@ -557,25 +1380,41 @@ impl lineEnd(s: bytes, at: int) -> int:
     assert lineEnd(s, i) == i
     return i
 
-impl followed(move first: Reply, move second: Reply) -> Reply:
-    match move first:
-        case Reply(output, Ending(messages, last, state)):
-            match move second:
-                case Reply(more, Ending(otherMessages, otherLast, otherState)):
-                    mut whole = output
-                    whole.append(more)
-                    mut allMessages = messages
-                    allMessages.append(otherMessages)
-                    mut endLast = last
-                    if otherLast is not None:
-                        endLast = otherLast
-                    mut endState = state
-                    if otherState is not Unused:
-                        endState = otherState
-                    return Reply(whole, Ending(allMessages, endLast, endState))
+impl partsOf(input: value.Value, options: Options) -> List[value.Value]:
+    if options.isStream:
+        return value.eventsOf(input)
+    return [input.clone()]
 
-impl unreadable(at: int) -> Reply:
-    return Reply("", Ending(f"jiku: parse error at byte {at}\n", None, Failed))
+impl unreadableText(why: value.Value) -> bytes:
+    match why:
+        case value.String(text): return f"jiku: {text}\n"
+        case _: return f"jiku: {value.write(why)}\n"
+
+impl lastWords(why: machine.Stop) -> Reply:
+    match why:
+        case machine.Raised(said): return Reply("", failureText(said), None, Failed)
+        case machine.Halted(by):
+            match by.value.message:
+                case Some(said): return Reply("", haltText(said), None, Stopped(by.value.status))
+                case None: return Reply("", "", None, Stopped(by.value.status))
+        case machine.Waiting: return Reply("", "", None, Starved)
+
+impl haltText(message: value.Value) -> bytes:
+    match message:
+        case value.Null: return ""
+        case value.String(text): return text.bytes.clone()
+        case _: return f"{value.write(message)}\n"
+
+impl messageText(message: machine.Message, options: Options) -> bytes:
+    match message:
+        case machine.Debugged(given):
+            both = value.Array(value.Items.of([value.String("DEBUG:"), given.clone()]))
+            style = options.style.clone().with(indent = None)
+            return f"{value.write(both, style)}\n"
+        case machine.Shown(given):
+            match given:
+                case value.String(text): return text.bytes.clone()
+                case _: return value.write(given)
 
 impl contentOf(text: bytes, isText: bool) -> Option[value.Value]:
     if isText:
@@ -614,76 +1453,6 @@ impl argumentsShown(options: Options) -> value.Value:
         value.Object(value.Members.of(options.variables.clone()))
     )
 
-impl separated(text: bytes, options: Options) -> bytes:
-    if options.hasMark:
-        return text.replace("\x1e", "\n")
-    return text.clone()
-
-impl partsOf(input: value.Value, options: Options) -> List[value.Value]:
-    if options.isStream:
-        return value.eventsOf(input)
-    return [input.clone()]
-
-impl answered(program: evaluation.Program, options: Options, move input: value.Value) -> Reply:
-    if not options.isStream:
-        proof:
-            oneAnswer(program, options, input)
-        return answer(program, options, input)
-    parts = value.eventsOf(input)
-    return answersTo(program, options, parts, len(parts))
-
-lemma oneAnswer(program: evaluation.Program, options: Options, input: value.Value):
-    ensure answersTo(program, options, [input], 1) == answer(program, options, input)
-    assert answersTo(program, options, [input], 0) == Reply("", Ending("", None, Unused))
-    replyNothingChanges(answer(program, options, input))
-
-impl answersTo(
-    program: evaluation.Program, options: Options, inputs: List[value.Value], n: int
-) -> Reply:
-    mut done = Reply("", Ending("", None, Unused))
-    if n <= 0 or n > len(inputs):
-        return done
-    for i in range(n):
-        done = followed(done, answer(program, options, inputs[i].clone()))
-    return done
-
-impl answer(program: evaluation.Program, options: Options, move input: value.Value) -> Reply:
-    found = evaluation.answers(program, input)
-    count = writable(found.values, len(found.values), options)
-    mut last: Option[value.Value] = None
-    if count > 0:
-        last = Some(found.values[count - 1].clone())
-    output = written(found.values, count, options)
-    if count < len(found.values):
-        why = "Cannot dump a string containing NUL with --raw-output0 option"
-        return Reply(output, Ending(failureText(value.String(why.clone())), last, Failed))
-    if found.failure is None:
-        return Reply(output, Ending("", last, Finished))
-    return Reply(output, Ending(failureText(found.failure.value), last, Failed))
-
-impl written(values: List[value.Value], n: int, options: Options) -> bytes:
-    if n <= 0 or n > len(values):
-        return ""
-    mut out: bytes = ""
-    mut i = 0
-    while i < n:
-        decreases n - i
-        out.append(shown(values[i], options))
-        i += 1
-    return out
-
-impl writable(values: List[value.Value], n: int, options: Options) -> int:
-    if n <= 0 or not options.endsWithNul:
-        return n
-    mut found = 0
-    mut i = 0
-    while i < n:
-        decreases n - i
-        if not (found < i or hasNul(values[i])):
-            found = i + 1
-        i += 1
-    return found
-
 impl hasNul(given: value.Value) -> bool:
     match given:
         case value.String(text): return 0 in text.bytes
@@ -698,16 +1467,6 @@ impl inColors(options: Options, given: Option[bytes]) -> Options:
         if chosen is Some:
             colors = chosen.value.clone()
     return options.clone().with(style = options.style.clone().with(colors = Some(colors)))
-
-impl shown(given: value.Value, options: Options) -> bytes:
-    match given:
-        case value.String(text):
-            if options.isRaw and not options.style.isAscii:
-                return f"{text.bytes}{endOf(options)}"
-        case _: pass
-    if options.hasMark:
-        return f"\x1e{value.write(given, options.style)}{endOf(options)}"
-    return f"{value.write(given, options.style)}{endOf(options)}"
 
 impl endOf(options: Options) -> bytes:
     if options.endsWithNul:

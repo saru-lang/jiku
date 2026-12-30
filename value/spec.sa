@@ -56,6 +56,13 @@ type Items = List[Value] implements Clone:
     fn add(mut self, item: Value):
         ensure self == old(self) + [item]
 
+    fn dropLast(mut self):
+        ensure self == old(self)[:max(len(old(self)) - 1, 0)]
+
+    fn swap(mut self, at: int, item: Value) -> before: Value:
+        require 0 <= at < len(self)
+        ensure self == set(old(self), at, item) and before == old(self)[at]
+
 type Members = Map[string, Value] implements Clone:
     fn of(members: Map[string, Value]) -> Members:
         ensure result == members
@@ -68,6 +75,11 @@ type Members = Map[string, Value] implements Clone:
 
     fn put(mut self, name: string, value: Value):
         ensure self == old(self).put(name, value)
+
+    fn swap(mut self, at: int, value: Value) -> before: Value:
+        require 0 <= at < len(self)
+        ensure self == set(old(self), at, Map.Entry(old(self)[at].key, value))
+        ensure before == old(self)[at].value
 
 pub type Next = End | Found(value: Value, end: int) | Malformed(at: int)
 
@@ -412,6 +424,9 @@ law valuesArePainted():
 
 fn firstLine(style: Style) -> bytes:
     return "" if style.indent is None else "\n"
+
+fn append(mut out: bytes, given: Value, style: Style):
+    ensure out == old(out) + write(given, style)
 
 fn painted(given: Value, style: Style, colors: Colors, start: bytes) -> bytes:
     decreases size(given), 1, 0

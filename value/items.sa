@@ -16,6 +16,13 @@ pub impl Items:
     pub impl add(mut self, move item: Value):
         self.shared.value.push(item)
 
+    pub impl dropLast(mut self):
+        if len(self.shared.value) > 0:
+            _ = self.shared.value.pop()
+
+    pub impl swap(mut self, at: int, move item: Value) -> Value:
+        return self.shared.value[at].replace(item)
+
 pub impl Members:
     shared: Shared[Map[string, Value]]
 
@@ -33,3 +40,6 @@ pub impl Members:
 
     pub impl put(mut self, name: string, move value: Value):
         self.shared.value.put(name, value)
+
+    pub impl swap(mut self, at: int, move value: Value) -> Value:
+        return self.shared.value.replaceValue(at, value)

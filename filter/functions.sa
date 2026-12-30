@@ -145,6 +145,10 @@ impl libraryText(title: string) -> Option[string]:
     match title:
         case "recurse/1": return Some("def recurse(f): def r: ., (f | r); r;")
         case "recurse/2": return Some("def recurse(f; g): def r: ., (f | select(g) | r); r;")
+        case "inputs/0":
+            return Some(
+                "def inputs: try repeat(input) catch if . == \"break\" then empty else error end;"
+            )
         case "repeat/1": return Some("def repeat(f): def r: f, r; r;")
         case "while/2":
             return Some("def while(c; f): def r: if c then ., (f | r) else empty end; r;")

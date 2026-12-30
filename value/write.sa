@@ -2,11 +2,14 @@ use std::encoding::json
 
 pub impl write(given: Value, style: Style) -> bytes:
     mut out: bytes = []
+    append(mut out, given, style)
+    return out
+
+pub impl append(mut out: bytes, given: Value, style: Style):
     if style.colors is None:
         appendWritten(mut out, given, style, firstLine(style))
     else:
         appendPainted(mut out, given, style, style.colors.value, firstLine(style))
-    return out
 
 fn appendWritten(mut out: bytes, given: Value, style: Style, start: bytes):
     ensure out == old(out) + written(given, style, start)

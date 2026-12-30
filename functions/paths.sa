@@ -382,7 +382,7 @@ fn changedFrom(
     match move given:
         case value.Object(members):
             if keys[i] is value.String:
-                return changedMember(members.taken(), keys[i].text, keys, i, step)
+                return changedMember(members, keys[i].text, keys, i, step)
             return changedBySteps(value.Object(members), keys, i, step)
         case value.Array(items):
             at = placeOf(items.list(), keys[i])
@@ -393,16 +393,16 @@ fn changedFrom(
                     assert was == value.Array(known)
                     assert itemAt(known, wholeOf(keys[i])) == known[at]
                     assert index(value.Array(known), keys[i]) == Ok(known[at])
-                mut out = items.taken()
-                part = out[at].replace(value.Null)
+                mut out = items
+                part = out.swap(at, value.Null)
                 inner = try changedFrom(part, keys, i + 1, step)
                 proof:
                     kept = inner
-                _ = out[at].replace(inner)
+                _ = out.swap(at, inner)
                 proof:
                     partInArray(known, keys[i], at, kept)
                     assert withPart(was, keys[i], kept) == Ok(value.Array(out))
-                return Ok(value.Array(value.Items.of(out)))
+                return Ok(value.Array(out))
             return changedBySteps(value.Array(items), keys, i, step)
         case other: return changedBySteps(other, keys, i, step)
 
@@ -415,7 +415,7 @@ fn stepped(
     return withValueAt(given, keys, i, try step(try valueAt(given, keys, i)))
 
 fn changedMember(
-    move members: Map[string, value.Value],
+    move members: value.Members,
     name: string,
     keys: List[value.Value],
     i: int,
@@ -428,15 +428,15 @@ fn changedMember(
     proof:
         was = members
     mut out = members
-    match out.index(name):
+    match out.map().index(name):
         case Some(at):
             proof:
                 assert index(value.Object(was), keys[i]) == Ok(was[at].value)
-            part = out.replaceValue(at, value.Null)
+            part = out.swap(at, value.Null)
             inner = try changedFrom(part, keys, i + 1, step)
             proof:
                 kept = inner
-            out.setValue(at, inner)
+            _ = out.swap(at, inner)
             proof:
                 assert out == was.put(name, kept)
                 assert withPart(value.Object(was), keys[i], kept) == Ok(value.Object(out))
@@ -451,7 +451,7 @@ fn changedMember(
             out.put(name.clone(), inner)
             proof:
                 assert withPart(value.Object(was), keys[i], kept) == Ok(value.Object(out))
-    return Ok(value.Object(value.Members.of(out)))
+    return Ok(value.Object(out))
 
 fn changedBySteps(
     move given: value.Value,

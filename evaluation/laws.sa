@@ -1,5 +1,25 @@
-proof aFunctionKnowsWhereItWasDefined():
-    pass
+use filter
+use machine
+
+proof aFunctionKnowsWhereItWasDefined(supply: machine.Supply):
+    top = scopeOf([])
+    one = filter.Constant(value.Bool(true))
+    body = filter.Call("f/0", [])
+    call = filter.Call("g/1", [one])
+    outer = withFunction(top, "f/0", [], filter.Identity)
+    inner = withFunction(outer, "g/1", ["f/0"], body)
+    found = functionNamed(inner.entries, "g/1")
+    within = called(found, [one], inner)
+    argument = functionNamed(within.entries, "f/0")
+    last = called(argument, [], within)
+    assert found == inner.entries
+    assert bodyOf(found.value) == body
+    assert argument.value == Passed("f/0", one, inner.entries, inner.entries)
+    assert run(supply, one, value.Null, last) == Gives(value.Bool(true), Done)
+    assert run(supply, body, value.Null, within) == run(supply, one, value.Null, last)
+    assert run(supply, call, value.Null, inner) == run(supply, body, value.Null, within)
+    assert run(supply, filter.Define("g/1", ["f/0"], body, call), value.Null, outer)
+        == run(supply, call, value.Null, inner)
 
 proof anArgumentDoesNotSeeItself():
     pass
@@ -7,8 +27,40 @@ proof anArgumentDoesNotSeeItself():
 proof onlyWhatWaitsCounts():
     pass
 
-proof aPathIsAskedForAtTheEnd():
+proof aPathIsAskedForAtTheEnd(supply: machine.Supply):
+    root = rootOf(value.Bool(true))
+    here = withPlaces(scopeOf([]), true)
+    inner = deeper(here)
+    one = filter.Constant(value.Number(1.0))
+    made = run(supply, one, root, inner)
+    assert givesPlaces(filter.Pipe(one, filter.Nothing)) and not givesPlaces(one)
+    assert run(supply, one, givenIn(root, true), withPlaces(inner, false))
+        == Gives(value.Number(1.0), Done)
+    assert made is Gives and made.rest == Done
+    assert run(supply, filter.Nothing, made.value, after(one, here)) == Done
+    assert run(supply, filter.Pipe(one, filter.Nothing), root, here)
+        == each(made, fn(v) = run(supply, filter.Nothing, v, after(one, here)))
+
+proof resultsAreCombined(supply: machine.Supply):
     pass
 
-proof resultsAreCombined():
+proof aLabelEndsWhatItHolds(supply: machine.Supply):
+    top = scopeOf([])
+    one = filter.Constant(value.Null)
+    name = filter.Variable("*label-a")
+    leave = filter.Act(filter.Break, name)
+    more = filter.Comma(leave, one)
+    mark = machine.markOf(top.calls, 0)
+    a = withValue(deeper(top), "*label-a", mark)
+    c = deeper(a)
+    left = Failed(machine.Raised(mark))
+    assert namesOf(top.entries.value) == []
+    assert run(supply, name, value.Null, deeper(c)) == Gives(mark, Done)
+    assert run(supply, name, value.Null, deeper(a)) == Gives(mark, Done)
+    assert acted(filter.Break, mark) == left
+    assert run(supply, leave, value.Null, a) == left
+    assert run(supply, more, value.Null, a) == left
+    assert run(supply, filter.Comma(one, more), value.Null, a) == Gives(value.Null, left)
+
+proof inputsAreTakenInTurn():
     pass

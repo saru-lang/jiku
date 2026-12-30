@@ -6,7 +6,13 @@ use value
 const mostWaiting = 3_000_000
 const costOfWaiting = 100_000_000
 
-pub type Outcome(values: List[value.Value], failure: Option[value.Value]) implements Clone
+pub type Outcome = Done
+    | Failed(why: machine.Stop)
+    | Gives(value: value.Value, rest: Outcome)
+    | Asks(question: filter.Question, answers: Answers)
+    | Tells(message: machine.Message, rest: Outcome)
+
+pub type Answers = Always(answer: Outcome) | Once(answer: Outcome, rest: Answers)
 
 pub type Variables = Map[string, value.Value]
 
@@ -25,65 +31,97 @@ type Program(whole: filter.Filter, variables: Variables):
     fn of(whole: filter.Filter, variables: Variables) -> Program:
         ensure result == Program(whole, variables)
 
-fn answers(program: Program, input: value.Value) -> Outcome:
-    return run(program.whole, input, scopeOf(program.variables))
+    fn start(self, input: value.Value, ghost supply: machine.Supply) -> Running:
+        ensure result.supply == supply and not result.isWaiting
+        ensure result.rest == answers(supply, self, input)
 
-fn run(program: filter.Filter, input: value.Value, scope: Scope) -> Outcome:
-    decreases scope.calls, size(program), 2 if scope.ofPlaces else 1, 0
+type Running(ghost supply: machine.Supply, ghost rest: Outcome, isWaiting: bool):
+    fn next(mut self) -> answer: machine.Answer:
+        ensure self.supply == old(self).supply and answer is not machine.Working
+        ensure self.isWaiting == (answer is machine.Asking)
+        ensure answer is machine.Found implies old(self).rest == Gives(answer.value, self.rest)
+        ensure answer is machine.Telling implies old(self).rest == Tells(answer.message, self.rest)
+        ensure answer is machine.Finished implies old(self).rest == Done
+        ensure answer is machine.Broken implies old(self).rest == Failed(answer.why)
+        ensure answer is machine.Asking implies isAsking(old(self).rest, answer.question)
+        ensure answer is machine.Asking implies self.rest == old(self).rest
+
+    fn resume(mut self, found: Result[value.Value, machine.Stop], ghost at: int):
+        require self.isWaiting
+        ensure self.supply == old(self).supply and not self.isWaiting
+        ensure old(self).rest is Asks
+        ensure 0 <= at
+                and machine.replied(found)
+                    == machine.answerTo(old(self).rest.question, self.supply, at)
+            implies self.rest == answerAt(old(self).rest.answers, at)
+
+fn isAsking(found: Outcome, question: filter.Question) -> bool:
+    return found is Asks and found.question == question
+
+pub fn answers(supply: machine.Supply, program: Program, input: value.Value) -> Outcome:
+    return run(supply, program.whole, input, scopeOf(program.variables))
+
+fn run(supply: machine.Supply, program: filter.Filter, input: value.Value, scope: Scope) -> Outcome:
+    decreases scope.calls, size(program), 4 if scope.ofPlaces else 3, 0
     inner = deeper(scope)
     given = givenIn(input, scope.ofPlaces)
     alone = withPlaces(inner, false)
     if scope.ofPlaces and not givesPlaces(program):
-        found = run(program, given, withPlaces(scope, false))
+        found = run(supply, program, given, withPlaces(scope, false))
         return each(found, fn(v) = outcome(functions.binary(filter.PlaceWith, input, v)))
     match program:
         case filter.Identity: return one(input)
-        case filter.Nothing: return Outcome([], None)
+        case filter.Nothing: return Done
         case filter.Constant(constant): return one(constant)
         case filter.Variable(name): return one(valueNamed(scope.entries.value, name))
         case filter.Pipe(first, second):
-            return each(run(first, input, inner), fn(v) = run(second, v, after(first, scope)))
+            return each(
+                run(supply, first, input, inner),
+                fn(v) = run(supply, second, v, after(first, scope))
+            )
         case filter.Comma(first, second):
-            return followed(run(first, input, inner), run(second, input, scope))
+            return followed(run(supply, first, input, inner), run(supply, second, input, scope))
         case filter.Bind(source, name, body):
             return each(
-                run(source, given, alone),
-                fn(v) = run(body, input, withValue(after(source, scope), name, v))
+                run(supply, source, given, alone),
+                fn(v) = run(supply, body, input, withValue(after(source, scope), name, v))
             )
         case filter.If(condition, then, otherwise):
             return each(
-                run(condition, given, alone),
+                run(supply, condition, given, alone),
                 fn(v) = run(
-                    then if functions.isTrue(v) else otherwise, input, after(condition, scope)
+                    supply,
+                    then if functions.isTrue(v) else otherwise,
+                    input,
+                    after(condition, scope)
                 )
             )
         case filter.And(left, right):
             return each(
-                run(left, input, inner),
-                fn(v) = truths(run(right, input, inner))
+                run(supply, left, input, inner),
+                fn(v) = truths(run(supply, right, input, inner))
                     if functions.isTrue(v)
                     else one(value.Bool(false))
             )
         case filter.Or(left, right):
             return each(
-                run(left, input, inner),
+                run(supply, left, input, inner),
                 fn(v) = one(value.Bool(true))
                     if functions.isTrue(v)
-                    else truths(run(right, input, inner))
+                    else truths(run(supply, right, input, inner))
             )
         case filter.Alternative(left, right):
-            before = run(left, input, inner)
-            found = kept(before.values, scope.ofPlaces)
-            if len(found) == 0 and before.failure is None:
-                return run(right, input, scope)
-            return Outcome(found, before.failure)
+            found = run(supply, left, input, inner)
+            return preferring(found, run(supply, right, input, scope), scope.ofPlaces, false)
         case filter.Unary(function, from):
-            return each(run(from, input, inner), fn(v) = outcome(functions.unary(function, v)))
+            return each(
+                run(supply, from, input, inner), fn(v) = outcome(functions.unary(function, v))
+            )
         case filter.Binary(function, left, right):
             by = binaryIn(function, scope.ofPlaces)
-            return pairs(by, run(left, input, inner), run(right, given, alone))
+            return pairs(by, run(supply, left, input, inner), run(supply, right, given, alone))
         case filter.Iterate(from):
-            found = run(from, input, inner)
+            found = run(supply, from, input, inner)
             parts = each(found, fn(v) = outcome(functions.unary(filter.PartsOfPlace, v)))
             return each(parts if scope.ofPlaces else found, fn(v) = itemsOf(v))
         case filter.Descendants:
@@ -91,45 +129,58 @@ fn run(program: filter.Filter, input: value.Value, scope: Scope) -> Outcome:
             return followed(one(input), each(outcome(below), fn(v) = itemsOf(v)))
         case filter.Slice(from, start, end):
             by = filter.CutPlace if scope.ofPlaces else filter.Cut
-            found = run(from, input, inner)
-            return triples(by, found, run(start, given, alone), run(end, given, alone))
-        case filter.SetPath(path, new):
-            news = run(new, input, inner)
-            return triples(filter.Replace, one(input), news, run(path, input, inner))
-        case filter.Range(from, to, step):
-            return ranges(run(from, input, inner), run(to, input, inner), run(step, input, inner))
-        case filter.Try(body, handler):
-            found = run(body, input, inner)
-            if found.failure is None:
-                return found
-            why = found.failure.value
-            place = Some(input) if scope.ofPlaces else None
-            handled = run(handler, machine.caught(why, place), inner)
-            return followed(Outcome(found.values, None), handled)
-        case filter.First(body):
-            return cut(run(body, input, inner), 1)
-        case filter.Limit(count, body):
-            found = run(body, input, inner)
-            return each(run(count, given, alone), fn(n) = limited(n, found))
-        case filter.Collect(body): return collected(run(body, input, inner))
-        case filter.Build(members): return built(members, len(members), input, inner)
-        case filter.Reduce(source, _, start, _) | filter.Foreach(source, _, start, _, _):
-            found = run(source, given, alone)
-            return each(
-                run(start, input, inner),
-                fn(state) = folded(program, found.values, found.failure, state, inner)
+            found = run(supply, from, input, inner)
+            return triples(
+                by, found, run(supply, start, given, alone), run(supply, end, given, alone)
             )
-        case filter.PathsOf(body): return paths(run(body, rootOf(input), withPlaces(inner, true)))
+        case filter.SetPath(path, new):
+            news = run(supply, new, input, inner)
+            return triples(filter.Replace, one(input), news, run(supply, path, input, inner))
+        case filter.Range(from, to, step):
+            return ranges(
+                run(supply, from, input, inner),
+                run(supply, to, input, inner),
+                run(supply, step, input, inner)
+            )
+        case filter.Try(body, handler):
+            place = Some(input) if scope.ofPlaces else None
+            return ending(
+                run(supply, body, input, inner),
+                fn(end) = run(supply, handler, machine.caught(errorOf(end), place), inner)
+                    if isError(end)
+                    else end
+            )
+        case filter.Label(name, body):
+            mark = machine.markOf(scope.calls, len(namesOf(scope.entries.value)))
+            found = run(supply, body, input, withValue(inner, name, mark))
+            return ending(found, fn(end) = Done if end == Failed(machine.Raised(mark)) else end)
+        case filter.Ask(question): return Asks(question, answersTo(question, supply))
+        case filter.Act(action, from):
+            return each(run(supply, from, input, inner), fn(v) = acted(action, v))
+        case filter.First(body): return cut(run(supply, body, input, inner), 1)
+        case filter.Limit(count, body):
+            found = run(supply, body, input, inner)
+            return each(run(supply, count, given, alone), fn(n) = limited(n, found))
+        case filter.Collect(body): return collected(run(supply, body, input, inner), [])
+        case filter.Build(members): return built(supply, members, len(members), input, inner)
+        case filter.Reduce(source, _, start, _) | filter.Foreach(source, _, start, _, _):
+            found = run(supply, source, given, alone)
+            return each(
+                run(supply, start, input, inner),
+                fn(state) = folded(supply, program, found, state, inner)
+            )
+        case filter.PathsOf(body):
+            return paths(run(supply, body, rootOf(input), withPlaces(inner, true)))
         case filter.Update(target, change):
-            found = paths(run(target, rootOf(input), withPlaces(inner, true)))
-            return changed(change, found.values, found.failure, input, [], inner)
+            found = paths(run(supply, target, rootOf(input), withPlaces(inner, true)))
+            return changed(supply, change, found, input, [], inner)
         case filter.Define(name, parameters, body, rest):
-            return run(rest, input, withFunction(scope, name, parameters, body))
+            return run(supply, rest, input, withFunction(scope, name, parameters, body))
         case filter.Call(name, arguments):
             found = functionNamed(scope.entries, name)
             if found.value is Top or scope.calls < costOf(scope.waits):
                 return outcome(functions.failure("Too many nested calls"))
-            return run(bodyOf(found.value), input, called(found, arguments, scope))
+            return run(supply, bodyOf(found.value), input, called(found, arguments, scope))
 
 fn deeper(scope: Scope) -> Scope:
     ensure result.calls == scope.calls
@@ -153,16 +204,24 @@ fn givesPlaces(program: filter.Filter) -> bool:
         case filter.And(_, _) | filter.Or(_, _) | filter.Range(_, _, _): return false
         case filter.Collect(_) | filter.Build(_): return false
         case filter.PathsOf(_) | filter.SetPath(_, _) | filter.Update(_, _): return false
+        case filter.Ask(_) | filter.Act(_, _): return false
         case _: return true
 
 fn each(from: Outcome, step: fn(value.Value) -> Outcome) -> Outcome:
-    return followed(eachFirst(from.values, len(from.values), step), Outcome([], from.failure))
+    decreases size(from)
+    match from:
+        case Done | Failed(_): return from
+        case Gives(given, rest): return followed(step(given), each(rest, step))
+        case Asks(question, answers): return Asks(question, eachAnswer(answers, step))
+        case Tells(message, rest): return Tells(message, each(rest, step))
 
-fn eachFirst(values: List[value.Value], n: int, step: fn(value.Value) -> Outcome) -> Outcome:
-    decreases n
-    if n <= 0 or n > len(values):
-        return Outcome([], None)
-    return followed(eachFirst(values, n - 1, step), step(values[n - 1]))
+fn outcome(found: Result[value.Value, value.Value]) -> Outcome:
+    match found:
+        case Ok(given): return one(given)
+        case Err(why): return Failed(machine.Raised(why))
+
+fn one(given: value.Value) -> Outcome:
+    return Gives(given, Done)
 
 fn valueNamed(entries: Entries, name: string) -> value.Value:
     decreases size(entries)
@@ -180,19 +239,49 @@ fn waitingAfter(first: filter.Filter, waits: int) -> int:
     return moreWaiting(waits) if givesMany(first) else waits
 
 fn followed(first: Outcome, second: Outcome) -> Outcome:
-    if first.failure is Some:
-        return first
-    return Outcome(first.values + second.values, second.failure)
+    decreases size(first)
+    match first:
+        case Done: return second
+        case Failed(_): return first
+        case Gives(given, rest): return Gives(given, followed(rest, second))
+        case Asks(question, answers): return Asks(question, eachFollowed(answers, second))
+        case Tells(message, rest): return Tells(message, followed(rest, second))
+
+fn eachFollowed(answers: Answers, second: Outcome) -> Answers:
+    decreases size(answers)
+    match answers:
+        case Always(answer): return Always(followed(answer, second))
+        case Once(answer, rest):
+            return Once(followed(answer, second), eachFollowed(rest, second))
 
 fn withValue(scope: Scope, name: string, given: value.Value) -> Scope:
     ensure result.calls == scope.calls
     return scope.with(entries = Shared.new(Held(name, given, scope.entries)))
 
 fn truths(found: Outcome) -> Outcome:
-    return Outcome([value.Bool(functions.isTrue(given)) for given in found.values], found.failure)
+    return each(found, fn(v) = one(value.Bool(functions.isTrue(v))))
 
-fn kept(values: List[value.Value], ofPlaces: bool) -> List[value.Value]:
-    return [given for given in values if machine.isKept(given, ofPlaces)]
+fn preferring(found: Outcome, right: Outcome, ofPlaces: bool, hasFound: bool) -> Outcome:
+    decreases size(found)
+    match found:
+        case Done: return Done if hasFound else right
+        case Failed(_): return found
+        case Gives(given, rest):
+            if machine.isKept(given, ofPlaces):
+                return Gives(given, preferring(rest, right, ofPlaces, true))
+            return preferring(rest, right, ofPlaces, hasFound)
+        case Asks(question, answers):
+            return Asks(question, eachPreferring(answers, right, ofPlaces, hasFound))
+        case Tells(message, rest):
+            return Tells(message, preferring(rest, right, ofPlaces, hasFound))
+
+fn eachPreferring(answers: Answers, right: Outcome, ofPlaces: bool, hasFound: bool) -> Answers:
+    decreases size(answers)
+    match answers:
+        case Always(answer): return Always(preferring(answer, right, ofPlaces, hasFound))
+        case Once(answer, rest):
+            first = preferring(answer, right, ofPlaces, hasFound)
+            return Once(first, eachPreferring(rest, right, ofPlaces, hasFound))
 
 fn binaryIn(function: filter.Binary, ofPlaces: bool) -> filter.Binary:
     if not ofPlaces:
@@ -207,10 +296,14 @@ fn pairs(function: filter.Binary, lefts: Outcome, rights: Outcome) -> Outcome:
 
 fn itemsOf(given: value.Value) -> Outcome:
     match given:
-        case value.Array(items): return Outcome(items, None)
-        case value.Object(members): return Outcome([m.value for m in members], None)
+        case value.Array(items): return allOf(items, 0)
+        case value.Object(members): return allOf([m.value for m in members], 0)
         case _:
             return outcome(functions.failure("Cannot iterate over " + functions.described(given)))
+
+fn allOf(items: List[value.Value], at: int) -> Outcome:
+    decreases len(items) - at
+    return Done if at < 0 or at >= len(items) else Gives(items[at], allOf(items, at + 1))
 
 fn belowIn(ofPlaces: bool) -> filter.Unary:
     return filter.BelowPlace if ofPlaces else filter.Below
@@ -237,14 +330,78 @@ fn numbers(from: value.Value, to: value.Value, step: value.Value) -> Outcome:
 fn rangeFrom(at: f64, end: f64, by: f64, left: int) -> Outcome:
     decreases left
     if not (by > 0.0 and not at >= end or by < 0.0 and not at <= end):
-        return Outcome([], None)
+        return Done
     if left <= 0:
         return outcome(functions.failure("Range is too long"))
-    return followed(one(value.Number(at)), rangeFrom(at + by, end, by, left - 1))
+    return Gives(value.Number(at), rangeFrom(at + by, end, by, left - 1))
+
+fn ending(found: Outcome, end: fn(Outcome) -> Outcome) -> Outcome:
+    decreases size(found)
+    match found:
+        case Done | Failed(_): return end(found)
+        case Gives(given, rest): return Gives(given, ending(rest, end))
+        case Asks(question, answers): return Asks(question, eachEnding(answers, end))
+        case Tells(message, rest): return Tells(message, ending(rest, end))
+
+fn eachEnding(answers: Answers, end: fn(Outcome) -> Outcome) -> Answers:
+    decreases size(answers)
+    match answers:
+        case Always(answer): return Always(ending(answer, end))
+        case Once(answer, rest): return Once(ending(answer, end), eachEnding(rest, end))
+
+fn errorOf(found: Outcome) -> value.Value:
+    match found:
+        case Failed(machine.Raised(why)): return why
+        case _: return value.Null
+
+fn isError(found: Outcome) -> bool:
+    return found is Failed and found.why is machine.Raised
+
+fn namesOf(entries: Entries) -> List[Name]:
+    decreases size(entries)
+    match entries:
+        case Top(_): return []
+        case Held(name, _, rest): return namesOf(rest.value) + [OfValue(name)]
+        case Defined(name, _, _, rest) | Passed(name, _, _, rest):
+            return namesOf(rest.value) + [OfFunction(name)]
+
+fn answersTo(question: filter.Question, supply: machine.Supply) -> Answers:
+    return outcomesOf(machine.answersTo(question, supply))
+
+fn outcomesOf(answers: machine.Answers) -> Answers:
+    decreases size(answers)
+    match answers:
+        case machine.Always(answer): return Always(outcomeOf(answer))
+        case machine.Once(answer, rest): return Once(outcomeOf(answer), outcomesOf(rest))
+
+fn outcomeOf(trace: machine.Trace) -> Outcome:
+    decreases size(trace)
+    match trace:
+        case machine.Ended: return Done
+        case machine.Failed(why): return Failed(why)
+        case machine.Step(rest): return outcomeOf(rest)
+        case machine.Made(given, rest): return Gives(given, outcomeOf(rest))
+        case machine.Asked(question, answers): return Asks(question, outcomesOf(answers))
+        case machine.Told(message, rest): return Tells(message, outcomeOf(rest))
+
+fn acted(action: filter.Action, given: value.Value) -> Outcome:
+    return outcomeOf(machine.acted(action, given))
 
 fn cut(found: Outcome, wanted: int) -> Outcome:
-    require wanted >= 0
-    return found if len(found.values) < wanted else Outcome(found.values[:wanted], None)
+    decreases size(found)
+    if wanted <= 0:
+        return Done
+    match found:
+        case Done | Failed(_): return found
+        case Gives(given, rest): return Gives(given, cut(rest, wanted - 1))
+        case Asks(question, answers): return Asks(question, eachCut(answers, wanted))
+        case Tells(message, rest): return Tells(message, cut(rest, wanted))
+
+fn eachCut(answers: Answers, wanted: int) -> Answers:
+    decreases size(answers)
+    match answers:
+        case Always(answer): return Always(cut(answer, wanted))
+        case Once(answer, rest): return Once(cut(answer, wanted), eachCut(rest, wanted))
 
 fn limited(count: value.Value, found: Outcome) -> Outcome:
     why = machine.refusal(count)
@@ -252,19 +409,34 @@ fn limited(count: value.Value, found: Outcome) -> Outcome:
         return each(found, fn(v) = outcome(functions.binary(filter.Refused, v, why.value)))
     match machine.countWanted(count):
         case Ok(wanted): return cut(found, wanted)
-        case Err(why): return Outcome([], Some(why))
+        case Err(why): return Failed(machine.Raised(why))
 
-fn collected(found: Outcome) -> Outcome:
-    return Outcome([], found.failure) if found.failure is Some else one(value.Array(found.values))
+fn collected(found: Outcome, before: List[value.Value]) -> Outcome:
+    decreases size(found)
+    match found:
+        case Done: return one(value.Array(before))
+        case Failed(_): return found
+        case Gives(given, rest): return collected(rest, before + [given])
+        case Asks(question, answers): return Asks(question, eachCollected(answers, before))
+        case Tells(message, rest): return Tells(message, collected(rest, before))
 
-fn built(members: List[filter.Pair], n: int, input: value.Value, scope: Scope) -> Outcome:
+fn eachCollected(answers: Answers, before: List[value.Value]) -> Answers:
+    decreases size(answers)
+    match answers:
+        case Always(answer): return Always(collected(answer, before))
+        case Once(answer, rest):
+            return Once(collected(answer, before), eachCollected(rest, before))
+
+fn built(
+    supply: machine.Supply, members: List[filter.Pair], n: int, input: value.Value, scope: Scope
+) -> Outcome:
     decreases scope.calls, size(members), 1, n
     if n <= 0 or n > len(members):
         return one(value.Object([]))
     return extended(
-        built(members, n - 1, input, scope),
-        run(members[n - 1].key, input, scope),
-        run(members[n - 1].value, input, scope)
+        built(supply, members, n - 1, input, scope),
+        run(supply, members[n - 1].key, input, scope),
+        run(supply, members[n - 1].value, input, scope)
     )
 
 fn extended(objects: Outcome, keys: Outcome, values: Outcome) -> Outcome:
@@ -276,23 +448,26 @@ fn extended(objects: Outcome, keys: Outcome, values: Outcome) -> Outcome:
     )
 
 fn folded(
+    supply: machine.Supply,
     program: filter.Filter,
-    items: List[value.Value],
-    failure: Option[value.Value],
+    source: Outcome,
     state: value.Value,
     scope: Scope
 ) -> Outcome:
-    decreases scope.calls, size(program), 0, len(items)
-    if len(items) == 0 or not isFold(program):
-        isLast = program is filter.Reduce and failure is None
-        return one(state) if isLast else Outcome([], failure)
-    here = withItem(program, items[0], scope)
-    found = run(updateOf(program), state, here)
-    rest = folded(program, items[1:], failure, lastOf(found.values), scope)
-    return followed(each(found, fn(v) = shownOnce(program, v, here)), rest)
-
-fn isFold(program: filter.Filter) -> bool:
-    return program is filter.Reduce or program is filter.Foreach
+    decreases scope.calls, size(program), 2, size(source), 0, 0
+    match source:
+        case Done: return one(state) if program is filter.Reduce else Done
+        case Failed(_): return source
+        case Gives(item, rest):
+            here = withItem(program, item, scope)
+            if not isFold(program):
+                return Done
+            found = run(supply, updateOf(program), state, here)
+            return updated(supply, program, found, value.Null, item, rest, scope)
+        case Asks(question, answers):
+            return Asks(question, eachFolded(supply, program, answers, state, scope))
+        case Tells(message, rest):
+            return Tells(message, folded(supply, program, rest, state, scope))
 
 fn withItem(program: filter.Filter, item: value.Value, scope: Scope) -> Scope:
     ensure result.calls == scope.calls
@@ -301,20 +476,74 @@ fn withItem(program: filter.Filter, item: value.Value, scope: Scope) -> Scope:
             return withValue(scope, name, item)
         case _: return scope
 
+fn isFold(program: filter.Filter) -> bool:
+    return program is filter.Reduce or program is filter.Foreach
+
 fn updateOf(program: filter.Filter) -> filter.Filter:
     ensure isFold(program) implies size(result) < size(program)
     match program:
         case filter.Reduce(_, _, _, update) | filter.Foreach(_, _, _, update, _): return update
         case _: return program
 
-fn lastOf(values: List[value.Value]) -> value.Value:
-    return value.Null if len(values) == 0 else values[len(values) - 1]
+fn updated(
+    supply: machine.Supply,
+    program: filter.Filter,
+    states: Outcome,
+    last: value.Value,
+    item: value.Value,
+    source: Outcome,
+    scope: Scope
+) -> Outcome:
+    decreases scope.calls, size(program), 2, size(source), 1, size(states)
+    match states:
+        case Done: return folded(supply, program, source, last, scope)
+        case Failed(_): return states
+        case Gives(state, rest):
+            shown = shownOnce(supply, program, state, withItem(program, item, scope))
+            return followed(shown, updated(supply, program, rest, state, item, source, scope))
+        case Asks(question, answers):
+            return Asks(question, eachUpdated(supply, program, answers, last, item, source, scope))
+        case Tells(message, rest):
+            return Tells(message, updated(supply, program, rest, last, item, source, scope))
 
-fn shownOnce(program: filter.Filter, state: value.Value, here: Scope) -> Outcome:
+fn shownOnce(
+    supply: machine.Supply, program: filter.Filter, state: value.Value, here: Scope
+) -> Outcome:
     decreases here.calls, size(program), 0, 0
     match program:
-        case filter.Foreach(_, _, _, _, extract): return run(extract, state, here)
-        case _: return Outcome([], None)
+        case filter.Foreach(_, _, _, _, extract): return run(supply, extract, state, here)
+        case _: return Done
+
+fn eachUpdated(
+    supply: machine.Supply,
+    program: filter.Filter,
+    answers: Answers,
+    last: value.Value,
+    item: value.Value,
+    source: Outcome,
+    scope: Scope
+) -> Answers:
+    decreases scope.calls, size(program), 2, size(source), 1, size(answers)
+    match answers:
+        case Always(answer):
+            return Always(updated(supply, program, answer, last, item, source, scope))
+        case Once(answer, rest):
+            first = updated(supply, program, answer, last, item, source, scope)
+            return Once(first, eachUpdated(supply, program, rest, last, item, source, scope))
+
+fn eachFolded(
+    supply: machine.Supply,
+    program: filter.Filter,
+    answers: Answers,
+    state: value.Value,
+    scope: Scope
+) -> Answers:
+    decreases scope.calls, size(program), 2, size(answers), 0, 0
+    match answers:
+        case Always(answer): return Always(folded(supply, program, answer, state, scope))
+        case Once(answer, rest):
+            first = folded(supply, program, answer, state, scope)
+            return Once(first, eachFolded(supply, program, rest, state, scope))
 
 fn paths(found: Outcome) -> Outcome:
     return each(found, fn(v) = outcome(functions.unary(filter.PathTo, v)))
@@ -323,30 +552,98 @@ fn rootOf(input: value.Value) -> value.Value:
     return functions.placeAt([], input)
 
 fn changed(
+    supply: machine.Supply,
     change: filter.Filter,
-    paths: List[value.Value],
-    failure: Option[value.Value],
+    paths: Outcome,
     whole: value.Value,
     dropped: List[value.Value],
     scope: Scope
 ) -> Outcome:
-    decreases scope.calls, size(change), 3, len(paths)
-    if len(paths) == 0:
-        if failure is Some:
-            return Outcome([], failure)
-        return outcome(functions.deletePaths(whole, value.Array(dropped)))
-    part = functions.getPath(whole, paths[0])
-    if part is Err:
-        return outcome(part)
-    new = run(change, part.value, scope)
-    if len(new.values) == 0:
-        if new.failure is Some:
-            return new
-        return changed(change, paths[1:], failure, whole, dropped + [paths[0]], scope)
-    made = functions.setPath(whole, paths[0], new.values[0])
-    if made is Err:
-        return outcome(made)
-    return changed(change, paths[1:], failure, made.value, dropped, scope)
+    decreases scope.calls, size(change), 5, size(paths), 0, 0
+    match paths:
+        case Done: return outcome(functions.deletePaths(whole, value.Array(dropped)))
+        case Failed(_): return paths
+        case Gives(path, rest):
+            part = functions.getPath(whole, path)
+            if part is Err:
+                return outcome(part)
+            return replaced(
+                supply,
+                change,
+                run(supply, change, part.value, scope),
+                path,
+                rest,
+                whole,
+                dropped,
+                scope
+            )
+        case Asks(question, answers):
+            return Asks(question, eachChanged(supply, change, answers, whole, dropped, scope))
+        case Tells(message, rest):
+            return Tells(message, changed(supply, change, rest, whole, dropped, scope))
+
+fn replaced(
+    supply: machine.Supply,
+    change: filter.Filter,
+    news: Outcome,
+    path: value.Value,
+    paths: Outcome,
+    whole: value.Value,
+    dropped: List[value.Value],
+    scope: Scope
+) -> Outcome:
+    decreases scope.calls, size(change), 5, size(paths), 1, size(news)
+    match news:
+        case Done: return changed(supply, change, paths, whole, dropped + [path], scope)
+        case Failed(_): return news
+        case Gives(new, _):
+            made = functions.setPath(whole, path, new)
+            if made is Err:
+                return outcome(made)
+            return changed(supply, change, paths, made.value, dropped, scope)
+        case Asks(question, answers):
+            return Asks(
+                question, eachReplaced(supply, change, answers, path, paths, whole, dropped, scope)
+            )
+        case Tells(message, rest):
+            return Tells(
+                message, replaced(supply, change, rest, path, paths, whole, dropped, scope)
+            )
+
+fn eachReplaced(
+    supply: machine.Supply,
+    change: filter.Filter,
+    answers: Answers,
+    path: value.Value,
+    paths: Outcome,
+    whole: value.Value,
+    dropped: List[value.Value],
+    scope: Scope
+) -> Answers:
+    decreases scope.calls, size(change), 5, size(paths), 1, size(answers)
+    match answers:
+        case Always(answer):
+            return Always(replaced(supply, change, answer, path, paths, whole, dropped, scope))
+        case Once(answer, rest):
+            first = replaced(supply, change, answer, path, paths, whole, dropped, scope)
+            return Once(
+                first, eachReplaced(supply, change, rest, path, paths, whole, dropped, scope)
+            )
+
+fn eachChanged(
+    supply: machine.Supply,
+    change: filter.Filter,
+    answers: Answers,
+    whole: value.Value,
+    dropped: List[value.Value],
+    scope: Scope
+) -> Answers:
+    decreases scope.calls, size(change), 5, size(answers), 0, 0
+    match answers:
+        case Always(answer): return Always(changed(supply, change, answer, whole, dropped, scope))
+        case Once(answer, rest):
+            first = changed(supply, change, answer, whole, dropped, scope)
+            return Once(first, eachChanged(supply, change, rest, whole, dropped, scope))
 
 fn withFunction(scope: Scope, name: string, parameters: List[string], body: filter.Filter) -> Scope:
     ensure result.calls == scope.calls
@@ -399,12 +696,12 @@ fn withArguments(
 fn scopeOf(known: Variables) -> Scope:
     return Scope(Shared.new(Top(known)), mostWaiting * costOfWaiting, 0, false)
 
-law aFunctionKnowsWhereItWasDefined():
+law aFunctionKnowsWhereItWasDefined(supply: machine.Supply):
     one = filter.Constant(value.Bool(true))
     body = filter.Call("f/0", [])
     passed = filter.Define("g/1", ["f/0"], body, filter.Call("g/1", [one]))
-    ensure run(filter.Define("f/0", [], filter.Identity, passed), value.Null, scopeOf([]))
-        == Outcome([value.Bool(true)], None)
+    ensure run(supply, filter.Define("f/0", [], filter.Identity, passed), value.Null, scopeOf([]))
+        == one(value.Bool(true))
 
 law anArgumentDoesNotSeeItself():
     home = Shared.new(Top([]))
@@ -418,13 +715,52 @@ law onlyWhatWaitsCounts():
     ensure after(last, scopeOf([])).waits == 0
     ensure after(filter.Iterate(last), scopeOf([])).waits == 1
 
-law aPathIsAskedForAtTheEnd():
+law aPathIsAskedForAtTheEnd(supply: machine.Supply):
     root = rootOf(value.Bool(true))
     here = withPlaces(scopeOf([]), true)
     one = filter.Constant(value.Number(1.0))
-    ensure run(filter.Pipe(one, filter.Nothing), root, here) == Outcome([], None)
-    ensure run(one, root, here).failure is None
-    ensure run(filter.PathsOf(one), value.Null, scopeOf([])).failure is Some
+    ensure run(supply, filter.Pipe(one, filter.Nothing), root, here) == Done
+    ensure run(supply, one, root, here) is Gives
+    ensure run(supply, filter.PathsOf(one), value.Null, scopeOf([])) is Failed
+
+law resultsAreCombined(supply: machine.Supply):
+    two = filter.Comma(filter.Constant(value.Null), filter.Identity)
+    yes = value.Bool(true)
+    ensure run(supply, filter.Collect(two), yes, scopeOf([])) == one(value.Array([value.Null, yes]))
+    ensure run(
+        supply, filter.Comma(filter.Unary(filter.Fail, filter.Identity), two), yes, scopeOf([])
+    )
+        == Failed(machine.Raised(yes))
+    ensure run(supply, filter.Alternative(two, filter.Nothing), yes, scopeOf([])) == one(yes)
+
+law aLabelEndsWhatItHolds(supply: machine.Supply):
+    one = filter.Constant(value.Null)
+    leave = filter.Act(filter.Break, filter.Variable("*label-a"))
+    more = filter.Comma(leave, one)
+    ensure run(supply, filter.Label("*label-a", filter.Comma(one, more)), value.Null, scopeOf([]))
+        == Gives(value.Null, Done)
+
+pub fn eachAnswer(answers: Answers, step: fn(value.Value) -> Outcome) -> Answers:
+    decreases size(answers)
+    match answers:
+        case Always(answer): return Always(each(answer, step))
+        case Once(answer, rest): return Once(each(answer, step), eachAnswer(rest, step))
+
+pub fn answerAt(answers: Answers, n: int) -> answer: Outcome:
+    ensure size(answer) < size(answers)
+    decreases size(answers)
+    match answers:
+        case Always(answer): return answer
+        case Once(answer, rest): return answer if n <= 0 else answerAt(rest, n - 1)
+
+law inputsAreTakenInTurn():
+    place = machine.Place(value.Null, 0)
+    first = machine.Supplied(Ok(value.Bool(true)), place)
+    supply = machine.Supply([first], None)
+    found = run(supply, filter.Ask(filter.NextInput), value.Null, scopeOf([]))
+    ensure found is Asks
+    ensure answerAt(found.answers, 0) == one(value.Bool(true))
+    ensure answerAt(found.answers, 1) == Failed(machine.Waiting)
 
 fn givesOne(program: filter.Filter) -> bool:
     decreases size(program)
@@ -549,6 +885,13 @@ fn codeOf(
         case filter.Try(body, handler):
             one = codeOf(body, names, known, more, ofPlaces)
             return attempted(one, codeOf(handler, names, known, more, ofPlaces), ofPlaces)
+        case filter.Label(name, body):
+            within = names + [OfValue(name)]
+            inner = Shared.new(codeOf(body, within, known, more, ofPlaces))
+            return machine.Label(len(names), inner)
+        case filter.Ask(question): return machine.Ask(question)
+        case filter.Act(action, from):
+            return machine.Act(action, Shared.new(codeOf(from, names, known, more, ofPlaces)))
         case filter.First(body):
             return machine.Few(1, Shared.new(codeOf(body, names, known, more, ofPlaces)))
         case filter.Limit(count, body):
@@ -621,6 +964,7 @@ fn givesMany(program: filter.Filter) -> bool:
         case filter.Unary(_, a)
                 | filter.Limit(_, a)
                 | filter.Reduce(_, _, a, _)
+                | filter.Label(_, a)
                 | filter.Define(_, _, _, a):
             return givesMany(a)
         case filter.Pipe(a, b)
@@ -741,14 +1085,6 @@ fn codeIn(program: filter.Filter, scope: Scope) -> machine.Code:
     entries = scope.entries.value
     return codeOf(program, namesOf(entries), knownOf(entries), scope.waits, scope.ofPlaces)
 
-fn namesOf(entries: Entries) -> List[Name]:
-    decreases size(entries)
-    match entries:
-        case Top(_): return []
-        case Held(name, _, rest): return namesOf(rest.value) + [OfValue(name)]
-        case Defined(name, _, _, rest) | Passed(name, _, _, rest):
-            return namesOf(rest.value) + [OfFunction(name)]
-
 fn knownOf(entries: Entries) -> Variables:
     decreases size(entries)
     match entries:
@@ -758,6 +1094,12 @@ fn knownOf(entries: Entries) -> Variables:
 
 fn hereOf(scope: Scope) -> machine.Here:
     return machine.Here(Shared.new(envOf(scope.entries.value)), scope.calls)
+
+law codeGivesTheSame(
+    supply: machine.Supply, program: filter.Filter, input: value.Value, scope: Scope
+):
+    ensure outcomeOf(machine.traced(supply, codeIn(program, scope), input, hereOf(scope)))
+        == run(supply, program, input, scope)
 
 fn envOf(entries: Entries) -> machine.Env:
     decreases size(entries)
@@ -772,31 +1114,3 @@ fn envOf(entries: Entries) -> machine.Env:
             both = Shared.new(bodyFor(body, namesOf(home.value), knownOf(home.value)))
             around = Shared.new(envOf(rest.value))
             return machine.Argument(both, Shared.new(envOf(home.value)), around)
-
-fn outcomeOf(trace: machine.Trace) -> Outcome:
-    decreases size(trace)
-    match trace:
-        case machine.Ended: return Outcome([], None)
-        case machine.Failed(why): return Outcome([], Some(why))
-        case machine.Step(rest): return outcomeOf(rest)
-        case machine.Made(given, rest): return followed(one(given), outcomeOf(rest))
-
-law codeGivesTheSame(program: filter.Filter, input: value.Value, scope: Scope):
-    ensure outcomeOf(machine.traced(codeIn(program, scope), input, hereOf(scope)))
-        == run(program, input, scope)
-
-fn one(given: value.Value) -> Outcome:
-    return Outcome([given], None)
-
-law resultsAreCombined():
-    two = filter.Comma(filter.Constant(value.Null), filter.Identity)
-    yes = value.Bool(true)
-    ensure run(filter.Collect(two), yes, scopeOf([])) == one(value.Array([value.Null, yes]))
-    ensure run(filter.Comma(filter.Unary(filter.Fail, filter.Identity), two), yes, scopeOf([]))
-        == Outcome([], Some(yes))
-    ensure run(filter.Alternative(two, filter.Nothing), yes, scopeOf([])) == one(yes)
-
-fn outcome(found: Result[value.Value, value.Value]) -> Outcome:
-    match found:
-        case Ok(given): return one(given)
-        case Err(why): return Outcome([], Some(why))

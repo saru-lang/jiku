@@ -48,9 +48,9 @@ pub impl pathTo(move place: value.Value) -> Result[value.Value, value.Value]:
         return failure("Invalid path expression with result " + shown(givenAt(place)))
     match move place:
         case value.Array(items):
-            mut keys = items.taken()
-            _ = keys.pop()
-            return Ok(value.Array(value.Items.of(keys)))
+            mut keys = items
+            keys.dropLast()
+            return Ok(value.Array(keys))
         case other: return Ok(other)
 
 impl partsOfPlace(place: value.Value) -> Result[value.Value, value.Value]:
@@ -79,7 +79,7 @@ impl partsOfPlace(place: value.Value) -> Result[value.Value, value.Value]:
 fn longer(keys: List[value.Value], move key: value.Value) -> List[value.Value]:
     ensure result == keys + [key]
     mut out: List[value.Value] = []
-    out.reserve(len(keys) + 2)
+    out.reserve(len(keys) + 3)
     out.append(keys)
     out.push(key)
     return out
@@ -144,10 +144,11 @@ pub impl stepTo(move place: value.Value, key: value.Value) -> Result[value.Value
         part = try index(givenAt(place), key)
         match move place:
             case value.Array(items):
-                mut keys = items.taken()
-                _ = keys.pop()
-                keys.push(key.clone())
-                return Ok(placed(keys, part))
+                mut keys = items
+                keys.dropLast()
+                keys.add(key.clone())
+                keys.add(part)
+                return Ok(value.Array(keys))
             case other: return Ok(other)
     text = "Invalid path expression near attempt to access element " + shown(key)
     return failure(text + " of " + shown(givenAt(place)))

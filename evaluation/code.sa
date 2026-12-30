@@ -3,13 +3,20 @@ use functions
 use machine
 use value
 
-proof codeGivesTheSame(program: filter.Filter, input: value.Value, scope: Scope):
-    gives(program, input, scope)
+proof codeGivesTheSame(
+    supply: machine.Supply, program: filter.Filter, input: value.Value, scope: Scope
+):
+    gives(supply, program, input, scope)
 
-lemma gives(program: filter.Filter, input: value.Value, scope: Scope):
-    ensure outcomeOf(machine.traced(codeIn(program, scope), input, hereOf(scope)))
-        == run(program, input, scope)
-    decreases scope.calls, size(program), 6 if scope.ofPlaces and not givesPlaces(program) else 5, 0
+lemma gives(supply: machine.Supply, program: filter.Filter, input: value.Value, scope: Scope):
+    ensure outcomeOf(machine.traced(supply, codeIn(program, scope), input, hereOf(scope)))
+        == run(supply, program, input, scope)
+    decreases scope.calls,
+        size(program),
+        6 if scope.ofPlaces and not givesPlaces(program) else 5,
+        0,
+        0,
+        0
     inner = deeper(scope)
     here = hereOf(scope)
     p = scope.ofPlaces
@@ -21,11 +28,11 @@ lemma gives(program: filter.Filter, input: value.Value, scope: Scope):
     assert hereOf(inner) == here
     if p and not givesPlaces(program):
         plainly = withPlaces(scope, false)
-        gives(program, given, plainly)
-        placesGive(codeIn(program, plainly), input, here)
-        assert run(program, input, scope)
+        gives(supply, program, given, plainly)
+        placesGive(supply, codeIn(program, plainly), input, here)
+        assert run(supply, program, input, scope)
             == each(
-                run(program, given, plainly),
+                run(supply, program, given, plainly),
                 fn(v) = outcome(functions.binary(filter.PlaceWith, input, v))
             )
     else:
@@ -34,296 +41,359 @@ lemma gives(program: filter.Filter, input: value.Value, scope: Scope):
             case filter.Variable(name):
                 variableIsFound(name, scope.entries, input)
                 assert code == machine.Direct(variableIn(name, names, known))
-                directGives(variableIn(name, names, known), input, here)
+                directGives(supply, variableIn(name, names, known), input, here)
             case filter.Pipe(first, second):
                 later = after(first, scope)
                 a = codeIn(first, inner)
                 b = codeIn(second, later)
-                gives(first, input, inner)
+                gives(supply, first, input, inner)
                 frame = machine.PipeTo(Shared.new(b), here)
                 assert all(
-                    outcomeOf(machine.local(frame, v)) == run(second, v, later)
-                    for v in run(first, input, inner).values
+                    outcomeOf(machine.local(supply, frame, v)) == run(supply, second, v, later)
+                    for v in valuesIn(run(supply, first, input, inner))
                 ):
-                    gives(second, v, later)
-                    assert machine.local(frame, v) == machine.Step(machine.traced(b, v, here))
+                    gives(supply, second, v, later)
+                    assert machine.local(supply, frame, v)
+                        == machine.Step(machine.traced(supply, b, v, here))
                 throughIsEach(
-                    machine.traced(a, input, here),
+                    supply,
+                    machine.traced(supply, a, input, here),
                     frame,
-                    fn(v) = run(second, v, after(first, scope))
+                    fn(v) = run(supply, second, v, after(first, scope))
                 )
-                pipedGives(a, b, input, here)
+                pipedGives(supply, a, b, input, here)
                 assert code == piped(a, b)
             case filter.Comma(first, second):
-                gives(first, input, inner)
-                gives(second, input, scope)
-                a = machine.traced(codeIn(first, inner), input, here)
-                b = machine.traced(codeIn(second, scope), input, here)
+                gives(supply, first, input, inner)
+                gives(supply, second, input, scope)
+                a = machine.traced(supply, codeIn(first, inner), input, here)
+                b = machine.traced(supply, codeIn(second, scope), input, here)
                 followedGives(a, b)
-                assert outcomeOf(machine.traced(code, input, here))
+                assert outcomeOf(machine.traced(supply, code, input, here))
                     == outcomeOf(machine.followed(a, b))
             case filter.Bind(source, name, body):
                 later = after(source, scope)
                 a = ofGiven(codeIn(source, alone), p)
                 b = codeOf(body, names + [OfValue(name)], known, later.waits, p)
-                askedGives(source, input, scope)
+                askedGives(supply, source, input, scope)
                 whole = Shared.new(machine.Let(Shared.new(a), Shared.new(b)))
                 frame = machine.Rest(whole, input, here)
                 assert all(
-                    outcomeOf(machine.local(frame, v))
-                        == run(body, input, withValue(later, name, v))
-                    for v in run(source, given, alone).values
+                    outcomeOf(machine.local(supply, frame, v))
+                        == run(supply, body, input, withValue(later, name, v))
+                    for v in valuesIn(run(supply, source, given, alone))
                 ):
-                    letGives(a, b, input, here, v)
-                    gives(body, input, withValue(later, name, v))
+                    letGives(supply, a, b, input, here, v)
+                    gives(supply, body, input, withValue(later, name, v))
                     assert codeIn(body, withValue(later, name, v)) == b
                     assert hereOf(withValue(later, name, v)) == machine.bound(here, v)
                 throughIsEach(
-                    machine.traced(a, input, here),
+                    supply,
+                    machine.traced(supply, a, input, here),
                     frame,
-                    fn(v) = run(body, input, withValue(after(source, scope), name, v))
+                    fn(v) = run(supply, body, input, withValue(after(source, scope), name, v))
                 )
-                namedGives(a, b, input, here)
+                namedGives(supply, a, b, input, here)
                 assert code == named(a, b)
             case filter.If(condition, then, otherwise):
                 later = after(condition, scope)
                 a = ofGiven(codeIn(condition, alone), p)
                 b = codeIn(then, later)
                 c = codeIn(otherwise, later)
-                askedGives(condition, input, scope)
-                gives(then, input, later)
-                gives(otherwise, input, later)
+                askedGives(supply, condition, input, scope)
+                gives(supply, then, input, later)
+                gives(supply, otherwise, input, later)
                 frame = choiceOf(a, b, c, input, here)
                 assert all(
-                    outcomeOf(machine.local(frame, v))
-                        == run(then if functions.isTrue(v) else otherwise, input, later)
-                    for v in run(condition, given, alone).values
+                    outcomeOf(machine.local(supply, frame, v))
+                        == run(supply, then if functions.isTrue(v) else otherwise, input, later)
+                    for v in valuesIn(run(supply, condition, given, alone))
                 ):
-                    choiceGives(a, b, c, input, here, v)
+                    choiceGives(supply, a, b, c, input, here, v)
                 throughIsEach(
-                    machine.traced(a, input, here),
+                    supply,
+                    machine.traced(supply, a, input, here),
                     frame,
                     fn(v) = run(
-                        then if functions.isTrue(v) else otherwise, input, after(condition, scope)
+                        supply,
+                        then if functions.isTrue(v) else otherwise,
+                        input,
+                        after(condition, scope)
                     )
                 )
-                chosenGives(a, b, c, input, here)
+                chosenGives(supply, a, b, c, input, here)
                 assert code == chosen(a, b, c)
             case filter.And(left, right):
                 r = codeIn(right, inner)
                 a = codeIn(left, inner)
-                gives(left, input, inner)
-                gives(right, input, inner)
-                testedGives(r, input, here)
+                gives(supply, left, input, inner)
+                gives(supply, right, input, inner)
+                testedGives(supply, r, input, here)
                 no = truth(false)
-                directGives(machine.Fixed(value.Bool(false)), input, here)
+                directGives(supply, machine.Fixed(value.Bool(false)), input, here)
                 frame = choiceOf(a, tested(r), no, input, here)
                 assert all(
-                    outcomeOf(machine.local(frame, v))
+                    outcomeOf(machine.local(supply, frame, v))
                         == (
-                            truths(run(right, input, inner))
+                            truths(run(supply, right, input, inner))
                                 if functions.isTrue(v)
                                 else one(value.Bool(false))
                         )
-                    for v in run(left, input, inner).values
+                    for v in valuesIn(run(supply, left, input, inner))
                 ):
-                    choiceGives(a, tested(r), no, input, here, v)
+                    choiceGives(supply, a, tested(r), no, input, here, v)
                 throughIsEach(
-                    machine.traced(a, input, here),
+                    supply,
+                    machine.traced(supply, a, input, here),
                     frame,
-                    fn(v) = truths(run(right, input, inner))
+                    fn(v) = truths(run(supply, right, input, inner))
                         if functions.isTrue(v)
                         else one(value.Bool(false))
                 )
-                chosenGives(a, tested(r), no, input, here)
+                chosenGives(supply, a, tested(r), no, input, here)
                 assert code == chosen(a, tested(r), no)
             case filter.Or(left, right):
                 r = codeIn(right, inner)
                 a = codeIn(left, inner)
-                gives(left, input, inner)
-                gives(right, input, inner)
-                testedGives(r, input, here)
+                gives(supply, left, input, inner)
+                gives(supply, right, input, inner)
+                testedGives(supply, r, input, here)
                 yes = truth(true)
-                directGives(machine.Fixed(value.Bool(true)), input, here)
+                directGives(supply, machine.Fixed(value.Bool(true)), input, here)
                 frame = choiceOf(a, yes, tested(r), input, here)
                 assert all(
-                    outcomeOf(machine.local(frame, v))
+                    outcomeOf(machine.local(supply, frame, v))
                         == (
                             one(value.Bool(true))
                                 if functions.isTrue(v)
-                                else truths(run(right, input, inner))
+                                else truths(run(supply, right, input, inner))
                         )
-                    for v in run(left, input, inner).values
+                    for v in valuesIn(run(supply, left, input, inner))
                 ):
-                    choiceGives(a, yes, tested(r), input, here, v)
+                    choiceGives(supply, a, yes, tested(r), input, here, v)
                 throughIsEach(
-                    machine.traced(a, input, here),
+                    supply,
+                    machine.traced(supply, a, input, here),
                     frame,
                     fn(v) = one(value.Bool(true))
                         if functions.isTrue(v)
-                        else truths(run(right, input, inner))
+                        else truths(run(supply, right, input, inner))
                 )
-                chosenGives(a, yes, tested(r), input, here)
+                chosenGives(supply, a, yes, tested(r), input, here)
                 assert code == chosen(a, yes, tested(r))
             case filter.Alternative(left, right):
-                gives(left, input, inner)
-                gives(right, input, scope)
+                gives(supply, left, input, inner)
+                gives(supply, right, input, scope)
                 a = codeIn(left, inner)
                 b = codeIn(right, scope)
-                otherwiseGives(b, input, here, p, false, machine.traced(a, input, here))
-                preferredGives(a, b, input, here, p)
+                otherwiseGives(
+                    supply, b, input, here, p, false, machine.traced(supply, a, input, here)
+                )
+                preferredGives(supply, a, b, input, here, p)
                 assert code == preferred(a, b, p)
             case filter.Unary(function, from):
-                gives(from, input, inner)
+                gives(supply, from, input, inner)
                 a = codeIn(from, inner)
-                changedGives(function, a, input, here)
+                changedGives(supply, function, a, input, here)
                 assert code == changedBy(function, a)
             case filter.Binary(function, left, right):
-                gives(left, input, inner)
-                askedGives(right, input, scope)
+                gives(supply, left, input, inner)
+                askedGives(supply, right, input, scope)
                 a = codeIn(left, inner)
                 b = ofGiven(codeIn(right, alone), p)
-                combinedGives(binaryIn(function, p), a, b, input, here)
+                combinedGives(supply, binaryIn(function, p), a, b, input, here)
                 assert code == combined(binaryIn(function, p), a, b)
             case filter.Iterate(from):
-                gives(from, input, inner)
+                gives(supply, from, input, inner)
                 a = codeIn(from, inner)
-                changedGives(filter.PartsOfPlace, a, input, here)
+                changedGives(supply, filter.PartsOfPlace, a, input, here)
                 b = changedBy(filter.PartsOfPlace, a) if p else a
-                scatteredGives(b, input, here)
+                scatteredGives(supply, b, input, here)
                 assert code == scattered(b)
-            case filter.Descendants: belowGives(input, here, p)
+            case filter.Descendants: belowGives(supply, input, here, p)
             case filter.Slice(from, start, end):
-                gives(from, input, inner)
-                askedGives(start, input, scope)
-                askedGives(end, input, scope)
+                gives(supply, from, input, inner)
+                askedGives(supply, start, input, scope)
+                askedGives(supply, end, input, scope)
                 a = codeIn(from, inner)
                 b = ofGiven(codeIn(start, alone), p)
                 c = ofGiven(codeIn(end, alone), p)
                 by = filter.CutPlace if p else filter.Cut
-                arrangedGives(by, a, b, c, input, here)
+                arrangedGives(supply, by, a, b, c, input, here)
                 assert code == arranged(by, a, b, c)
             case filter.SetPath(path, new):
-                gives(path, input, inner)
-                gives(new, input, inner)
+                gives(supply, path, input, inner)
+                gives(supply, new, input, inner)
                 b = codeIn(new, inner)
                 c = codeIn(path, inner)
-                directGives(machine.Same, input, here)
-                arrangedGives(filter.Replace, machine.Direct(machine.Same), b, c, input, here)
+                directGives(supply, machine.Same, input, here)
+                arrangedGives(
+                    supply, filter.Replace, machine.Direct(machine.Same), b, c, input, here
+                )
                 assert code == arranged(filter.Replace, machine.Direct(machine.Same), b, c)
             case filter.Range(from, to, step):
-                gives(from, input, inner)
-                gives(to, input, inner)
-                gives(step, input, inner)
+                gives(supply, from, input, inner)
+                gives(supply, to, input, inner)
+                gives(supply, step, input, inner)
                 a = codeIn(from, inner)
                 b = codeIn(to, inner)
                 c = codeIn(step, inner)
-                rangeGives(a, b, c, input, here)
+                rangeGives(supply, a, b, c, input, here)
                 assert code == machine.Range(Shared.new(a), Shared.new(b), Shared.new(c))
             case filter.Try(body, handler):
-                gives(body, input, inner)
+                gives(supply, body, input, inner)
                 a = codeIn(body, inner)
                 b = codeIn(handler, inner)
-                found = run(body, input, inner)
                 place = Some(input) if p else None
-                if found.failure is Some:
-                    gives(handler, machine.caught(found.failure.value, place), inner)
-                guardedGives(b, here, place, machine.traced(a, input, here))
-                attemptedGives(a, b, input, here, p)
+                guardedGives(supply, handler, place, machine.traced(supply, a, input, here), inner)
+                attemptedGives(supply, a, b, input, here, p)
                 assert code == attempted(a, b, p)
+            case filter.Label(name, body):
+                mark = machine.markOf(scope.calls, len(names))
+                within = withValue(inner, name, mark)
+                gives(supply, body, input, within)
+                b = codeOf(body, names + [OfValue(name)], known, inner.waits, p)
+                assert namesOf(within.entries.value) == names + [OfValue(name)]
+                assert knownOf(within.entries.value) == known
+                assert within.waits == inner.waits and within.ofPlaces == p
+                assert codeIn(body, within) == b
+                assert hereOf(within) == machine.bound(here, mark)
+                assert code == machine.Label(len(names), Shared.new(b))
+                trace = machine.traced(supply, b, input, hereOf(within))
+                markedGives(supply, mark, trace)
+                caught = machine.within(supply, machine.Marked(mark), trace)
+                assert machine.traced(supply, code, input, here)
+                    == machine.Step(machine.Step(caught))
+                assert outcomeOf(machine.Step(caught)) == outcomeOf(caught)
+            case filter.Ask(question):
+                assert code == machine.Ask(question)
+                assert machine.traced(supply, code, input, here)
+                    == machine.Step(machine.Asked(question, machine.answersTo(question, supply)))
+            case filter.Act(action, from):
+                gives(supply, from, input, inner)
+                a = codeIn(from, inner)
+                frame = machine.Acting(action)
+                trace = machine.traced(supply, a, input, here)
+                assert all(
+                    outcomeOf(machine.local(supply, frame, v)) == acted(action, v)
+                    for v in valuesIn(outcomeOf(trace))
+                ):
+                    assert machine.local(supply, frame, v) == machine.Step(machine.acted(action, v))
+                throughIsEach(supply, trace, frame, fn(v) = acted(action, v))
+                assert code == machine.Act(action, Shared.new(a))
+                assert machine.traced(supply, code, input, here)
+                    == machine.Step(machine.through(supply, trace, frame))
             case filter.First(body):
-                gives(body, input, inner)
-                trace = machine.traced(codeIn(body, inner), input, here)
-                limitedGives(1, trace)
-                few = machine.within(machine.Limited(1), trace)
-                assert machine.traced(code, input, here) == machine.Step(machine.Step(few))
+                gives(supply, body, input, inner)
+                trace = machine.traced(supply, codeIn(body, inner), input, here)
+                limitedGives(supply, 1, trace)
+                few = machine.within(supply, machine.Limited(1), trace)
+                assert machine.traced(supply, code, input, here) == machine.Step(machine.Step(few))
                 assert outcomeOf(machine.Step(few)) == outcomeOf(few)
             case filter.Limit(count, body):
-                askedGives(count, input, scope)
-                gives(body, input, inner)
-                counts = run(count, given, alone)
-                found = run(body, input, inner)
+                askedGives(supply, count, input, scope)
+                gives(supply, body, input, inner)
+                counts = run(supply, count, given, alone)
+                found = run(supply, body, input, inner)
                 a = ofGiven(codeIn(count, alone), p)
-                limitGives(a, codeIn(body, inner), input, here, counts, found)
+                limitGives(supply, a, codeIn(body, inner), input, here, counts, found)
                 assert code == machine.Limit(Shared.new(a), Shared.new(codeIn(body, inner)))
             case filter.Collect(body):
-                gives(body, input, inner)
-                gatheredGives(codeIn(body, inner), input, here)
+                gives(supply, body, input, inner)
+                gatheredGives(supply, codeIn(body, inner), input, here)
                 assert code == gathered(codeIn(body, inner))
             case filter.Build(members):
-                membersGive(members, len(members), input, inner)
+                membersGive(supply, members, len(members), input, inner)
                 assert code == codeOfMembers(members, len(members), names, known, inner.waits)
             case filter.Reduce(_, _, _, _) | filter.Foreach(_, _, _, _, _):
-                foldGives(program, input, scope)
+                foldGives(supply, program, input, scope)
             case filter.PathsOf(body):
-                pathsGive(body, input, inner)
+                pathsGive(supply, body, input, inner)
                 assert code == pathsBy(codeIn(body, withPlaces(inner, true)))
             case filter.Update(target, change):
-                pathsGive(target, input, inner)
+                pathsGive(supply, target, input, inner)
                 a = pathsBy(codeIn(target, withPlaces(inner, true)))
                 b = codeIn(change, inner)
                 assert code == modified(a, b, givesOne(change))
-                modifiedGives(a, b, givesOne(change), input, here)
-                changingGives(change, input, [], machine.traced(a, input, here), inner)
+                modifiedGives(supply, a, b, givesOne(change), input, here)
+                changingGives(
+                    supply, change, input, [], machine.traced(supply, a, input, here), inner
+                )
             case filter.Define(name, parameters, body, rest):
                 within = withFunction(scope, name, parameters, body)
-                gives(rest, input, within)
+                gives(supply, rest, input, within)
                 assert program == filter.Define(name, parameters, body, rest)
-                defineGoesOn(name, parameters, body, rest, input, scope)
-                assert run(program, input, scope) == run(rest, input, within)
+                defineGoesOn(supply, name, parameters, body, rest, input, scope)
+                assert run(supply, program, input, scope) == run(supply, rest, input, within)
             case filter.Call(name, arguments):
                 assert program == filter.Call(name, arguments)
-                callGives(name, arguments, input, scope)
+                callGives(supply, name, arguments, input, scope)
 
-lemma placesGive(code: machine.Code, input: value.Value, here: machine.Here):
-    found = outcomeOf(machine.traced(code, functions.givenAt(input), here))
+lemma placesGive(
+    supply: machine.Supply, code: machine.Code, input: value.Value, here: machine.Here
+):
+    found = outcomeOf(machine.traced(supply, code, functions.givenAt(input), here))
     ensure outcomeOf(
         machine.traced(
+            supply,
             combined(filter.PlaceWith, machine.Direct(machine.Same), ofGiven(code, true)),
             input,
             here
         )
     )
         == each(found, fn(v) = outcome(functions.binary(filter.PlaceWith, input, v)))
-    givenGives(code, input, here)
-    directGives(machine.Same, input, here)
-    combinedGives(filter.PlaceWith, machine.Direct(machine.Same), ofGiven(code, true), input, here)
-    assert outcomeOf(machine.traced(machine.Direct(machine.Same), input, here)) == one(input)
-    assert outcomeOf(machine.traced(ofGiven(code, true), input, here)) == found
+    givenGives(supply, code, input, here)
+    directGives(supply, machine.Same, input, here)
+    combinedGives(
+        supply, filter.PlaceWith, machine.Direct(machine.Same), ofGiven(code, true), input, here
+    )
+    assert outcomeOf(machine.traced(supply, machine.Direct(machine.Same), input, here))
+        == one(input)
+    assert outcomeOf(machine.traced(supply, ofGiven(code, true), input, here)) == found
     pairsOfOne(filter.PlaceWith, input, found)
 
-lemma givenGives(code: machine.Code, input: value.Value, here: machine.Here):
-    ensure outcomeOf(machine.traced(ofGiven(code, true), input, here))
-        == outcomeOf(machine.traced(code, functions.givenAt(input), here))
+lemma givenGives(
+    supply: machine.Supply, code: machine.Code, input: value.Value, here: machine.Here
+):
+    ensure outcomeOf(machine.traced(supply, ofGiven(code, true), input, here))
+        == outcomeOf(machine.traced(supply, code, functions.givenAt(input), here))
     if isFree(code):
-        directGives(code.expression, input, here)
-        directGives(code.expression, functions.givenAt(input), here)
+        directGives(supply, code.expression, input, here)
+        directGives(supply, code.expression, functions.givenAt(input), here)
     else:
         first = machine.Changed(filter.GivenAt, machine.Same)
         frame = machine.PipeTo(Shared.new(code), here)
-        pipedGives(machine.Direct(first), code, input, here)
-        directGoesThrough(first, input, here, frame)
+        pipedGives(supply, machine.Direct(first), code, input, here)
+        directGoesThrough(supply, first, input, here, frame)
         assert machine.direct(first, input, here.env) == Ok(functions.givenAt(input))
-        assert machine.local(frame, functions.givenAt(input))
-            == machine.Step(machine.traced(code, functions.givenAt(input), here))
+        assert machine.local(supply, frame, functions.givenAt(input))
+            == machine.Step(machine.traced(supply, code, functions.givenAt(input), here))
 
 lemma directGoesThrough(
-    expression: machine.Expression, input: value.Value, here: machine.Here, frame: machine.Frame
+    supply: machine.Supply,
+    expression: machine.Expression,
+    input: value.Value,
+    here: machine.Here,
+    frame: machine.Frame
 ):
     found = machine.direct(expression, input, here.env)
     ensure outcomeOf(
-        machine.through(machine.traced(machine.Direct(expression), input, here), frame)
+        machine.through(
+            supply, machine.traced(supply, machine.Direct(expression), input, here), frame
+        )
     )
-        == (stepOf(frame, found.value) if found is Ok else Outcome([], Some(found.why)))
+        == (
+            stepOf(supply, frame, found.value) if found is Ok else Failed(machine.Raised(found.why))
+        )
     if found is Ok:
-        first = machine.local(frame, found.value)
-        assert machine.through(machine.Ended, frame) == machine.Ended
-        assert machine.through(machine.made(found.value), frame)
+        first = machine.local(supply, frame, found.value)
+        assert machine.through(supply, machine.Ended, frame) == machine.Ended
+        assert machine.through(supply, machine.made(found.value), frame)
             == machine.followed(first, machine.Ended)
         followedGives(first, machine.Ended)
 
-fn stepOf(frame: machine.Frame, given: value.Value) -> Outcome:
-    return outcomeOf(machine.local(frame, given))
+fn stepOf(supply: machine.Supply, frame: machine.Frame, given: value.Value) -> Outcome:
+    return outcomeOf(machine.local(supply, frame, given))
 
 lemma pairsOfOne(function: filter.Binary, given: value.Value, rights: Outcome):
     ensure pairs(function, one(given), rights)
@@ -331,7 +401,7 @@ lemma pairsOfOne(function: filter.Binary, given: value.Value, rights: Outcome):
     assert all(
         each(one(given), fn(a) = outcome(functions.binary(function, a, v)))
             == outcome(functions.binary(function, given, v))
-        for v in rights.values
+        for v in valuesIn(rights)
     ):
         eachOfOne(one(given), fn(a) = outcome(functions.binary(function, a, v)))
     eachSame(
@@ -385,68 +455,79 @@ fn outerOf(env: machine.Env) -> machine.Env:
             return rest.value
         case machine.Bottom: return env
 
-lemma directGives(expression: machine.Expression, input: value.Value, here: machine.Here):
+lemma directGives(
+    supply: machine.Supply, expression: machine.Expression, input: value.Value, here: machine.Here
+):
     found = machine.direct(expression, input, here.env)
-    ensure outcomeOf(machine.traced(machine.Direct(expression), input, here)) == outcome(found)
-    assert machine.traced(machine.Direct(expression), input, here) == machine.told(found)
+    ensure outcomeOf(machine.traced(supply, machine.Direct(expression), input, here))
+        == outcome(found)
+    assert machine.traced(supply, machine.Direct(expression), input, here) == machine.told(found)
     toldGives(found)
 
 lemma toldGives(found: Result[value.Value, value.Value]):
     ensure outcomeOf(machine.told(found)) == outcome(found)
     pass
 
-lemma throughIsEach(trace: machine.Trace, frame: machine.Frame, step: fn(value.Value) -> Outcome):
-    require all(outcomeOf(machine.local(frame, v)) == step(v) for v in outcomeOf(trace).values)
-    ensure outcomeOf(machine.through(trace, frame)) == each(outcomeOf(trace), step)
+lemma throughIsEach(
+    supply: machine.Supply,
+    trace: machine.Trace,
+    frame: machine.Frame,
+    step: fn(value.Value) -> Outcome
+):
+    require all(
+        outcomeOf(machine.local(supply, frame, v)) == step(v) for v in valuesIn(outcomeOf(trace))
+    )
+    ensure outcomeOf(machine.through(supply, trace, frame)) == each(outcomeOf(trace), step)
     decreases size(trace)
     match trace:
-        case machine.Step(rest): throughIsEach(rest, frame, step)
+        case machine.Step(rest) | machine.Told(_, rest): throughIsEach(supply, rest, frame, step)
         case machine.Made(given, rest):
-            found = outcomeOf(rest)
-            assert outcomeOf(trace).values == [given] + found.values
-            assert outcomeOf(machine.local(frame, given)) == step(given)
-            throughIsEach(rest, frame, step)
-            followedGives(machine.local(frame, given), machine.through(rest, frame))
-            eachBeginsWith(given, found, step)
+            assert valuesIn(outcomeOf(trace)) == [given] + valuesIn(outcomeOf(rest))
+            assert outcomeOf(machine.local(supply, frame, given)) == step(given)
+            throughIsEach(supply, rest, frame, step)
+            followedGives(machine.local(supply, frame, given), machine.through(supply, rest, frame))
+        case machine.Asked(_, answers): answersGoThrough(supply, answers, frame, step)
         case _: pass
 
-lemma eachBeginsWith(given: value.Value, rest: Outcome, step: fn(value.Value) -> Outcome):
-    ensure each(followed(one(given), rest), step) == followed(step(given), each(rest, step))
-    firstBeginsWith(given, rest.values, len(rest.values), step)
-    followedIsAssociative(
-        step(given), eachFirst(rest.values, len(rest.values), step), Outcome([], rest.failure)
-    )
-
-lemma firstBeginsWith(
-    given: value.Value, values: List[value.Value], n: int, step: fn(value.Value) -> Outcome
+lemma answersGoThrough(
+    supply: machine.Supply,
+    answers: machine.Answers,
+    frame: machine.Frame,
+    step: fn(value.Value) -> Outcome
 ):
-    require 0 <= n <= len(values)
-    ensure eachFirst([given] + values, n + 1, step)
-        == followed(step(given), eachFirst(values, n, step))
-    decreases n
-    if n == 0:
-        assert eachFirst([given] + values, 0, step) == Outcome([], None)
-    else:
-        firstBeginsWith(given, values, n - 1, step)
-        assert ([given] + values)[n] == values[n - 1]
-        followedIsAssociative(step(given), eachFirst(values, n - 1, step), step(values[n - 1]))
+    require all(
+        outcomeOf(machine.local(supply, frame, v)) == step(v)
+        for v in valuesInAnswers(outcomesOf(answers))
+    )
+    ensure outcomesOf(machine.allThrough(supply, answers, frame))
+        == eachAnswer(outcomesOf(answers), step)
+    decreases size(answers)
+    match answers:
+        case machine.Always(answer): throughIsEach(supply, answer, frame, step)
+        case machine.Once(answer, rest):
+            assert valuesInAnswers(outcomesOf(answers))
+                == valuesIn(outcomeOf(answer)) + valuesInAnswers(outcomesOf(rest))
+            throughIsEach(supply, answer, frame, step)
+            answersGoThrough(supply, rest, frame, step)
 
-lemma pipedGives(a: machine.Code, b: machine.Code, input: value.Value, here: machine.Here):
+lemma pipedGives(
+    supply: machine.Supply, a: machine.Code, b: machine.Code, input: value.Value, here: machine.Here
+):
     frame = machine.PipeTo(Shared.new(b), here)
-    ensure outcomeOf(machine.traced(piped(a, b), input, here))
-        == outcomeOf(machine.through(machine.traced(a, input, here), frame))
+    ensure outcomeOf(machine.traced(supply, piped(a, b), input, here))
+        == outcomeOf(machine.through(supply, machine.traced(supply, a, input, here), frame))
     if a is machine.Direct:
-        directGoesThrough(a.expression, input, here, frame)
+        directGoesThrough(supply, a.expression, input, here, frame)
         found = machine.direct(a.expression, input, here.env)
         if found is Ok:
-            assert machine.local(frame, found.value)
-                == machine.Step(machine.traced(b, found.value, here))
+            assert machine.local(supply, frame, found.value)
+                == machine.Step(machine.traced(supply, b, found.value, here))
         if b is machine.Direct:
             both = machine.Chained(a.expression, b.expression)
             assert piped(a, b) == machine.Direct(both)
-            directGives(both, input, here)
+            directGives(supply, both, input, here)
             if found is Ok:
-                directGives(b.expression, found.value, here)
+                directGives(supply, b.expression, found.value, here)
                 assert machine.direct(both, input, here.env)
                     == machine.direct(b.expression, found.value, here.env)
             else:
@@ -455,66 +536,85 @@ lemma pipedGives(a: machine.Code, b: machine.Code, input: value.Value, here: mac
             code = machine.Onto(a.expression, Shared.new(b))
             assert piped(a, b) == code
             if found is Ok:
-                assert machine.traced(code, input, here)
-                    == machine.Step(machine.traced(b, found.value, here))
+                assert machine.traced(supply, code, input, here)
+                    == machine.Step(machine.traced(supply, b, found.value, here))
             else:
-                assert machine.traced(code, input, here) == machine.Step(machine.Failed(found.why))
+                assert machine.traced(supply, code, input, here)
+                    == machine.Step(machine.Failed(machine.Raised(found.why)))
     else:
         code = machine.Then(Shared.new(a), Shared.new(b))
         assert piped(a, b) == code
-        assert machine.traced(code, input, here)
-            == machine.Step(machine.through(machine.traced(a, input, here), frame))
+        assert machine.traced(supply, code, input, here)
+            == machine.Step(machine.through(supply, machine.traced(supply, a, input, here), frame))
 
 lemma followedGives(a: machine.Trace, b: machine.Trace):
     ensure outcomeOf(machine.followed(a, b)) == followed(outcomeOf(a), outcomeOf(b))
     decreases size(a)
     match a:
-        case machine.Step(rest): followedGives(rest, b)
-        case machine.Made(given, rest):
+        case machine.Step(rest) | machine.Told(_, rest) | machine.Made(_, rest):
             followedGives(rest, b)
-            followedIsAssociative(one(given), outcomeOf(rest), outcomeOf(b))
+        case machine.Asked(_, answers): answersAreFollowed(answers, b)
         case _: pass
 
-lemma askedGives(program: filter.Filter, input: value.Value, scope: Scope):
+lemma answersAreFollowed(answers: machine.Answers, b: machine.Trace):
+    ensure outcomesOf(machine.allFollowed(answers, b))
+        == eachFollowed(outcomesOf(answers), outcomeOf(b))
+    decreases size(answers)
+    match answers:
+        case machine.Always(answer): followedGives(answer, b)
+        case machine.Once(answer, rest):
+            followedGives(answer, b)
+            answersAreFollowed(rest, b)
+
+lemma askedGives(supply: machine.Supply, program: filter.Filter, input: value.Value, scope: Scope):
     alone = withPlaces(deeper(scope), false)
     ensure outcomeOf(
-        machine.traced(ofGiven(codeIn(program, alone), scope.ofPlaces), input, hereOf(scope))
+        machine.traced(
+            supply, ofGiven(codeIn(program, alone), scope.ofPlaces), input, hereOf(scope)
+        )
     )
-        == run(program, givenIn(input, scope.ofPlaces), alone)
-    decreases scope.calls, size(program), 7, 0
-    gives(program, givenIn(input, scope.ofPlaces), alone)
+        == run(supply, program, givenIn(input, scope.ofPlaces), alone)
+    decreases scope.calls, size(program), 7, 0, 0, 0
+    gives(supply, program, givenIn(input, scope.ofPlaces), alone)
     assert hereOf(alone) == hereOf(scope)
     if scope.ofPlaces:
-        givenGives(codeIn(program, alone), input, hereOf(scope))
+        givenGives(supply, codeIn(program, alone), input, hereOf(scope))
 
 lemma letGives(
-    a: machine.Code, b: machine.Code, input: value.Value, here: machine.Here, given: value.Value
+    supply: machine.Supply,
+    a: machine.Code,
+    b: machine.Code,
+    input: value.Value,
+    here: machine.Here,
+    given: value.Value
 ):
     code = Shared.new(machine.Let(Shared.new(a), Shared.new(b)))
-    ensure stepOf(machine.Rest(code, input, here), given)
-        == outcomeOf(machine.traced(b, input, machine.bound(here, given)))
-    assert machine.local(machine.Rest(code, input, here), given)
-        == machine.Step(machine.rest(code, given, input, here))
-    assert machine.rest(code, given, input, here)
-        == machine.traced(b, input, machine.bound(here, given))
+    ensure stepOf(supply, machine.Rest(code, input, here), given)
+        == outcomeOf(machine.traced(supply, b, input, machine.bound(here, given)))
+    assert machine.local(supply, machine.Rest(code, input, here), given)
+        == machine.Step(machine.rest(supply, code, given, input, here))
+    assert machine.rest(supply, code, given, input, here)
+        == machine.traced(supply, b, input, machine.bound(here, given))
 
-lemma namedGives(a: machine.Code, b: machine.Code, input: value.Value, here: machine.Here):
+lemma namedGives(
+    supply: machine.Supply, a: machine.Code, b: machine.Code, input: value.Value, here: machine.Here
+):
     code = Shared.new(machine.Let(Shared.new(a), Shared.new(b)))
     frame = machine.Rest(code, input, here)
-    ensure outcomeOf(machine.traced(named(a, b), input, here))
-        == outcomeOf(machine.through(machine.traced(a, input, here), frame))
+    ensure outcomeOf(machine.traced(supply, named(a, b), input, here))
+        == outcomeOf(machine.through(supply, machine.traced(supply, a, input, here), frame))
     if a is machine.Direct:
-        directGoesThrough(a.expression, input, here, frame)
+        directGoesThrough(supply, a.expression, input, here, frame)
         found = machine.direct(a.expression, input, here.env)
         if found is Ok:
-            letGives(a, b, input, here, found.value)
+            letGives(supply, a, b, input, here, found.value)
         if b is machine.Direct:
             both = machine.Named(a.expression, b.expression)
             assert named(a, b) == machine.Direct(both)
-            directGives(both, input, here)
+            directGives(supply, both, input, here)
             if found is Ok:
                 held = machine.bound(here, found.value)
-                directGives(b.expression, input, held)
+                directGives(supply, b.expression, input, held)
                 assert machine.direct(both, input, here.env)
                     == machine.direct(b.expression, input, held.env)
             else:
@@ -524,14 +624,15 @@ lemma namedGives(a: machine.Code, b: machine.Code, input: value.Value, here: mac
             assert named(a, b) == short
             if found is Ok:
                 held = machine.bound(here, found.value)
-                assert machine.traced(short, input, here)
-                    == machine.Step(machine.traced(b, input, held))
+                assert machine.traced(supply, short, input, here)
+                    == machine.Step(machine.traced(supply, b, input, held))
             else:
-                assert machine.traced(short, input, here) == machine.Step(machine.Failed(found.why))
+                assert machine.traced(supply, short, input, here)
+                    == machine.Step(machine.Failed(machine.Raised(found.why)))
     else:
         assert named(a, b) == code.value
-        assert machine.traced(code.value, input, here)
-            == machine.Step(machine.through(machine.traced(a, input, here), frame))
+        assert machine.traced(supply, code.value, input, here)
+            == machine.Step(machine.through(supply, machine.traced(supply, a, input, here), frame))
 
 fn choiceOf(
     a: machine.Code, b: machine.Code, c: machine.Code, input: value.Value, here: machine.Here
@@ -541,6 +642,7 @@ fn choiceOf(
     )
 
 lemma choiceGives(
+    supply: machine.Supply,
     a: machine.Code,
     b: machine.Code,
     c: machine.Code,
@@ -549,31 +651,37 @@ lemma choiceGives(
     given: value.Value
 ):
     chosenOne = b if functions.isTrue(given) else c
-    ensure stepOf(choiceOf(a, b, c, input, here), given)
-        == outcomeOf(machine.traced(chosenOne, input, here))
+    ensure stepOf(supply, choiceOf(a, b, c, input, here), given)
+        == outcomeOf(machine.traced(supply, chosenOne, input, here))
     code = Shared.new(machine.Choice(Shared.new(a), Shared.new(b), Shared.new(c)))
-    assert machine.local(machine.Rest(code, input, here), given)
-        == machine.Step(machine.rest(code, given, input, here))
-    assert machine.rest(code, given, input, here) == machine.traced(chosenOne, input, here)
+    assert machine.local(supply, machine.Rest(code, input, here), given)
+        == machine.Step(machine.rest(supply, code, given, input, here))
+    assert machine.rest(supply, code, given, input, here)
+        == machine.traced(supply, chosenOne, input, here)
 
 lemma chosenGives(
-    a: machine.Code, b: machine.Code, c: machine.Code, input: value.Value, here: machine.Here
+    supply: machine.Supply,
+    a: machine.Code,
+    b: machine.Code,
+    c: machine.Code,
+    input: value.Value,
+    here: machine.Here
 ):
     frame = choiceOf(a, b, c, input, here)
-    ensure outcomeOf(machine.traced(chosen(a, b, c), input, here))
-        == outcomeOf(machine.through(machine.traced(a, input, here), frame))
+    ensure outcomeOf(machine.traced(supply, chosen(a, b, c), input, here))
+        == outcomeOf(machine.through(supply, machine.traced(supply, a, input, here), frame))
     if a is machine.Direct:
-        directGoesThrough(a.expression, input, here, frame)
+        directGoesThrough(supply, a.expression, input, here, frame)
         found = machine.direct(a.expression, input, here.env)
         if found is Ok:
-            choiceGives(a, b, c, input, here, found.value)
+            choiceGives(supply, a, b, c, input, here, found.value)
         if b is machine.Direct and c is machine.Direct:
             whole = machine.Chosen(a.expression, b.expression, c.expression)
             assert chosen(a, b, c) == machine.Direct(whole)
-            directGives(whole, input, here)
+            directGives(supply, whole, input, here)
             if found is Ok:
-                directGives(b.expression, input, here)
-                directGives(c.expression, input, here)
+                directGives(supply, b.expression, input, here)
+                directGives(supply, c.expression, input, here)
                 one = b.expression if functions.isTrue(found.value) else c.expression
                 assert machine.direct(whole, input, here.env)
                     == machine.direct(one, input, here.env)
@@ -584,63 +692,49 @@ lemma chosenGives(
             assert chosen(a, b, c) == code
             if found is Ok:
                 chosenOne = b if functions.isTrue(found.value) else c
-                assert machine.traced(code, input, here)
-                    == machine.Step(machine.traced(chosenOne, input, here))
+                assert machine.traced(supply, code, input, here)
+                    == machine.Step(machine.traced(supply, chosenOne, input, here))
             else:
-                assert machine.traced(code, input, here) == machine.Step(machine.Failed(found.why))
+                assert machine.traced(supply, code, input, here)
+                    == machine.Step(machine.Failed(machine.Raised(found.why)))
     else:
         code = machine.Choice(Shared.new(a), Shared.new(b), Shared.new(c))
         assert chosen(a, b, c) == code
-        assert machine.traced(code, input, here)
-            == machine.Step(machine.through(machine.traced(a, input, here), frame))
+        assert machine.traced(supply, code, input, here)
+            == machine.Step(machine.through(supply, machine.traced(supply, a, input, here), frame))
 
-lemma testedGives(a: machine.Code, input: value.Value, here: machine.Here):
-    ensure outcomeOf(machine.traced(tested(a), input, here))
-        == truths(outcomeOf(machine.traced(a, input, here)))
+lemma testedGives(supply: machine.Supply, a: machine.Code, input: value.Value, here: machine.Here):
+    ensure outcomeOf(machine.traced(supply, tested(a), input, here))
+        == truths(outcomeOf(machine.traced(supply, a, input, here)))
     if a is machine.Direct:
         found = machine.direct(a.expression, input, here.env)
         whole = machine.Tested(a.expression)
         assert tested(a) == machine.Direct(whole)
-        directGives(whole, input, here)
-        directGives(a.expression, input, here)
+        directGives(supply, whole, input, here)
+        directGives(supply, a.expression, input, here)
         if found is Ok:
+            eachOfOne(one(found.value), fn(v) = one(value.Bool(functions.isTrue(v))))
             assert machine.direct(whole, input, here.env)
                 == Ok(value.Bool(functions.isTrue(found.value)))
         else:
             assert machine.direct(whole, input, here.env) == Err(found.why)
     else:
-        truthsGive(machine.traced(a, input, here))
         code = machine.Truth(Shared.new(a))
+        trace = machine.traced(supply, a, input, here)
+        assert all(
+            outcomeOf(machine.local(supply, machine.TruthOf, v))
+                == one(value.Bool(functions.isTrue(v)))
+            for v in valuesIn(outcomeOf(trace))
+        ):
+            assert machine.local(supply, machine.TruthOf, v)
+                == machine.Step(machine.made(value.Bool(functions.isTrue(v))))
+        throughIsEach(supply, trace, machine.TruthOf, fn(v) = one(value.Bool(functions.isTrue(v))))
         assert tested(a) == code
-        assert machine.traced(code, input, here)
-            == machine.Step(machine.through(machine.traced(a, input, here), machine.TruthOf))
-
-lemma truthsGive(trace: machine.Trace):
-    ensure outcomeOf(machine.through(trace, machine.TruthOf)) == truths(outcomeOf(trace))
-    decreases size(trace)
-    match trace:
-        case machine.Step(rest): truthsGive(rest)
-        case machine.Made(given, rest):
-            truthsGive(rest)
-            first = machine.local(machine.TruthOf, given)
-            truth = value.Bool(functions.isTrue(given))
-            assert first == machine.Step(machine.made(truth))
-            assert outcomeOf(machine.made(truth)) == one(truth)
-            assert outcomeOf(first) == one(truth)
-            followedGives(first, machine.through(rest, machine.TruthOf))
-            found = outcomeOf(rest)
-            assert truths(found) == Outcome(truthOf(found.values), found.failure)
-            assert truths(outcomeOf(trace))
-                == Outcome(truthOf(outcomeOf(trace).values), found.failure)
-            assert outcomeOf(trace) == Outcome([given] + found.values, found.failure)
-            assert truthOf([given] + found.values) == truthOf([given]) + truthOf(found.values)
-            assert truthOf([given]) == [truth]
-        case _: pass
-
-fn truthOf(values: List[value.Value]) -> List[value.Value]:
-    return [value.Bool(functions.isTrue(given)) for given in values]
+        assert machine.traced(supply, code, input, here)
+            == machine.Step(machine.through(supply, trace, machine.TruthOf))
 
 lemma otherwiseGives(
+    supply: machine.Supply,
     right: machine.Code,
     input: value.Value,
     here: machine.Here,
@@ -648,42 +742,26 @@ lemma otherwiseGives(
     hasFound: bool,
     trace: machine.Trace
 ):
-    found = outcomeOf(trace)
-    ensure outcomeOf(machine.within(otherwiseOf(right, input, here, ofPlaces, hasFound), trace))
-        == (
-            outcomeOf(machine.traced(right, input, here))
-                if not hasFound and len(kept(found.values, ofPlaces)) == 0 and found.failure is None
-                else Outcome(kept(found.values, ofPlaces), found.failure)
-        )
-    decreases size(trace)
     kind = otherwiseOf(right, input, here, ofPlaces, hasFound)
+    after = outcomeOf(machine.traced(supply, right, input, here))
+    ensure outcomeOf(machine.within(supply, kind, trace))
+        == preferring(outcomeOf(trace), after, ofPlaces, hasFound)
+    decreases size(trace)
     match trace:
-        case machine.Ended:
-            if hasFound:
-                assert machine.within(kind, trace) == machine.Step(machine.Ended)
-            else:
-                assert machine.within(kind, trace)
-                    == machine.Step(machine.traced(right, input, here))
-        case machine.Failed(why):
-            assert machine.within(kind, trace) == machine.Step(machine.Failed(why))
-        case machine.Step(rest): otherwiseGives(right, input, here, ofPlaces, hasFound, rest)
+        case machine.Step(rest) | machine.Told(_, rest):
+            otherwiseGives(supply, right, input, here, ofPlaces, hasFound, rest)
         case machine.Made(given, rest):
-            assert found.values == [given] + outcomeOf(rest).values
-            keptBeginsWith(given, outcomeOf(rest).values, ofPlaces)
+            otherwiseGives(supply, right, input, here, ofPlaces, true, rest)
+            otherwiseGives(supply, right, input, here, ofPlaces, hasFound, rest)
             if machine.isKept(given, ofPlaces):
-                otherwiseGives(right, input, here, ofPlaces, true, rest)
-                more = machine.within(otherwiseOf(right, input, here, ofPlaces, true), rest)
-                assert machine.within(kind, trace)
+                found = otherwiseOf(right, input, here, ofPlaces, true)
+                more = machine.within(supply, found, rest)
+                assert machine.within(supply, kind, trace)
                     == machine.Step(machine.Made(given, machine.Step(more)))
-                assert kept(found.values, ofPlaces)
-                    == [given] + kept(outcomeOf(rest).values, ofPlaces)
-                assert outcomeOf(machine.Made(given, machine.Step(more)))
-                    == followed(one(given), outcomeOf(machine.Step(more)))
                 assert outcomeOf(machine.Step(more)) == outcomeOf(more)
-            else:
-                otherwiseGives(right, input, here, ofPlaces, hasFound, rest)
-                assert machine.within(kind, trace) == machine.Step(machine.within(kind, rest))
-                assert kept(found.values, ofPlaces) == kept(outcomeOf(rest).values, ofPlaces)
+        case machine.Asked(_, answers):
+            otherwiseAnswers(supply, right, input, here, ofPlaces, hasFound, answers)
+        case _: pass
 
 fn otherwiseOf(
     right: machine.Code, input: value.Value, here: machine.Here, ofPlaces: bool, hasFound: bool
@@ -691,90 +769,107 @@ fn otherwiseOf(
     by = Shared.new(machine.Fallen(Shared.new(right), input, here, ofPlaces))
     return machine.Otherwise(by, hasFound)
 
-lemma keptBeginsWith(given: value.Value, rest: List[value.Value], ofPlaces: bool):
-    ensure kept([given] + rest, ofPlaces)
-        == (
-            ([given] + kept(rest, ofPlaces))
-                if machine.isKept(given, ofPlaces)
-                else kept(rest, ofPlaces)
-        )
-    if machine.isKept(given, ofPlaces):
-        assert kept([given], ofPlaces) == [given]
-    else:
-        assert kept([given], ofPlaces) == []
-    assert kept([given] + rest, ofPlaces) == kept([given], ofPlaces) + kept(rest, ofPlaces)
+lemma otherwiseAnswers(
+    supply: machine.Supply,
+    right: machine.Code,
+    input: value.Value,
+    here: machine.Here,
+    ofPlaces: bool,
+    hasFound: bool,
+    answers: machine.Answers
+):
+    kind = otherwiseOf(right, input, here, ofPlaces, hasFound)
+    after = outcomeOf(machine.traced(supply, right, input, here))
+    ensure outcomesOf(machine.allWithin(supply, kind, answers))
+        == eachPreferring(outcomesOf(answers), after, ofPlaces, hasFound)
+    decreases size(answers)
+    match answers:
+        case machine.Always(answer):
+            otherwiseGives(supply, right, input, here, ofPlaces, hasFound, answer)
+        case machine.Once(answer, rest):
+            otherwiseGives(supply, right, input, here, ofPlaces, hasFound, answer)
+            otherwiseAnswers(supply, right, input, here, ofPlaces, hasFound, rest)
 
 lemma preferredGives(
-    a: machine.Code, b: machine.Code, input: value.Value, here: machine.Here, ofPlaces: bool
+    supply: machine.Supply,
+    a: machine.Code,
+    b: machine.Code,
+    input: value.Value,
+    here: machine.Here,
+    ofPlaces: bool
 ):
     kind = otherwiseOf(b, input, here, ofPlaces, false)
-    trace = machine.traced(a, input, here)
-    ensure outcomeOf(machine.traced(preferred(a, b, ofPlaces), input, here))
-        == outcomeOf(machine.within(kind, trace))
+    trace = machine.traced(supply, a, input, here)
+    ensure outcomeOf(machine.traced(supply, preferred(a, b, ofPlaces), input, here))
+        == outcomeOf(machine.within(supply, kind, trace))
+    after = outcomeOf(machine.traced(supply, b, input, here))
     if not ofPlaces and a is machine.Direct:
-        directGives(a.expression, input, here)
-        otherwiseGives(b, input, here, false, false, trace)
+        directGives(supply, a.expression, input, here)
+        otherwiseGives(supply, b, input, here, false, false, trace)
         found = machine.direct(a.expression, input, here.env)
-        if found is Ok:
-            assert outcomeOf(trace).values == [found.value] + []
-            keptBeginsWith(found.value, [], false)
-            assert kept([], false) == []
+        assert outcomeOf(machine.within(supply, kind, trace))
+            == preferring(outcome(found), after, false, false)
         if b is machine.Direct:
             whole = machine.Fallback(a.expression, b.expression)
             assert preferred(a, b, ofPlaces) == machine.Direct(whole)
-            directGives(whole, input, here)
-            directGives(b.expression, input, here)
+            directGives(supply, whole, input, here)
+            directGives(supply, b.expression, input, here)
             if found is Err:
                 assert machine.direct(whole, input, here.env) == Err(found.why)
-                assert kept(outcomeOf(trace).values, false) == []
             elif functions.isTrue(found.value):
                 assert machine.direct(whole, input, here.env) == Ok(found.value)
-                assert kept(outcomeOf(trace).values, false) == [found.value]
+                assert machine.isKept(found.value, false)
             else:
                 assert machine.direct(whole, input, here.env)
                     == machine.direct(b.expression, input, here.env)
-                assert kept(outcomeOf(trace).values, false) == []
+                assert not machine.isKept(found.value, false)
         else:
             code = machine.Preferred(a.expression, Shared.new(b))
             assert preferred(a, b, ofPlaces) == code
             if found is Err:
-                assert machine.traced(code, input, here) == machine.Step(machine.Failed(found.why))
-                assert kept(outcomeOf(trace).values, false) == []
+                assert machine.traced(supply, code, input, here)
+                    == machine.Step(machine.Failed(machine.Raised(found.why)))
             elif functions.isTrue(found.value):
-                assert machine.traced(code, input, here) == machine.Step(machine.made(found.value))
-                toldGives(Ok(found.value))
-                assert kept(outcomeOf(trace).values, false) == [found.value]
+                assert machine.traced(supply, code, input, here)
+                    == machine.Step(machine.made(found.value))
+                assert machine.isKept(found.value, false)
             else:
-                assert machine.traced(code, input, here)
-                    == machine.Step(machine.traced(b, input, here))
-                assert kept(outcomeOf(trace).values, false) == []
+                assert machine.traced(supply, code, input, here)
+                    == machine.Step(machine.traced(supply, b, input, here))
+                assert not machine.isKept(found.value, false)
     else:
         code = machine.Other(Shared.new(a), Shared.new(b), ofPlaces)
         assert preferred(a, b, ofPlaces) == code
-        assert machine.traced(code, input, here)
-            == machine.Step(machine.Step(machine.within(kind, trace)))
-        assert outcomeOf(machine.Step(machine.within(kind, trace)))
-            == outcomeOf(machine.within(kind, trace))
+        assert machine.traced(supply, code, input, here)
+            == machine.Step(machine.Step(machine.within(supply, kind, trace)))
+        assert outcomeOf(machine.Step(machine.within(supply, kind, trace)))
+            == outcomeOf(machine.within(supply, kind, trace))
 
-lemma changedGives(function: filter.Unary, a: machine.Code, input: value.Value, here: machine.Here):
+lemma changedGives(
+    supply: machine.Supply,
+    function: filter.Unary,
+    a: machine.Code,
+    input: value.Value,
+    here: machine.Here
+):
     frame = machine.UnaryOf(function)
-    trace = machine.traced(a, input, here)
-    ensure outcomeOf(machine.traced(changedBy(function, a), input, here))
+    trace = machine.traced(supply, a, input, here)
+    ensure outcomeOf(machine.traced(supply, changedBy(function, a), input, here))
         == each(outcomeOf(trace), fn(v) = outcome(functions.unary(function, v)))
     assert all(
-        outcomeOf(machine.local(frame, v)) == outcome(functions.unary(function, v))
-        for v in outcomeOf(trace).values
+        outcomeOf(machine.local(supply, frame, v)) == outcome(functions.unary(function, v))
+        for v in valuesIn(outcomeOf(trace))
     ):
         toldGives(functions.unary(function, v))
-    throughIsEach(trace, frame, fn(v) = outcome(functions.unary(function, v)))
+    throughIsEach(supply, trace, frame, fn(v) = outcome(functions.unary(function, v)))
     if a is machine.Direct:
-        directGoesThrough(a.expression, input, here, frame)
+        directGoesThrough(supply, a.expression, input, here, frame)
         found = machine.direct(a.expression, input, here.env)
         whole = machine.Changed(function, a.expression)
         assert changedBy(function, a) == machine.Direct(whole)
-        directGives(whole, input, here)
+        directGives(supply, whole, input, here)
         if found is Ok:
-            assert machine.local(frame, found.value)
+            assert machine.local(supply, frame, found.value)
                 == machine.Step(machine.told(functions.unary(function, found.value)))
             toldGives(functions.unary(function, found.value))
             assert machine.direct(whole, input, here.env) == functions.unary(function, found.value)
@@ -783,30 +878,32 @@ lemma changedGives(function: filter.Unary, a: machine.Code, input: value.Value, 
     else:
         code = machine.Unary(function, Shared.new(a))
         assert changedBy(function, a) == code
-        assert machine.traced(code, input, here)
-            == machine.Step(machine.through(machine.traced(a, input, here), frame))
+        assert machine.traced(supply, code, input, here)
+            == machine.Step(machine.through(supply, machine.traced(supply, a, input, here), frame))
 
 lemma combinedGives(
+    supply: machine.Supply,
     function: filter.Binary,
     a: machine.Code,
     b: machine.Code,
     input: value.Value,
     here: machine.Here
 ):
-    lefts = outcomeOf(machine.traced(a, input, here))
-    rights = outcomeOf(machine.traced(b, input, here))
-    ensure outcomeOf(machine.traced(combined(function, a, b), input, here))
+    lefts = outcomeOf(machine.traced(supply, a, input, here))
+    rights = outcomeOf(machine.traced(supply, b, input, here))
+    ensure outcomeOf(machine.traced(supply, combined(function, a, b), input, here))
         == pairs(function, lefts, rights)
     code = Shared.new(machine.Binary(function, Shared.new(a), Shared.new(b)))
     frame = machine.Rest(code, input, here)
     assert all(
-        outcomeOf(machine.local(frame, right))
+        outcomeOf(machine.local(supply, frame, right))
             == each(lefts, fn(left) = outcome(functions.binary(function, left, right)))
-        for right in rights.values
+        for right in valuesIn(rights)
     ):
-        leftsGive(function, a, b, input, here, right)
+        leftsGive(supply, function, a, b, input, here, right)
     throughIsEach(
-        machine.traced(b, input, here),
+        supply,
+        machine.traced(supply, b, input, here),
         frame,
         fn(right) = each(lefts, fn(left) = outcome(functions.binary(function, left, right)))
     )
@@ -819,31 +916,32 @@ lemma combinedGives(
         whole = combined(function, a, b).expression
         assert machine.direct(whole, input, here.env) == machine.direct(plain, input, here.env)
         assert combined(function, a, b) is machine.Direct
-        directGives(whole, input, here)
-        directGives(a.expression, input, here)
-        directGoesThrough(b.expression, input, here, frame)
+        directGives(supply, whole, input, here)
+        directGives(supply, a.expression, input, here)
+        directGoesThrough(supply, b.expression, input, here, frame)
         if right is Err:
             assert machine.direct(whole, input, here.env) == Err(right.why)
         elif left is Err:
-            leftsGive(function, a, b, input, here, right.value)
+            leftsGive(supply, function, a, b, input, here, right.value)
             assert machine.direct(whole, input, here.env) == Err(left.why)
-            assert lefts == Outcome([], Some(left.why))
-            assert stepOf(frame, right.value) == Outcome([], Some(left.why))
+            assert lefts == Failed(machine.Raised(left.why))
+            assert stepOf(supply, frame, right.value) == Failed(machine.Raised(left.why))
         else:
-            leftsGive(function, a, b, input, here, right.value)
+            leftsGive(supply, function, a, b, input, here, right.value)
             made = functions.binary(function, left.value, right.value)
             assert machine.direct(whole, input, here.env) == made
             assert lefts == one(left.value)
             eachOfOne(lefts, fn(x) = outcome(functions.binary(function, x, right.value)))
-            assert stepOf(frame, right.value) == outcome(made)
+            assert stepOf(supply, frame, right.value) == outcome(made)
     else:
         if functions.isSearch(function):
             assert sought(function, a, b) == code.value
         assert combined(function, a, b) == code.value
-        assert machine.traced(code.value, input, here)
-            == machine.Step(machine.through(machine.traced(b, input, here), frame))
+        assert machine.traced(supply, code.value, input, here)
+            == machine.Step(machine.through(supply, machine.traced(supply, b, input, here), frame))
 
 lemma leftsGive(
+    supply: machine.Supply,
     function: filter.Binary,
     a: machine.Code,
     b: machine.Code,
@@ -851,58 +949,64 @@ lemma leftsGive(
     here: machine.Here,
     right: value.Value
 ):
-    lefts = outcomeOf(machine.traced(a, input, here))
+    lefts = outcomeOf(machine.traced(supply, a, input, here))
     code = Shared.new(machine.Binary(function, Shared.new(a), Shared.new(b)))
-    ensure outcomeOf(machine.local(machine.Rest(code, input, here), right))
+    ensure outcomeOf(machine.local(supply, machine.Rest(code, input, here), right))
         == each(lefts, fn(left) = outcome(functions.binary(function, left, right)))
     by = machine.RightIs(function, right)
     assert all(
-        outcomeOf(machine.local(by, left)) == outcome(functions.binary(function, left, right))
-        for left in lefts.values
+        outcomeOf(machine.local(supply, by, left))
+            == outcome(functions.binary(function, left, right))
+        for left in valuesIn(lefts)
     ):
         toldGives(functions.binary(function, left, right))
         found = machine.told(functions.binary(function, left, right))
-        assert machine.local(by, left)
+        assert machine.local(supply, by, left)
             == machine.Step(machine.Step(found) if functions.isSearch(function) else found)
         assert outcomeOf(machine.Step(found)) == outcomeOf(found)
     throughIsEach(
-        machine.traced(a, input, here),
+        supply,
+        machine.traced(supply, a, input, here),
         by,
         fn(left) = outcome(functions.binary(function, left, right))
     )
-    assert machine.local(machine.Rest(code, input, here), right)
-        == machine.Step(machine.rest(code, right, input, here))
-    assert machine.rest(code, right, input, here)
-        == machine.through(machine.traced(a, input, here), by)
+    assert machine.local(supply, machine.Rest(code, input, here), right)
+        == machine.Step(machine.rest(supply, code, right, input, here))
+    assert machine.rest(supply, code, right, input, here)
+        == machine.through(supply, machine.traced(supply, a, input, here), by)
 
-lemma scatteredGives(a: machine.Code, input: value.Value, here: machine.Here):
-    trace = machine.traced(a, input, here)
-    ensure outcomeOf(machine.traced(scattered(a), input, here))
+lemma scatteredGives(
+    supply: machine.Supply, a: machine.Code, input: value.Value, here: machine.Here
+):
+    trace = machine.traced(supply, a, input, here)
+    ensure outcomeOf(machine.traced(supply, scattered(a), input, here))
         == each(outcomeOf(trace), fn(v) = itemsOf(v))
     assert all(
-        outcomeOf(machine.local(machine.Spread, v)) == itemsOf(v) for v in outcomeOf(trace).values
+        outcomeOf(machine.local(supply, machine.Spread, v)) == itemsOf(v)
+        for v in valuesIn(outcomeOf(trace))
     ):
-        itemsGive(v)
-    throughIsEach(trace, machine.Spread, fn(v) = itemsOf(v))
+        itemsGive(supply, v)
+    throughIsEach(supply, trace, machine.Spread, fn(v) = itemsOf(v))
     if a is machine.Direct:
-        directGoesThrough(a.expression, input, here, machine.Spread)
+        directGoesThrough(supply, a.expression, input, here, machine.Spread)
         found = machine.direct(a.expression, input, here.env)
         code = machine.Scattered(a.expression)
         assert scattered(a) == code
         if found is Ok:
             made = machine.Step(machine.listedOf(machine.itemsOf(found.value)))
-            assert machine.local(machine.Spread, found.value) == made
-            assert machine.traced(code, input, here) == made
+            assert machine.local(supply, machine.Spread, found.value) == made
+            assert machine.traced(supply, code, input, here) == made
         else:
-            assert machine.traced(code, input, here) == machine.Step(machine.Failed(found.why))
+            assert machine.traced(supply, code, input, here)
+                == machine.Step(machine.Failed(machine.Raised(found.why)))
     else:
         code = machine.Each(Shared.new(a))
         assert scattered(a) == code
-        assert machine.traced(code, input, here)
-            == machine.Step(machine.through(trace, machine.Spread))
+        assert machine.traced(supply, code, input, here)
+            == machine.Step(machine.through(supply, trace, machine.Spread))
 
-lemma itemsGive(given: value.Value):
-    ensure outcomeOf(machine.local(machine.Spread, given)) == itemsOf(given)
+lemma itemsGive(supply: machine.Supply, given: value.Value):
+    ensure outcomeOf(machine.local(supply, machine.Spread, given)) == itemsOf(given)
     match given:
         case value.Array(items): listedGives(items, 0)
         case value.Object(members): listedGives([m.value for m in members], 0)
@@ -910,29 +1014,29 @@ lemma itemsGive(given: value.Value):
 
 lemma listedGives(items: List[value.Value], at: int):
     require 0 <= at <= len(items)
-    ensure outcomeOf(machine.listed(items, at)) == Outcome(items[at:], None)
+    ensure outcomeOf(machine.listed(items, at)) == allOf(items, at)
     decreases len(items) - at
     if at < len(items):
         listedGives(items, at + 1)
-        assert items[at:] == [items[at]] + items[at + 1:]
 
-lemma belowGives(input: value.Value, here: machine.Here, ofPlaces: bool):
+lemma belowGives(supply: machine.Supply, input: value.Value, here: machine.Here, ofPlaces: bool):
     below = functions.unary(belowIn(ofPlaces), input)
-    ensure outcomeOf(machine.traced(withAllBelow(ofPlaces), input, here))
+    ensure outcomeOf(machine.traced(supply, withAllBelow(ofPlaces), input, here))
         == followed(one(input), each(outcome(below), fn(v) = itemsOf(v)))
     expression = machine.Changed(belowIn(ofPlaces), machine.Same)
     assert machine.direct(expression, input, here.env) == below
-    directGives(machine.Same, input, here)
-    directGives(expression, input, here)
-    scatteredGives(machine.Direct(expression), input, here)
-    first = machine.traced(machine.Direct(machine.Same), input, here)
-    second = machine.traced(machine.Scattered(expression), input, here)
+    directGives(supply, machine.Same, input, here)
+    directGives(supply, expression, input, here)
+    scatteredGives(supply, machine.Direct(expression), input, here)
+    first = machine.traced(supply, machine.Direct(machine.Same), input, here)
+    second = machine.traced(supply, machine.Scattered(expression), input, here)
     assert scattered(machine.Direct(expression)) == machine.Scattered(expression)
     followedGives(first, second)
-    assert machine.traced(withAllBelow(ofPlaces), input, here)
+    assert machine.traced(supply, withAllBelow(ofPlaces), input, here)
         == machine.Step(machine.followed(first, second))
 
 lemma arrangedGives(
+    supply: machine.Supply,
     function: filter.Ternary,
     from: machine.Code,
     first: machine.Code,
@@ -940,18 +1044,18 @@ lemma arrangedGives(
     input: value.Value,
     here: machine.Here
 ):
-    froms = outcomeOf(machine.traced(from, input, here))
-    firsts = outcomeOf(machine.traced(first, input, here))
-    seconds = outcomeOf(machine.traced(second, input, here))
-    ensure outcomeOf(machine.traced(arranged(function, from, first, second), input, here))
+    froms = outcomeOf(machine.traced(supply, from, input, here))
+    firsts = outcomeOf(machine.traced(supply, first, input, here))
+    seconds = outcomeOf(machine.traced(supply, second, input, here))
+    ensure outcomeOf(machine.traced(supply, arranged(function, from, first, second), input, here))
         == triples(function, froms, firsts, seconds)
     if from is machine.Direct and first is machine.Direct and second is machine.Direct:
         whole = machine.Arranged(function, from.expression, first.expression, second.expression)
         assert arranged(function, from, first, second) == machine.Direct(whole)
-        directGives(whole, input, here)
-        directGives(from.expression, input, here)
-        directGives(first.expression, input, here)
-        directGives(second.expression, input, here)
+        directGives(supply, whole, input, here)
+        directGives(supply, from.expression, input, here)
+        directGives(supply, first.expression, input, here)
+        directGives(supply, second.expression, input, here)
         g = machine.direct(from.expression, input, here.env)
         a = machine.direct(first.expression, input, here.env)
         b = machine.direct(second.expression, input, here.env)
@@ -971,29 +1075,33 @@ lemma arrangedGives(
         assert arranged(function, from, first, second) == code
         shared = Shared.new(code)
         assert all(
-            outcomeOf(machine.rest(shared, a, input, here))
+            outcomeOf(machine.rest(supply, shared, a, input, here))
                 == each(
                     seconds,
                     fn(b) = each(froms, fn(v) = outcome(functions.ternary(function, v, a, b)))
                 )
-            for a in firsts.values
+            for a in valuesIn(firsts)
         ):
             assert all(
-                outcomeOf(machine.last(shared, a, b, input, here))
+                outcomeOf(machine.last(supply, shared, a, b, input, here))
                     == each(froms, fn(v) = outcome(functions.ternary(function, v, a, b)))
-                for b in seconds.values
+                for b in valuesIn(seconds)
             ):
                 frame = machine.Between(Shared.new(machine.Bounds(function, a, b)))
-                trace = machine.traced(from, input, here)
+                trace = machine.traced(supply, from, input, here)
                 assert all(
-                    outcomeOf(machine.local(frame, v))
+                    outcomeOf(machine.local(supply, frame, v))
                         == outcome(functions.ternary(function, v, a, b))
-                    for v in froms.values
+                    for v in valuesIn(froms)
                 ):
                     toldGives(functions.ternary(function, v, a, b))
-                throughIsEach(trace, frame, fn(v) = outcome(functions.ternary(function, v, a, b)))
-                assert machine.last(shared, a, b, input, here) == machine.through(trace, frame)
+                throughIsEach(
+                    supply, trace, frame, fn(v) = outcome(functions.ternary(function, v, a, b))
+                )
+                assert machine.last(supply, shared, a, b, input, here)
+                    == machine.through(supply, trace, frame)
             lastGives(
+                supply,
                 shared,
                 a,
                 second,
@@ -1002,6 +1110,7 @@ lemma arrangedGives(
                 here
             )
         restGives(
+            supply,
             shared,
             first,
             fn(a) = each(
@@ -1042,6 +1151,7 @@ lemma arrangedOnce(
                 eachOfOne(froms, fn(v) = outcome(functions.ternary(function, v, a, b)))
 
 lemma lastGives(
+    supply: machine.Supply,
     code: Shared[machine.Code],
     first: value.Value,
     second: machine.Code,
@@ -1049,66 +1159,88 @@ lemma lastGives(
     input: value.Value,
     here: machine.Here
 ):
-    trace = machine.traced(second, input, here)
+    trace = machine.traced(supply, second, input, here)
     frame = machine.After(Shared.new(machine.Kept(code, first, input, here)))
-    require machine.rest(code, first, input, here) == machine.through(trace, frame)
+    require machine.rest(supply, code, first, input, here) == machine.through(supply, trace, frame)
     require all(
-        outcomeOf(machine.last(code, first, v, input, here)) == step(v)
-        for v in outcomeOf(trace).values
+        outcomeOf(machine.last(supply, code, first, v, input, here)) == step(v)
+        for v in valuesIn(outcomeOf(trace))
     )
-    ensure outcomeOf(machine.rest(code, first, input, here)) == each(outcomeOf(trace), step)
-    assert all(outcomeOf(machine.local(frame, v)) == step(v) for v in outcomeOf(trace).values):
-        assert machine.local(frame, v) == machine.Step(machine.last(code, first, v, input, here))
-    throughIsEach(trace, frame, step)
+    ensure outcomeOf(machine.rest(supply, code, first, input, here)) == each(outcomeOf(trace), step)
+    assert all(
+        outcomeOf(machine.local(supply, frame, v)) == step(v) for v in valuesIn(outcomeOf(trace))
+    ):
+        assert machine.local(supply, frame, v)
+            == machine.Step(machine.last(supply, code, first, v, input, here))
+    throughIsEach(supply, trace, frame, step)
 
 lemma restGives(
+    supply: machine.Supply,
     code: Shared[machine.Code],
     first: machine.Code,
     step: fn(value.Value) -> Outcome,
     input: value.Value,
     here: machine.Here
 ):
-    trace = machine.traced(first, input, here)
+    trace = machine.traced(supply, first, input, here)
     frame = machine.Rest(code, input, here)
-    require machine.traced(code.value, input, here) == machine.Step(machine.through(trace, frame))
+    require machine.traced(supply, code.value, input, here)
+        == machine.Step(machine.through(supply, trace, frame))
     require all(
-        outcomeOf(machine.rest(code, v, input, here)) == step(v) for v in outcomeOf(trace).values
+        outcomeOf(machine.rest(supply, code, v, input, here)) == step(v)
+        for v in valuesIn(outcomeOf(trace))
     )
-    ensure outcomeOf(machine.traced(code.value, input, here)) == each(outcomeOf(trace), step)
-    assert all(outcomeOf(machine.local(frame, v)) == step(v) for v in outcomeOf(trace).values):
-        assert machine.local(frame, v) == machine.Step(machine.rest(code, v, input, here))
-    throughIsEach(trace, frame, step)
+    ensure outcomeOf(machine.traced(supply, code.value, input, here))
+        == each(outcomeOf(trace), step)
+    assert all(
+        outcomeOf(machine.local(supply, frame, v)) == step(v) for v in valuesIn(outcomeOf(trace))
+    ):
+        assert machine.local(supply, frame, v)
+            == machine.Step(machine.rest(supply, code, v, input, here))
+    throughIsEach(supply, trace, frame, step)
 
 lemma rangeGives(
-    from: machine.Code, to: machine.Code, step: machine.Code, input: value.Value, here: machine.Here
+    supply: machine.Supply,
+    from: machine.Code,
+    to: machine.Code,
+    step: machine.Code,
+    input: value.Value,
+    here: machine.Here
 ):
     code = machine.Range(Shared.new(from), Shared.new(to), Shared.new(step))
-    froms = outcomeOf(machine.traced(from, input, here))
-    tos = outcomeOf(machine.traced(to, input, here))
-    steps = outcomeOf(machine.traced(step, input, here))
-    ensure outcomeOf(machine.traced(code, input, here)) == ranges(froms, tos, steps)
+    froms = outcomeOf(machine.traced(supply, from, input, here))
+    tos = outcomeOf(machine.traced(supply, to, input, here))
+    steps = outcomeOf(machine.traced(supply, step, input, here))
+    ensure outcomeOf(machine.traced(supply, code, input, here)) == ranges(froms, tos, steps)
     shared = Shared.new(code)
     assert all(
-        outcomeOf(machine.rest(shared, a, input, here))
+        outcomeOf(machine.rest(supply, shared, a, input, here))
             == each(tos, fn(b) = each(steps, fn(c) = numbers(a, b, c)))
-        for a in froms.values
+        for a in valuesIn(froms)
     ):
         assert all(
-            outcomeOf(machine.last(shared, a, b, input, here))
+            outcomeOf(machine.last(supply, shared, a, b, input, here))
                 == each(steps, fn(c) = numbers(a, b, c))
-            for b in tos.values
+            for b in valuesIn(tos)
         ):
             frame = machine.CountBy(a, b)
-            trace = machine.traced(step, input, here)
+            trace = machine.traced(supply, step, input, here)
             assert all(
-                outcomeOf(machine.local(frame, c)) == numbers(a, b, c) for c in steps.values
+                outcomeOf(machine.local(supply, frame, c)) == numbers(a, b, c)
+                for c in valuesIn(steps)
             ):
                 numbersGive(a, b, c)
-            throughIsEach(trace, frame, fn(c) = numbers(a, b, c))
-            assert machine.last(shared, a, b, input, here) == machine.through(trace, frame)
-        lastGives(shared, a, to, fn(b) = each(steps, fn(c) = numbers(a, b, c)), input, here)
+            throughIsEach(supply, trace, frame, fn(c) = numbers(a, b, c))
+            assert machine.last(supply, shared, a, b, input, here)
+                == machine.through(supply, trace, frame)
+        lastGives(supply, shared, a, to, fn(b) = each(steps, fn(c) = numbers(a, b, c)), input, here)
     restGives(
-        shared, from, fn(a) = each(tos, fn(b) = each(steps, fn(c) = numbers(a, b, c))), input, here
+        supply,
+        shared,
+        from,
+        fn(a) = each(tos, fn(b) = each(steps, fn(c) = numbers(a, b, c))),
+        input,
+        here
     )
 
 lemma numbersGive(from: value.Value, to: value.Value, step: value.Value):
@@ -1131,112 +1263,177 @@ lemma countedGives(at: f64, end: f64, by: f64, left: int):
             countedGives(at + by, end, by, left - 1)
 
 lemma guardedGives(
-    handler: machine.Code, here: machine.Here, place: Option[value.Value], trace: machine.Trace
+    supply: machine.Supply,
+    handler: filter.Filter,
+    place: Option[value.Value],
+    trace: machine.Trace,
+    scope: Scope
 ):
-    found = outcomeOf(trace)
-    kind = machine.Guarded(Shared.new(machine.Guard(Shared.new(handler), here, place)))
-    ensure found.failure is None implies outcomeOf(machine.within(kind, trace)) == found
-    ensure found.failure is Some
-        implies outcomeOf(machine.within(kind, trace))
-            == followed(
-                Outcome(found.values, None),
-                outcomeOf(machine.traced(handler, machine.caught(found.failure.value, place), here))
-            )
-    decreases size(trace)
+    kind = guardOf(handler, place, scope)
+    ensure outcomeOf(machine.within(supply, kind, trace))
+        == ending(
+            outcomeOf(trace),
+            fn(end) = run(supply, handler, machine.caught(errorOf(end), place), scope)
+                if isError(end)
+                else end
+        )
+    decreases scope.calls, size(handler), 7, size(trace), 0, 0
     match trace:
+        case machine.Ended: assert not isError(Done)
         case machine.Failed(why):
-            handled = outcomeOf(machine.traced(handler, machine.caught(why, place), here))
-            assert machine.within(kind, trace)
-                == machine.Step(machine.traced(handler, machine.caught(why, place), here))
-            assert followed(Outcome([], None), handled) == handled
-        case machine.Step(rest): guardedGives(handler, here, place, rest)
+            assert outcomeOf(trace) == Failed(why)
+            if why is machine.Raised:
+                input = machine.caught(why.why, place)
+                gives(supply, handler, input, scope)
+                after = machine.traced(supply, codeIn(handler, scope), input, hereOf(scope))
+                assert machine.within(supply, kind, trace) == machine.Step(after)
+                assert isError(Failed(why)) and errorOf(Failed(why)) == why.why
+            else:
+                assert not isError(Failed(why))
+                assert machine.within(supply, kind, trace) == machine.Step(trace)
+        case machine.Step(rest) | machine.Told(_, rest):
+            guardedGives(supply, handler, place, rest, scope)
         case machine.Made(given, rest):
-            guardedGives(handler, here, place, rest)
-            more = machine.within(kind, rest)
-            assert machine.within(kind, trace)
+            guardedGives(supply, handler, place, rest, scope)
+            more = machine.within(supply, kind, rest)
+            assert machine.within(supply, kind, trace)
                 == machine.Step(machine.Made(given, machine.Step(more)))
-            assert outcomeOf(machine.Made(given, machine.Step(more)))
-                == followed(one(given), outcomeOf(machine.Step(more)))
             assert outcomeOf(machine.Step(more)) == outcomeOf(more)
-            assert found == followed(one(given), outcomeOf(rest))
-            if found.failure is Some:
-                assert followed(one(given), Outcome(outcomeOf(rest).values, None))
-                    == Outcome(found.values, None)
-                followedIsAssociative(
-                    one(given),
-                    Outcome(outcomeOf(rest).values, None),
-                    outcomeOf(
-                        machine.traced(handler, machine.caught(found.failure.value, place), here)
-                    )
-                )
-        case _: pass
+        case machine.Asked(_, answers): answersAreGuarded(supply, handler, place, answers, scope)
+
+fn guardOf(handler: filter.Filter, place: Option[value.Value], scope: Scope) -> machine.Kind:
+    code = Shared.new(codeIn(handler, scope))
+    return machine.Guarded(Shared.new(machine.Guard(code, hereOf(scope), place)))
+
+lemma answersAreGuarded(
+    supply: machine.Supply,
+    handler: filter.Filter,
+    place: Option[value.Value],
+    answers: machine.Answers,
+    scope: Scope
+):
+    kind = guardOf(handler, place, scope)
+    ensure outcomesOf(machine.allWithin(supply, kind, answers))
+        == eachEnding(
+            outcomesOf(answers),
+            fn(end) = run(supply, handler, machine.caught(errorOf(end), place), scope)
+                if isError(end)
+                else end
+        )
+    decreases scope.calls, size(handler), 7, size(answers), 0, 0
+    match answers:
+        case machine.Always(answer): guardedGives(supply, handler, place, answer, scope)
+        case machine.Once(answer, rest):
+            guardedGives(supply, handler, place, answer, scope)
+            answersAreGuarded(supply, handler, place, rest, scope)
 
 lemma attemptedGives(
-    a: machine.Code, b: machine.Code, input: value.Value, here: machine.Here, ofPlaces: bool
+    supply: machine.Supply,
+    a: machine.Code,
+    b: machine.Code,
+    input: value.Value,
+    here: machine.Here,
+    ofPlaces: bool
 ):
     place = Some(input) if ofPlaces else None
     kind = machine.Guarded(Shared.new(machine.Guard(Shared.new(b), here, place)))
-    trace = machine.traced(a, input, here)
-    ensure outcomeOf(machine.traced(attempted(a, b, ofPlaces), input, here))
-        == outcomeOf(machine.within(kind, trace))
+    trace = machine.traced(supply, a, input, here)
+    ensure outcomeOf(machine.traced(supply, attempted(a, b, ofPlaces), input, here))
+        == outcomeOf(machine.within(supply, kind, trace))
     if not ofPlaces and a is machine.Direct:
-        directGives(a.expression, input, here)
-        guardedGives(b, here, None, trace)
         found = machine.direct(a.expression, input, here.env)
         code = attempted(a, b, ofPlaces)
-        if b is machine.Direct:
-            whole = machine.Caught(a.expression, b.expression)
-            assert code == machine.Direct(whole)
-            directGives(whole, input, here)
-            if found is Err:
-                directGives(b.expression, found.why, here)
-                assert outcomeOf(trace) == Outcome([], Some(found.why))
-                handled = outcomeOf(machine.traced(b, found.why, here))
-                assert followed(Outcome([], None), handled) == handled
-        elif found is Ok:
-            assert machine.traced(code, input, here) == machine.Step(machine.made(found.value))
-            toldGives(Ok(found.value))
+        assert trace == machine.told(found)
+        if found is Err:
+            after = machine.traced(supply, b, found.why, here)
+            assert machine.within(supply, kind, trace) == machine.Step(after)
+            if b is machine.Direct:
+                whole = machine.Caught(a.expression, b.expression)
+                assert code == machine.Direct(whole)
+                directGives(supply, whole, input, here)
+                directGives(supply, b.expression, found.why, here)
+            else:
+                assert machine.traced(supply, code, input, here) == machine.Step(after)
         else:
-            assert machine.traced(code, input, here)
-                == machine.Step(machine.traced(b, found.why, here))
-            assert outcomeOf(trace) == Outcome([], Some(found.why))
-            handled = outcomeOf(machine.traced(b, found.why, here))
-            assert followed(Outcome([], None), handled) == handled
+            assert machine.within(supply, kind, machine.Ended) == machine.Step(machine.Ended)
+            assert outcomeOf(machine.within(supply, kind, trace)) == one(found.value)
+            if b is machine.Direct:
+                whole = machine.Caught(a.expression, b.expression)
+                assert code == machine.Direct(whole)
+                directGives(supply, whole, input, here)
+            else:
+                assert machine.traced(supply, code, input, here)
+                    == machine.Step(machine.made(found.value))
     else:
         code = machine.Attempt(Shared.new(a), Shared.new(b), ofPlaces)
         assert attempted(a, b, ofPlaces) == code
-        assert machine.traced(code, input, here)
-            == machine.Step(machine.Step(machine.within(kind, trace)))
-        assert outcomeOf(machine.Step(machine.within(kind, trace)))
-            == outcomeOf(machine.within(kind, trace))
+        assert machine.traced(supply, code, input, here)
+            == machine.Step(machine.Step(machine.within(supply, kind, trace)))
+        assert outcomeOf(machine.Step(machine.within(supply, kind, trace)))
+            == outcomeOf(machine.within(supply, kind, trace))
 
-lemma limitedGives(wanted: int, trace: machine.Trace):
-    require wanted >= 1
-    ensure outcomeOf(machine.within(machine.Limited(wanted), trace))
-        == cut(outcomeOf(trace), wanted)
+lemma markedGives(supply: machine.Supply, mark: value.Value, trace: machine.Trace):
+    kind = machine.Marked(mark)
+    ensure outcomeOf(machine.within(supply, kind, trace))
+        == ending(outcomeOf(trace), fn(end) = Done if end == Failed(machine.Raised(mark)) else end)
     decreases size(trace)
     match trace:
-        case machine.Step(rest): limitedGives(wanted, rest)
+        case machine.Step(rest) | machine.Told(_, rest): markedGives(supply, mark, rest)
         case machine.Made(given, rest):
-            found = outcomeOf(rest)
-            assert outcomeOf(trace).values == [given] + found.values
-            assert ([given] + found.values)[:wanted] == [given] + found.values[:wanted - 1]
-            assert outcomeOf(trace) == followed(one(given), found)
-            if wanted > 1:
-                limitedGives(wanted - 1, rest)
-                more = machine.within(machine.Limited(wanted - 1), rest)
-                assert machine.within(machine.Limited(wanted), trace)
-                    == machine.Step(machine.Made(given, machine.Step(more)))
-                assert outcomeOf(machine.Made(given, machine.Step(more)))
-                    == followed(one(given), outcomeOf(machine.Step(more)))
-                assert outcomeOf(machine.Step(more)) == outcomeOf(more)
-            else:
-                assert machine.within(machine.Limited(wanted), trace)
-                    == machine.Step(machine.made(given))
-                toldGives(Ok(given))
+            markedGives(supply, mark, rest)
+            more = machine.within(supply, kind, rest)
+            assert machine.within(supply, kind, trace)
+                == machine.Step(machine.Made(given, machine.Step(more)))
+            assert outcomeOf(machine.Step(more)) == outcomeOf(more)
+        case machine.Asked(_, answers): answersAreMarked(supply, mark, answers)
         case _: pass
 
+lemma answersAreMarked(supply: machine.Supply, mark: value.Value, answers: machine.Answers):
+    kind = machine.Marked(mark)
+    ensure outcomesOf(machine.allWithin(supply, kind, answers))
+        == eachEnding(
+            outcomesOf(answers), fn(end) = Done if end == Failed(machine.Raised(mark)) else end
+        )
+    decreases size(answers)
+    match answers:
+        case machine.Always(answer): markedGives(supply, mark, answer)
+        case machine.Once(answer, rest):
+            markedGives(supply, mark, answer)
+            answersAreMarked(supply, mark, rest)
+
+lemma limitedGives(supply: machine.Supply, wanted: int, trace: machine.Trace):
+    require wanted >= 1
+    kind = machine.Limited(wanted)
+    ensure outcomeOf(machine.within(supply, kind, trace)) == cut(outcomeOf(trace), wanted)
+    decreases size(trace)
+    match trace:
+        case machine.Step(rest) | machine.Told(_, rest): limitedGives(supply, wanted, rest)
+        case machine.Made(given, rest):
+            if wanted > 1:
+                limitedGives(supply, wanted - 1, rest)
+                more = machine.within(supply, machine.Limited(wanted - 1), rest)
+                assert machine.within(supply, kind, trace)
+                    == machine.Step(machine.Made(given, machine.Step(more)))
+                assert outcomeOf(machine.Step(more)) == outcomeOf(more)
+            else:
+                assert machine.within(supply, kind, trace) == machine.Step(machine.made(given))
+                assert cut(outcomeOf(rest), 0) == Done
+        case machine.Asked(_, answers): answersAreLimited(supply, wanted, answers)
+        case _: pass
+
+lemma answersAreLimited(supply: machine.Supply, wanted: int, answers: machine.Answers):
+    require wanted >= 1
+    ensure outcomesOf(machine.allWithin(supply, machine.Limited(wanted), answers))
+        == eachCut(outcomesOf(answers), wanted)
+    decreases size(answers)
+    match answers:
+        case machine.Always(answer): limitedGives(supply, wanted, answer)
+        case machine.Once(answer, rest):
+            limitedGives(supply, wanted, answer)
+            answersAreLimited(supply, wanted, rest)
+
 lemma limitGives(
+    supply: machine.Supply,
     count: machine.Code,
     body: machine.Code,
     input: value.Value,
@@ -1244,79 +1441,117 @@ lemma limitGives(
     counts: Outcome,
     found: Outcome
 ):
-    require counts == outcomeOf(machine.traced(count, input, here))
-    require found == outcomeOf(machine.traced(body, input, here))
+    require counts == outcomeOf(machine.traced(supply, count, input, here))
+    require found == outcomeOf(machine.traced(supply, body, input, here))
     code = machine.Limit(Shared.new(count), Shared.new(body))
-    ensure outcomeOf(machine.traced(code, input, here)) == each(counts, fn(n) = limited(n, found))
+    ensure outcomeOf(machine.traced(supply, code, input, here))
+        == each(counts, fn(n) = limited(n, found))
     frame = machine.Rest(Shared.new(code), input, here)
-    assert all(outcomeOf(machine.local(frame, n)) == limited(n, found) for n in counts.values):
+    assert all(
+        outcomeOf(machine.local(supply, frame, n)) == limited(n, found) for n in valuesIn(counts)
+    ):
         wanted = machine.countWanted(n)
         why = machine.refusal(n)
         shared = Shared.new(code)
-        assert machine.local(frame, n) == machine.Step(machine.rest(shared, n, input, here))
+        assert machine.local(supply, frame, n)
+            == machine.Step(machine.rest(supply, shared, n, input, here))
         if why is Some:
             by = machine.RightIs(filter.Refused, why.value)
-            trace = machine.traced(body, input, here)
+            trace = machine.traced(supply, body, input, here)
             assert all(
-                outcomeOf(machine.local(by, v))
+                outcomeOf(machine.local(supply, by, v))
                     == outcome(functions.binary(filter.Refused, v, why.value))
-                for v in found.values
+                for v in valuesIn(found)
             ):
                 toldGives(functions.binary(filter.Refused, v, why.value))
             throughIsEach(
-                trace, by, fn(v) = outcome(functions.binary(filter.Refused, v, why.value))
+                supply, trace, by, fn(v) = outcome(functions.binary(filter.Refused, v, why.value))
             )
-            assert machine.rest(shared, n, input, here) == machine.through(trace, by)
+            assert machine.rest(supply, shared, n, input, here)
+                == machine.through(supply, trace, by)
         elif wanted is Err:
-            assert machine.rest(shared, n, input, here) == machine.Failed(wanted.why)
+            assert machine.rest(supply, shared, n, input, here)
+                == machine.Failed(machine.Raised(wanted.why))
         elif wanted.value >= 1:
-            trace = machine.traced(body, input, here)
-            limitedGives(wanted.value, trace)
-            assert machine.rest(shared, n, input, here)
-                == machine.Step(machine.within(machine.Limited(wanted.value), trace))
+            trace = machine.traced(supply, body, input, here)
+            limitedGives(supply, wanted.value, trace)
+            assert machine.rest(supply, shared, n, input, here)
+                == machine.Step(machine.within(supply, machine.Limited(wanted.value), trace))
         else:
-            assert machine.rest(shared, n, input, here) == machine.Ended
-            assert found.values[:0] == []
-    throughIsEach(machine.traced(count, input, here), frame, fn(n) = limited(n, found))
+            assert machine.rest(supply, shared, n, input, here) == machine.Ended
+            assert cut(found, wanted.value) == Done
+    throughIsEach(
+        supply, machine.traced(supply, count, input, here), frame, fn(n) = limited(n, found)
+    )
 
-lemma gatheredGives(body: machine.Code, input: value.Value, here: machine.Here):
-    trace = machine.traced(body, input, here)
-    ensure outcomeOf(machine.traced(gathered(body), input, here)) == collected(outcomeOf(trace))
+lemma gatheredGives(
+    supply: machine.Supply, body: machine.Code, input: value.Value, here: machine.Here
+):
+    trace = machine.traced(supply, body, input, here)
+    ensure outcomeOf(machine.traced(supply, gathered(body), input, here))
+        == collected(outcomeOf(trace), [])
     parts = partsIn(body)
     if parts is Some:
         whole = machine.Listed(parts.value)
-        partsGive(body, input, here)
-        directGives(whole, input, here)
+        partsGive(supply, body, input, here, [], Done)
+        endedIsNothing(outcomeOf(trace))
+        directGives(supply, whole, input, here)
         assert gathered(body) == machine.Direct(whole)
+        list = machine.listedFirst(parts.value, len(parts.value), input, here.env)
+        if list is Ok:
+            assert [] + list.value == list.value
+            assert machine.direct(whole, input, here.env) == Ok(value.Array(list.value))
+        else:
+            assert machine.direct(whole, input, here.env) == Err(list.why)
     else:
-        gatheringGives([], trace)
-        kept = machine.within(machine.Gathering([]), trace)
-        assert machine.traced(gathered(body), input, here) == machine.Step(machine.Step(kept))
+        gatheringGives(supply, [], trace)
+        kept = machine.within(supply, machine.Gathering([]), trace)
+        assert machine.traced(supply, gathered(body), input, here)
+            == machine.Step(machine.Step(kept))
         assert outcomeOf(machine.Step(kept)) == outcomeOf(kept)
-        assert [] + outcomeOf(trace).values == outcomeOf(trace).values
 
-lemma partsGive(body: machine.Code, input: value.Value, here: machine.Here):
+lemma partsGive(
+    supply: machine.Supply,
+    body: machine.Code,
+    input: value.Value,
+    here: machine.Here,
+    before: List[value.Value],
+    more: Outcome
+):
     parts = partsIn(body)
     require parts is Some
-    found = outcomeOf(machine.traced(body, input, here))
+    found = outcomeOf(machine.traced(supply, body, input, here))
     list = machine.listedFirst(parts.value, len(parts.value), input, here.env)
-    ensure list is Ok implies found == Outcome(list.value, None)
-    ensure list is Err implies found.failure == Some(list.why)
+    ensure list is Ok
+        implies collected(followed(found, more), before) == collected(more, before + list.value)
+    ensure list is Err
+        implies collected(followed(found, more), before) == Failed(machine.Raised(list.why))
     decreases size(body)
     match body:
-        case machine.Direct(one):
-            directGives(one, input, here)
-            assert machine.listedFirst([one], 0, input, here.env) == Ok([])
+        case machine.Direct(expression):
+            directGives(supply, expression, input, here)
+            assert machine.listedFirst([expression], 0, input, here.env) == Ok([])
+            made = machine.direct(expression, input, here.env)
+            if made is Ok:
+                assert list == Ok([made.value])
+                assert followed(found, more) == Gives(made.value, more)
         case machine.Both(first, second):
-            partsGive(first.value, input, here)
-            partsGive(second.value, input, here)
             a = partsIn(first.value).value
             b = partsIn(second.value).value
+            one = machine.traced(supply, first.value, input, here)
+            other = machine.traced(supply, second.value, input, here)
             listedJoined(a, b, len(b), input, here.env)
-            one = machine.traced(first.value, input, here)
-            other = machine.traced(second.value, input, here)
+            left = machine.listedFirst(a, len(a), input, here.env)
             followedGives(one, other)
             assert found == outcomeOf(machine.followed(one, other))
+            followedIsAssociative(outcomeOf(one), outcomeOf(other), more)
+            partsGive(supply, first.value, input, here, before, followed(outcomeOf(other), more))
+            if left is Ok:
+                partsGive(supply, second.value, input, here, before + left.value, more)
+                right = machine.listedFirst(b, len(b), input, here.env)
+                if right is Ok:
+                    assert before + left.value + right.value == before + (left.value + right.value)
+        case machine.Nothing: assert before + [] == before
         case _: pass
 
 lemma listedJoined(
@@ -1354,57 +1589,74 @@ lemma listedAhead(
         listedAhead(a, b, n - 1, input, env)
         assert (a + b)[n - 1] == a[n - 1]
 
-lemma gatheringGives(items: List[value.Value], trace: machine.Trace):
-    found = outcomeOf(trace)
-    ensure outcomeOf(machine.within(machine.Gathering(items), trace))
-        == collected(Outcome(items + found.values, found.failure))
+lemma gatheringGives(supply: machine.Supply, items: List[value.Value], trace: machine.Trace):
+    ensure outcomeOf(machine.within(supply, machine.Gathering(items), trace))
+        == collected(outcomeOf(trace), items)
     decreases size(trace)
     match trace:
-        case machine.Step(rest): gatheringGives(items, rest)
-        case machine.Made(given, rest):
-            gatheringGives(items + [given], rest)
-            assert items + [given] + outcomeOf(rest).values == items + found.values
-        case _: assert items + [] == items
+        case machine.Step(rest) | machine.Told(_, rest): gatheringGives(supply, items, rest)
+        case machine.Made(given, rest): gatheringGives(supply, items + [given], rest)
+        case machine.Asked(_, answers): answersAreGathered(supply, items, answers)
+        case _: pass
 
-lemma membersGive(members: List[filter.Pair], n: int, input: value.Value, scope: Scope):
+lemma answersAreGathered(
+    supply: machine.Supply, items: List[value.Value], answers: machine.Answers
+):
+    ensure outcomesOf(machine.allWithin(supply, machine.Gathering(items), answers))
+        == eachCollected(outcomesOf(answers), items)
+    decreases size(answers)
+    match answers:
+        case machine.Always(answer): gatheringGives(supply, items, answer)
+        case machine.Once(answer, rest):
+            gatheringGives(supply, items, answer)
+            answersAreGathered(supply, items, rest)
+
+lemma membersGive(
+    supply: machine.Supply, members: List[filter.Pair], n: int, input: value.Value, scope: Scope
+):
     require 0 <= n <= len(members) and not scope.ofPlaces
     names = namesOf(scope.entries.value)
     known = knownOf(scope.entries.value)
     ensure outcomeOf(
-        machine.traced(codeOfMembers(members, n, names, known, scope.waits), input, hereOf(scope))
+        machine.traced(
+            supply, codeOfMembers(members, n, names, known, scope.waits), input, hereOf(scope)
+        )
     )
-        == built(members, n, input, scope)
-    decreases scope.calls, size(members), 3, n
+        == built(supply, members, n, input, scope)
+    decreases scope.calls, size(members), 3, n, 0, 0
     here = hereOf(scope)
     if n > 0:
         last = members[n - 1]
-        membersGive(members, n - 1, input, scope)
-        gives(last.key, input, scope)
-        gives(last.value, input, scope)
+        membersGive(supply, members, n - 1, input, scope)
+        gives(supply, last.key, input, scope)
+        gives(supply, last.value, input, scope)
         before = codeOfMembers(members, n - 1, names, known, scope.waits)
-        enlargedGives(before, codeIn(last.key, scope), codeIn(last.value, scope), input, here)
+        enlargedGives(
+            supply, before, codeIn(last.key, scope), codeIn(last.value, scope), input, here
+        )
     else:
-        directGives(machine.Fixed(value.Object([])), input, here)
+        directGives(supply, machine.Fixed(value.Object([])), input, here)
 
 lemma enlargedGives(
+    supply: machine.Supply,
     object: machine.Code,
     key: machine.Code,
     part: machine.Code,
     input: value.Value,
     here: machine.Here
 ):
-    objects = outcomeOf(machine.traced(object, input, here))
-    keys = outcomeOf(machine.traced(key, input, here))
-    parts = outcomeOf(machine.traced(part, input, here))
-    ensure outcomeOf(machine.traced(enlarged(object, key, part), input, here))
+    objects = outcomeOf(machine.traced(supply, object, input, here))
+    keys = outcomeOf(machine.traced(supply, key, input, here))
+    parts = outcomeOf(machine.traced(supply, part, input, here))
+    ensure outcomeOf(machine.traced(supply, enlarged(object, key, part), input, here))
         == extended(objects, keys, parts)
     if object is machine.Direct and key is machine.Direct and part is machine.Direct:
         whole = machine.Extended(object.expression, key.expression, part.expression)
         assert enlarged(object, key, part) == machine.Direct(whole)
-        directGives(whole, input, here)
-        directGives(object.expression, input, here)
-        directGives(key.expression, input, here)
-        directGives(part.expression, input, here)
+        directGives(supply, whole, input, here)
+        directGives(supply, object.expression, input, here)
+        directGives(supply, key.expression, input, here)
+        directGives(supply, part.expression, input, here)
         o = machine.direct(object.expression, input, here.env)
         k = machine.direct(key.expression, input, here.env)
         v = machine.direct(part.expression, input, here.env)
@@ -1424,29 +1676,33 @@ lemma enlargedGives(
         shared = Shared.new(machine.Extend(Shared.new(object), Shared.new(key), Shared.new(part)))
         assert enlarged(object, key, part) == shared.value
         assert all(
-            outcomeOf(machine.rest(shared, o, input, here))
+            outcomeOf(machine.rest(supply, shared, o, input, here))
                 == each(
                     keys,
                     fn(k) = each(parts, fn(given) = outcome(functions.withMember(o, k, given)))
                 )
-            for o in objects.values
+            for o in valuesIn(objects)
         ):
             assert all(
-                outcomeOf(machine.last(shared, o, k, input, here))
+                outcomeOf(machine.last(supply, shared, o, k, input, here))
                     == each(parts, fn(given) = outcome(functions.withMember(o, k, given)))
-                for k in keys.values
+                for k in valuesIn(keys)
             ):
                 frame = machine.MemberOf(o, k)
-                trace = machine.traced(part, input, here)
+                trace = machine.traced(supply, part, input, here)
                 assert all(
-                    outcomeOf(machine.local(frame, given))
+                    outcomeOf(machine.local(supply, frame, given))
                         == outcome(functions.withMember(o, k, given))
-                    for given in parts.values
+                    for given in valuesIn(parts)
                 ):
                     toldGives(functions.withMember(o, k, given))
-                throughIsEach(trace, frame, fn(given) = outcome(functions.withMember(o, k, given)))
-                assert machine.last(shared, o, k, input, here) == machine.through(trace, frame)
+                throughIsEach(
+                    supply, trace, frame, fn(given) = outcome(functions.withMember(o, k, given))
+                )
+                assert machine.last(supply, shared, o, k, input, here)
+                    == machine.through(supply, trace, frame)
             lastGives(
+                supply,
                 shared,
                 o,
                 key,
@@ -1455,6 +1711,7 @@ lemma enlargedGives(
                 here
             )
         restGives(
+            supply,
             shared,
             object,
             fn(o) = each(
@@ -1470,7 +1727,7 @@ lemma enlargedGives(
             )
         )
         assert extended(objects, keys, parts) == literal
-        assert outcomeOf(machine.traced(shared.value, input, here)) == literal
+        assert outcomeOf(machine.traced(supply, shared.value, input, here)) == literal
 
 lemma extendedOnce(
     object: Result[value.Value, value.Value],
@@ -1497,42 +1754,43 @@ lemma extendedOnce(
             if part is Ok:
                 eachOfOne(parts, fn(v) = outcome(functions.withMember(o, k, v)))
 
-lemma foldGives(program: filter.Filter, input: value.Value, scope: Scope):
+lemma foldGives(supply: machine.Supply, program: filter.Filter, input: value.Value, scope: Scope):
     require isFold(program)
-    ensure outcomeOf(machine.traced(codeIn(program, scope), input, hereOf(scope)))
-        == run(program, input, scope)
-    decreases scope.calls, size(program), 4, 0
+    ensure outcomeOf(machine.traced(supply, codeIn(program, scope), input, hereOf(scope)))
+        == run(supply, program, input, scope)
+    decreases scope.calls, size(program), 4, 0, 0, 0
     inner = deeper(scope)
     here = hereOf(scope)
     source = sourceOf(program)
     start = startOf(program)
     given = givenIn(input, scope.ofPlaces)
     alone = withPlaces(inner, false)
-    askedGives(source, input, scope)
-    gives(start, input, inner)
+    askedGives(supply, source, input, scope)
+    gives(supply, start, input, inner)
     code = Shared.new(codeIn(program, scope))
-    from = machine.traced(ofGiven(codeIn(source, alone), scope.ofPlaces), input, here)
-    found = run(source, given, alone)
-    states = run(start, input, inner)
+    from = machine.traced(supply, ofGiven(codeIn(source, alone), scope.ofPlaces), input, here)
+    found = run(supply, source, given, alone)
+    states = run(supply, start, input, inner)
     assert all(
-        outcomeOf(machine.local(machine.Rest(code, input, here), v))
-            == folded(program, found.values, found.failure, v, inner)
-        for v in states.values
+        outcomeOf(machine.local(supply, machine.Rest(code, input, here), v))
+            == folded(supply, program, found, v, inner)
+        for v in valuesIn(states)
     ):
-        foldBegins(program, v, input, scope)
-        foldedGives(program, v, inner, from)
+        foldBegins(supply, program, v, input, scope)
+        foldedGives(supply, program, v, inner, from)
     throughIsEach(
-        machine.traced(codeIn(start, inner), input, here),
+        supply,
+        machine.traced(supply, codeIn(start, inner), input, here),
         machine.Rest(code, input, here),
-        fn(state) = folded(program, found.values, found.failure, state, inner)
+        fn(state) = folded(supply, program, found, state, inner)
     )
-    foldBegins(program, input, input, scope)
+    foldBegins(supply, program, input, input, scope)
     assert givesPlaces(program)
     match program:
         case filter.Reduce(_, _, _, _): pass
         case _: assert program is filter.Foreach
-    assert run(program, input, scope)
-        == each(states, fn(state) = folded(program, found.values, found.failure, state, inner))
+    assert run(supply, program, input, scope)
+        == each(states, fn(state) = folded(supply, program, found, state, inner))
 
 fn sourceOf(program: filter.Filter) -> filter.Filter:
     ensure isFold(program) implies size(result) < size(program)
@@ -1546,22 +1804,30 @@ fn startOf(program: filter.Filter) -> filter.Filter:
         case filter.Reduce(_, _, start, _) | filter.Foreach(_, _, start, _, _): return start
         case _: return program
 
-lemma foldBegins(program: filter.Filter, state: value.Value, input: value.Value, scope: Scope):
+lemma foldBegins(
+    supply: machine.Supply,
+    program: filter.Filter,
+    state: value.Value,
+    input: value.Value,
+    scope: Scope
+):
     require isFold(program)
     inner = deeper(scope)
     here = hereOf(scope)
     code = Shared.new(codeIn(program, scope))
     frame = machine.Rest(code, input, here)
-    start = machine.traced(codeIn(startOf(program), inner), input, here)
+    start = machine.traced(supply, codeIn(startOf(program), inner), input, here)
     asked = ofGiven(codeIn(sourceOf(program), withPlaces(inner, false)), scope.ofPlaces)
-    from = machine.traced(asked, input, here)
-    ensure machine.traced(code.value, input, here) == machine.Step(machine.through(start, frame))
-    ensure outcomeOf(machine.local(frame, state))
-        == outcomeOf(machine.folded(foldedBy(program, inner), state, from))
+    from = machine.traced(supply, asked, input, here)
+    ensure machine.traced(supply, code.value, input, here)
+        == machine.Step(machine.through(supply, start, frame))
+    ensure outcomeOf(machine.local(supply, frame, state))
+        == outcomeOf(machine.folded(supply, foldedBy(program, inner), state, from))
     by = foldedBy(program, inner)
     foldIsCoded(program, scope)
     assert by.here == here
-    assert machine.rest(code, state, input, here) == machine.Step(machine.folded(by, state, from))
+    assert machine.rest(supply, code, state, input, here)
+        == machine.Step(machine.folded(supply, by, state, from))
 
 fn foldedBy(program: filter.Filter, scope: Scope) -> machine.Folded:
     known = knownOf(scope.entries.value)
@@ -1603,24 +1869,26 @@ lemma foldIsCoded(program: filter.Filter, scope: Scope):
             assert sourceOf(program) == source and startOf(program) == start
         case _: pass
 
-lemma foldedGives(program: filter.Filter, state: value.Value, scope: Scope, trace: machine.Trace):
+lemma foldedGives(
+    supply: machine.Supply,
+    program: filter.Filter,
+    state: value.Value,
+    scope: Scope,
+    trace: machine.Trace
+):
     require isFold(program)
-    found = outcomeOf(trace)
-    ensure outcomeOf(machine.folded(foldedBy(program, scope), state, trace))
-        == folded(program, found.values, found.failure, state, scope)
-    decreases scope.calls, size(program), 3, size(trace)
+    ensure outcomeOf(machine.folded(supply, foldedBy(program, scope), state, trace))
+        == folded(supply, program, outcomeOf(trace), state, scope)
+    decreases scope.calls, size(program), 3, size(trace), 0, 0
     match trace:
-        case machine.Step(rest): foldedGives(program, state, scope, rest)
-        case machine.Made(item, rest):
-            here = withItem(program, item, scope)
-            new = lastOf(run(updateOf(program), state, here).values)
-            itemGives(program, state, item, rest, scope)
-            foldedGives(program, new, scope, rest)
-            assert found.values == [item] + outcomeOf(rest).values
-            assert found.values[1:] == outcomeOf(rest).values
+        case machine.Step(rest) | machine.Told(_, rest):
+            foldedGives(supply, program, state, scope, rest)
+        case machine.Made(item, rest): itemGives(supply, program, state, item, rest, scope)
+        case machine.Asked(_, answers): foldedAnswers(supply, program, state, scope, answers)
         case _: pass
 
 lemma itemGives(
+    supply: machine.Supply,
     program: filter.Filter,
     state: value.Value,
     item: value.Value,
@@ -1630,32 +1898,33 @@ lemma itemGives(
     require isFold(program)
     here = withItem(program, item, scope)
     by = foldedBy(program, scope)
-    found = run(updateOf(program), state, here)
-    seen = each(found, fn(s) = shownOnce(program, s, here))
-    ensure outcomeOf(machine.folded(by, state, machine.Made(item, source)))
-        == followed(seen, outcomeOf(machine.folded(by, lastOf(found.values), source)))
-    decreases scope.calls, size(program), 2, 0
+    found = run(supply, updateOf(program), state, here)
+    ensure outcomeOf(machine.folded(supply, by, state, machine.Made(item, source)))
+        == updated(supply, program, found, value.Null, item, outcomeOf(source), scope)
+    decreases scope.calls, size(program), 3, size(source), 2, 0
     env = hereOf(here).env
     foldedIsInside(program, item, scope)
-    gives(updateOf(program), state, here)
-    itemOpens(by, state, item, source)
-    trace = machine.traced(by.round.update.value, state, hereOf(here))
+    gives(supply, updateOf(program), state, here)
+    itemOpens(supply, by, state, item, source)
+    trace = machine.traced(supply, by.round.update.value, state, hereOf(here))
     assert outcomeOf(trace) == found
     if by.round.update.value is machine.Direct:
         new = machine.direct(by.round.update.value.expression, state, env)
-        directGives(by.round.update.value.expression, state, hereOf(here))
+        directGives(supply, by.round.update.value.expression, state, hereOf(here))
         assert found == outcome(new)
         if new is Ok:
-            assert found == one(new.value) and lastOf(found.values) == new.value
-            eachOfOne(found, fn(s) = shownOnce(program, s, here))
-            shownGives(program, new.value, item, machine.folded(by, new.value, source), scope)
+            assert found == one(new.value)
+            more = machine.folded(supply, by, new.value, source)
+            foldedGives(supply, program, new.value, scope, source)
+            shownGives(supply, program, new.value, item, more, scope)
+            assert updated(supply, program, Done, new.value, item, outcomeOf(source), scope)
+                == folded(supply, program, outcomeOf(source), new.value, scope)
+            assert updated(supply, program, found, value.Null, item, outcomeOf(source), scope)
+                == followed(shownOnce(supply, program, new.value, here), outcomeOf(more))
         else:
-            assert found == Outcome([], Some(new.why))
-            eachOfNone(found, fn(s) = shownOnce(program, s, here))
+            assert found == Failed(machine.Raised(new.why))
     else:
-        updatedGives(program, item, source, value.Null, trace, scope)
-        if len(found.values) == 0:
-            assert lastOf(found.values) == value.Null
+        updatedGives(supply, program, item, source, value.Null, trace, scope)
 
 lemma foldedIsInside(program: filter.Filter, item: value.Value, scope: Scope):
     require isFold(program)
@@ -1673,27 +1942,36 @@ lemma foldedIsInside(program: filter.Filter, item: value.Value, scope: Scope):
             assert knownOf(here.entries.value) == knownOf(entries)
         case _: pass
 
-lemma itemOpens(by: machine.Folded, state: value.Value, item: value.Value, source: machine.Trace):
+lemma itemOpens(
+    supply: machine.Supply,
+    by: machine.Folded,
+    state: value.Value,
+    item: value.Value,
+    source: machine.Trace
+):
     here = machine.bound(by.here, item)
-    whole = outcomeOf(machine.folded(by, state, machine.Made(item, source)))
-    begun = machine.traced(by.round.update.value, state, here)
+    whole = outcomeOf(machine.folded(supply, by, state, machine.Made(item, source)))
+    begun = machine.traced(supply, by.round.update.value, state, here)
     ensure by.round.update.value is not machine.Direct
-        implies whole == outcomeOf(machine.updated(by, here.env, source, value.Null, begun))
+        implies whole == outcomeOf(machine.updated(supply, by, here.env, source, value.Null, begun))
     ensure by.round.update.value is machine.Direct
         implies (
             whole
-                    == Outcome(
-                        [],
-                        Some(machine.direct(by.round.update.value.expression, state, here.env).why)
+                    == Failed(
+                        machine.Raised(
+                            machine.direct(by.round.update.value.expression, state, here.env).why
+                        )
                     )
                 if machine.direct(by.round.update.value.expression, state, here.env) is Err
                 else whole
                     == outcomeOf(
                         machine.shown(
+                            supply,
                             by,
                             here.env,
                             machine.direct(by.round.update.value.expression, state, here.env).value,
                             machine.folded(
+                                supply,
                                 by,
                                 machine.direct(
                                     by.round.update.value.expression, state, here.env
@@ -1706,31 +1984,32 @@ lemma itemOpens(by: machine.Folded, state: value.Value, item: value.Value, sourc
     pass
 
 lemma shownGives(
-    program: filter.Filter, state: value.Value, item: value.Value, more: machine.Trace, scope: Scope
+    supply: machine.Supply,
+    program: filter.Filter,
+    state: value.Value,
+    item: value.Value,
+    more: machine.Trace,
+    scope: Scope
 ):
     require isFold(program)
     here = withItem(program, item, scope)
     by = foldedBy(program, scope)
-    ensure outcomeOf(machine.shown(by, hereOf(here).env, state, more))
-        == followed(shownOnce(program, state, here), outcomeOf(more))
-    decreases scope.calls, size(program), 0, 0
+    ensure outcomeOf(machine.shown(supply, by, hereOf(here).env, state, more))
+        == followed(shownOnce(supply, program, state, here), outcomeOf(more))
+    decreases scope.calls, size(program), 0, 0, 0, 0
     match program:
         case filter.Foreach(_, _, _, _, extract):
-            gives(extract, state, here)
+            gives(supply, extract, state, here)
             foldedIsInside(program, item, scope)
             assert by.round.extract.value.value == codeIn(extract, here)
             assert machine.Here(hereOf(here).env, by.here.calls) == hereOf(here)
-            trace = machine.traced(by.round.extract.value.value, state, hereOf(here))
+            trace = machine.traced(supply, by.round.extract.value.value, state, hereOf(here))
             followedGives(trace, machine.Step(more))
             assert outcomeOf(machine.Step(more)) == outcomeOf(more)
         case _: pass
 
-lemma eachOfNone(from: Outcome, step: fn(value.Value) -> Outcome):
-    require len(from.values) == 0
-    ensure each(from, step) == from
-    pass
-
 lemma updatedGives(
+    supply: machine.Supply,
     program: filter.Filter,
     item: value.Value,
     source: machine.Trace,
@@ -1742,56 +2021,93 @@ lemma updatedGives(
     here = withItem(program, item, scope)
     by = foldedBy(program, scope)
     env = hereOf(here).env
-    found = outcomeOf(trace)
-    seen = each(found, fn(s) = shownOnce(program, s, here))
-    state = last if len(found.values) == 0 else lastOf(found.values)
-    ensure outcomeOf(machine.updated(by, env, source, last, trace))
-        == followed(seen, outcomeOf(machine.folded(by, state, source)))
-    decreases scope.calls, size(program), 1, size(trace)
+    ensure outcomeOf(machine.updated(supply, by, env, source, last, trace))
+        == updated(supply, program, outcomeOf(trace), last, item, outcomeOf(source), scope)
+    decreases scope.calls, size(program), 3, size(source), 1, size(trace)
     match trace:
-        case machine.Step(rest): updatedGives(program, item, source, last, rest, scope)
+        case machine.Ended: foldedGives(supply, program, last, scope, source)
+        case machine.Step(rest) | machine.Told(_, rest):
+            updatedGives(supply, program, item, source, last, rest, scope)
         case machine.Made(given, rest):
-            updatedGives(program, item, source, given, rest, scope)
-            more = machine.updated(by, env, source, given, rest)
-            shownGives(program, given, item, more, scope)
-            after = outcomeOf(rest)
-            eachBeginsWith(given, after, fn(s) = shownOnce(program, s, here))
-            assert found.values == [given] + after.values
-            followedIsAssociative(
-                shownOnce(program, given, here),
-                each(after, fn(s) = shownOnce(program, s, here)),
-                outcomeOf(machine.folded(by, state, source))
-            )
+            updatedGives(supply, program, item, source, given, rest, scope)
+            more = machine.updated(supply, by, env, source, given, rest)
+            shownGives(supply, program, given, item, more, scope)
+        case machine.Asked(_, answers):
+            updatedAnswers(supply, program, item, source, last, answers, scope)
         case _: pass
 
-lemma pathsGive(body: filter.Filter, input: value.Value, scope: Scope):
+lemma updatedAnswers(
+    supply: machine.Supply,
+    program: filter.Filter,
+    item: value.Value,
+    source: machine.Trace,
+    last: value.Value,
+    answers: machine.Answers,
+    scope: Scope
+):
+    require isFold(program)
+    env = hereOf(withItem(program, item, scope)).env
+    by = foldedBy(program, scope)
+    ensure outcomesOf(machine.allUpdated(supply, by, env, source, last, answers))
+        == eachUpdated(supply, program, outcomesOf(answers), last, item, outcomeOf(source), scope)
+    decreases scope.calls, size(program), 3, size(source), 1, size(answers)
+    match answers:
+        case machine.Always(answer):
+            updatedGives(supply, program, item, source, last, answer, scope)
+        case machine.Once(answer, rest):
+            updatedGives(supply, program, item, source, last, answer, scope)
+            updatedAnswers(supply, program, item, source, last, rest, scope)
+
+lemma foldedAnswers(
+    supply: machine.Supply,
+    program: filter.Filter,
+    state: value.Value,
+    scope: Scope,
+    answers: machine.Answers
+):
+    require isFold(program)
+    ensure outcomesOf(machine.allFolded(supply, foldedBy(program, scope), state, answers))
+        == eachFolded(supply, program, outcomesOf(answers), state, scope)
+    decreases scope.calls, size(program), 3, size(answers), 0, 0
+    match answers:
+        case machine.Always(answer): foldedGives(supply, program, state, scope, answer)
+        case machine.Once(answer, rest):
+            foldedGives(supply, program, state, scope, answer)
+            foldedAnswers(supply, program, state, scope, rest)
+
+lemma pathsGive(supply: machine.Supply, body: filter.Filter, input: value.Value, scope: Scope):
     within = withPlaces(scope, true)
-    ensure outcomeOf(machine.traced(pathsBy(codeIn(body, within)), input, hereOf(scope)))
-        == paths(run(body, rootOf(input), within))
-    decreases scope.calls, size(body), 7, 0
+    ensure outcomeOf(machine.traced(supply, pathsBy(codeIn(body, within)), input, hereOf(scope)))
+        == paths(run(supply, body, rootOf(input), within))
+    decreases scope.calls, size(body), 7, 0, 0, 0
     here = hereOf(scope)
     places = codeIn(body, within)
-    gives(body, rootOf(input), within)
+    gives(supply, body, rootOf(input), within)
     first = machine.Changed(filter.ToPlace, machine.Same)
     frame = machine.PipeTo(Shared.new(places), here)
-    pipedGives(machine.Direct(first), places, input, here)
-    directGoesThrough(first, input, here, frame)
+    pipedGives(supply, machine.Direct(first), places, input, here)
+    directGoesThrough(supply, first, input, here, frame)
     assert machine.direct(first, input, here.env) == Ok(rootOf(input))
-    assert machine.local(frame, rootOf(input))
-        == machine.Step(machine.traced(places, rootOf(input), here))
-    changedGives(filter.PathTo, piped(machine.Direct(first), places), input, here)
+    assert machine.local(supply, frame, rootOf(input))
+        == machine.Step(machine.traced(supply, places, rootOf(input), here))
+    changedGives(supply, filter.PathTo, piped(machine.Direct(first), places), input, here)
 
 lemma modifiedGives(
-    target: machine.Code, change: machine.Code, isSure: bool, input: value.Value, here: machine.Here
+    supply: machine.Supply,
+    target: machine.Code,
+    change: machine.Code,
+    isSure: bool,
+    input: value.Value,
+    here: machine.Here
 ):
     by = machine.Changer(machine.Change(Shared.new(change), isSure), here)
-    trace = machine.traced(target, input, here)
-    ensure outcomeOf(machine.traced(modified(target, change, isSure), input, here))
-        == outcomeOf(machine.changing(by, input, [], trace))
+    trace = machine.traced(supply, target, input, here)
+    ensure outcomeOf(machine.traced(supply, modified(target, change, isSure), input, here))
+        == outcomeOf(machine.changing(supply, by, input, [], trace))
     if target is machine.Direct and change is machine.Direct:
         whole = machine.Modified(target.expression, change.expression)
         assert modified(target, change, isSure) == machine.Direct(whole)
-        directGives(whole, input, here)
+        directGives(supply, whole, input, here)
         path = machine.direct(target.expression, input, here.env)
         assert trace == machine.told(path)
         if path is Ok:
@@ -1801,22 +2117,23 @@ lemma modifiedGives(
             if new is Ok:
                 functions.nothingIsDeleted(new.value)
                 toldGives(functions.deletePaths(new.value, value.Array([])))
-                last = machine.changing(by, new.value, [], machine.Ended)
+                last = machine.changing(supply, by, new.value, [], machine.Ended)
                 assert outcomeOf(last) == one(new.value)
-                assert machine.changing(by, input, [], trace) == machine.Step(last)
+                assert machine.changing(supply, by, input, [], trace) == machine.Step(last)
             else:
-                assert machine.changing(by, input, [], trace)
-                    == machine.Step(machine.Failed(new.why))
+                assert machine.changing(supply, by, input, [], trace)
+                    == machine.Step(machine.Failed(machine.Raised(new.why)))
         else:
             assert machine.direct(whole, input, here.env) == Err(path.why)
     else:
         code = machine.Modify(Shared.new(target), machine.Change(Shared.new(change), isSure))
         assert modified(target, change, isSure) == code
-        made = machine.changing(by, input, [], trace)
-        assert machine.traced(code, input, here) == machine.Step(machine.Step(made))
+        made = machine.changing(supply, by, input, [], trace)
+        assert machine.traced(supply, code, input, here) == machine.Step(machine.Step(made))
         assert outcomeOf(machine.Step(made)) == outcomeOf(made)
 
 lemma changingGives(
+    supply: machine.Supply,
     change: filter.Filter,
     whole: value.Value,
     dropped: List[value.Value],
@@ -1825,52 +2142,24 @@ lemma changingGives(
 ):
     require not scope.ofPlaces
     by = changerOf(change, scope)
-    found = outcomeOf(trace)
-    ensure outcomeOf(machine.changing(by, whole, dropped, trace))
-        == changed(change, found.values, found.failure, whole, dropped, scope)
-    decreases scope.calls, size(change), 7, size(trace)
+    ensure outcomeOf(machine.changing(supply, by, whole, dropped, trace))
+        == changed(supply, change, outcomeOf(trace), whole, dropped, scope)
+    decreases scope.calls, size(change), 7, size(trace), 0, 0
     match trace:
         case machine.Ended: toldGives(functions.deletePaths(whole, value.Array(dropped)))
-        case machine.Failed(_): pass
-        case machine.Step(rest): changingGives(change, whole, dropped, rest, scope)
-        case machine.Made(path, rest):
-            assert found.values == [path] + outcomeOf(rest).values
-            assert found.values[1:] == outcomeOf(rest).values
-            assert found.values[0] == path
-            part = functions.getPath(whole, path)
-            if part is Err:
-                noPartGives(by, whole, dropped, path, rest)
-            else:
-                new = run(change, part.value, scope)
-                gives(change, part.value, scope)
-                pathGives(change, whole, dropped, path, rest, scope)
-                if len(new.values) > 0:
-                    made = functions.setPath(whole, path, new.values[0])
-                    if made is Ok:
-                        changingGives(change, made.value, dropped, rest, scope)
-                elif new.failure is None:
-                    changingGives(change, whole, dropped + [path], rest, scope)
+        case machine.Step(rest) | machine.Told(_, rest):
+            changingGives(supply, change, whole, dropped, rest, scope)
+        case machine.Made(path, rest): pathGives(supply, change, whole, dropped, path, rest, scope)
+        case machine.Asked(_, answers):
+            changingAnswers(supply, change, whole, dropped, answers, scope)
+        case _: pass
 
 fn changerOf(change: filter.Filter, scope: Scope) -> machine.Changer:
     code = Shared.new(codeIn(change, scope))
     return machine.Changer(machine.Change(code, givesOne(change)), hereOf(scope))
 
-lemma noPartGives(
-    by: machine.Changer,
-    whole: value.Value,
-    dropped: List[value.Value],
-    path: value.Value,
-    source: machine.Trace
-):
-    part = functions.getPath(whole, path)
-    require part is Err
-    ensure outcomeOf(machine.changing(by, whole, dropped, machine.Made(path, source)))
-        == outcome(part)
-    if by.change.code.value is machine.Direct:
-        assert machine.changed(whole, path, by.change.code.value.expression, by.here.env)
-            == Err(part.why)
-
 lemma pathGives(
+    supply: machine.Supply,
     change: filter.Filter,
     whole: value.Value,
     dropped: List[value.Value],
@@ -1880,160 +2169,272 @@ lemma pathGives(
 ):
     require not scope.ofPlaces
     by = changerOf(change, scope)
+    paths = outcomeOf(source)
+    ensure outcomeOf(machine.changing(supply, by, whole, dropped, machine.Made(path, source)))
+        == changed(supply, change, Gives(path, paths), whole, dropped, scope)
+    decreases scope.calls, size(change), 7, size(source), 2, 0
     here = hereOf(scope)
     part = functions.getPath(whole, path)
-    require part is Ok
-    begun = machine.traced(by.change.code.value, part.value, here)
-    new = outcomeOf(begun)
-    require new == run(change, part.value, scope)
-    result = outcomeOf(machine.changing(by, whole, dropped, machine.Made(path, source)))
-    ensure len(new.values) == 0 and new.failure is Some implies result == new
-    ensure len(new.values) == 0 and new.failure is None
-        implies result == outcomeOf(machine.changing(by, whole, dropped + [path], source))
-    ensure len(new.values) > 0
-        implies result
-            == (
-                outcomeOf(
-                    machine.changing(
-                        by, functions.setPath(whole, path, new.values[0]).value, dropped, source
-                    )
-                )
-                    if functions.setPath(whole, path, new.values[0]) is Ok
-                    else outcome(functions.setPath(whole, path, new.values[0]))
-            )
-    if givesOne(change):
-        givesSomething(change, part.value, scope)
-    if by.change.code.value is machine.Direct:
-        expression = by.change.code.value.expression
-        found = machine.direct(expression, part.value, here.env)
-        directGives(expression, part.value, here)
-        assert new == outcome(found)
-        made = machine.changed(whole, path, expression, here.env)
-        if found is Ok:
-            assert made == functions.setPath(whole, path, found.value)
-        else:
-            assert made == Err(found.why)
+    if part is Err:
+        if by.change.code.value is machine.Direct:
+            assert machine.changed(whole, path, by.change.code.value.expression, by.here.env)
+                == Err(part.why)
     else:
-        replacingGives(by, whole, dropped, path, source, begun)
+        new = run(supply, change, part.value, scope)
+        gives(supply, change, part.value, scope)
+        begun = machine.traced(supply, by.change.code.value, part.value, here)
+        assert outcomeOf(begun) == new
+        assert changed(supply, change, Gives(path, paths), whole, dropped, scope)
+            == replaced(supply, change, new, path, paths, whole, dropped, scope)
+        if givesOne(change):
+            givesSomething(supply, change, part.value, scope)
+        if by.change.code.value is machine.Direct:
+            expression = by.change.code.value.expression
+            found = machine.direct(expression, part.value, here.env)
+            directGives(supply, expression, part.value, here)
+            assert new == outcome(found)
+            made = machine.changed(whole, path, expression, here.env)
+            if found is Ok:
+                assert made == functions.setPath(whole, path, found.value)
+                if made is Ok:
+                    changingGives(supply, change, made.value, dropped, source, scope)
+            else:
+                assert made == Err(found.why)
+        else:
+            replacingGives(supply, change, whole, dropped, path, source, begun, scope)
 
-lemma givesSomething(program: filter.Filter, input: value.Value, scope: Scope):
+lemma givesSomething(
+    supply: machine.Supply, program: filter.Filter, input: value.Value, scope: Scope
+):
     require givesOne(program) and not scope.ofPlaces
-    ensure isSomething(run(program, input, scope))
+    ensure isSomething(run(supply, program, input, scope))
     decreases size(program), 1
     inner = deeper(scope)
     assert withPlaces(inner, false) == inner
     match program:
         case filter.Unary(function, from):
-            givesSomething(from, input, inner)
-            eachGives(run(from, input, inner), fn(v) = outcome(functions.unary(function, v)))
+            givesSomething(supply, from, input, inner)
+            found = run(supply, from, input, inner)
+            assert all(isSomething(outcome(functions.unary(function, v))) for v in valuesIn(found)):
+                outcomeIsSomething(functions.unary(function, v))
+            eachGives(found, fn(v) = outcome(functions.unary(function, v)))
         case filter.Binary(function, left, right):
-            givesSomething(left, input, inner)
-            givesSomething(right, input, inner)
-            pairsGive(function, run(left, input, inner), run(right, input, inner))
+            givesSomething(supply, left, input, inner)
+            givesSomething(supply, right, input, inner)
+            pairsGive(function, run(supply, left, input, inner), run(supply, right, input, inner))
         case filter.Pipe(first, second):
-            givesSomething(first, input, inner)
+            givesSomething(supply, first, input, inner)
             assert all(
-                isSomething(run(second, v, after(first, scope)))
-                for v in run(first, input, inner).values
+                isSomething(run(supply, second, v, after(first, scope)))
+                for v in valuesIn(run(supply, first, input, inner))
             ):
-                givesSomething(second, v, after(first, scope))
-            eachGives(run(first, input, inner), fn(v) = run(second, v, after(first, scope)))
-        case filter.Bind(source, name, body):
-            givesSomething(source, input, inner)
-            assert all(
-                isSomething(run(body, input, withValue(after(source, scope), name, v)))
-                for v in run(source, input, inner).values
-            ):
-                givesSomething(body, input, withValue(after(source, scope), name, v))
+                givesSomething(supply, second, v, after(first, scope))
             eachGives(
-                run(source, input, inner),
-                fn(v) = run(body, input, withValue(after(source, scope), name, v))
+                run(supply, first, input, inner),
+                fn(v) = run(supply, second, v, after(first, scope))
+            )
+        case filter.Bind(source, name, body):
+            givesSomething(supply, source, input, inner)
+            assert all(
+                isSomething(run(supply, body, input, withValue(after(source, scope), name, v)))
+                for v in valuesIn(run(supply, source, input, inner))
+            ):
+                givesSomething(supply, body, input, withValue(after(source, scope), name, v))
+            eachGives(
+                run(supply, source, input, inner),
+                fn(v) = run(supply, body, input, withValue(after(source, scope), name, v))
             )
         case filter.If(condition, then, otherwise):
-            givesSomething(condition, input, inner)
-            givesSomething(then, input, after(condition, scope))
-            givesSomething(otherwise, input, after(condition, scope))
+            givesSomething(supply, condition, input, inner)
+            givesSomething(supply, then, input, after(condition, scope))
+            givesSomething(supply, otherwise, input, after(condition, scope))
+            later = after(condition, scope)
+            assert all(
+                isSomething(run(supply, then if functions.isTrue(v) else otherwise, input, later))
+                for v in valuesIn(run(supply, condition, input, inner))
+            ):
+                if functions.isTrue(v):
+                    assert isSomething(run(supply, then, input, later))
+                else:
+                    assert isSomething(run(supply, otherwise, input, later))
             eachGives(
-                run(condition, input, inner),
+                run(supply, condition, input, inner),
                 fn(v) = run(
-                    then if functions.isTrue(v) else otherwise, input, after(condition, scope)
+                    supply,
+                    then if functions.isTrue(v) else otherwise,
+                    input,
+                    after(condition, scope)
                 )
             )
         case filter.And(left, right):
-            givesSomething(left, input, inner)
-            givesSomething(right, input, inner)
-            truthsAreMany(run(right, input, inner))
+            givesSomething(supply, left, input, inner)
+            givesSomething(supply, right, input, inner)
+            truthsAreMany(run(supply, right, input, inner))
             eachGives(
-                run(left, input, inner),
-                fn(v) = truths(run(right, input, inner))
+                run(supply, left, input, inner),
+                fn(v) = truths(run(supply, right, input, inner))
                     if functions.isTrue(v)
                     else one(value.Bool(false))
             )
         case filter.Or(left, right):
-            givesSomething(left, input, inner)
-            givesSomething(right, input, inner)
-            truthsAreMany(run(right, input, inner))
+            givesSomething(supply, left, input, inner)
+            givesSomething(supply, right, input, inner)
+            truthsAreMany(run(supply, right, input, inner))
             eachGives(
-                run(left, input, inner),
+                run(supply, left, input, inner),
                 fn(v) = one(value.Bool(true))
                     if functions.isTrue(v)
-                    else truths(run(right, input, inner))
+                    else truths(run(supply, right, input, inner))
             )
-        case filter.Alternative(_, right): givesSomething(right, input, scope)
+        case filter.Alternative(left, right):
+            givesSomething(supply, right, input, scope)
+            after = run(supply, right, input, scope)
+            preferringGives(run(supply, left, input, inner), after, false, false)
+        case filter.Collect(body): collectedGives(run(supply, body, input, inner), [])
         case filter.SetPath(path, new):
-            givesSomething(path, input, inner)
-            givesSomething(new, input, inner)
-            triplesGive(filter.Replace, one(input), run(new, input, inner), run(path, input, inner))
-        case filter.Define(name, parameters, body, rest):
-            givesSomething(rest, input, withFunction(scope, name, parameters, body))
-        case filter.Reduce(source, _, start, _):
-            givesSomething(start, input, inner)
-            found = run(source, input, inner)
-            assert all(
-                isSomething(folded(program, found.values, found.failure, v, inner))
-                for v in run(start, input, inner).values
-            ):
-                foldedGivesOne(program, found.values, found.failure, v, inner)
-            eachGives(
-                run(start, input, inner),
-                fn(state) = folded(program, found.values, found.failure, state, inner)
+            givesSomething(supply, path, input, inner)
+            givesSomething(supply, new, input, inner)
+            triplesGive(
+                filter.Replace,
+                one(input),
+                run(supply, new, input, inner),
+                run(supply, path, input, inner)
             )
-        case filter.Build(members): builtGives(members, len(members), input, inner)
+        case filter.Define(name, parameters, body, rest):
+            givesSomething(supply, rest, input, withFunction(scope, name, parameters, body))
+        case filter.Reduce(source, _, start, _):
+            givesSomething(supply, start, input, inner)
+            found = run(supply, source, input, inner)
+            assert all(
+                isSomething(folded(supply, program, found, v, inner))
+                for v in valuesIn(run(supply, start, input, inner))
+            ):
+                foldedGivesOne(supply, program, found, v, inner)
+            eachGives(
+                run(supply, start, input, inner),
+                fn(state) = folded(supply, program, found, state, inner)
+            )
+        case filter.Build(members): builtGives(supply, members, len(members), input, inner)
         case filter.Update(target, change):
-            found = paths(run(target, rootOf(input), withPlaces(inner, true)))
-            changedGivesOne(change, found.values, found.failure, input, [], inner)
+            found = paths(run(supply, target, rootOf(input), withPlaces(inner, true)))
+            changedGivesOne(supply, change, found, input, [], inner)
         case _: pass
 
 fn isSomething(found: Outcome) -> bool:
-    return found.failure is Some or len(found.values) > 0
+    decreases size(found)
+    match found:
+        case Done: return false
+        case Failed(_) | Gives(_, _): return true
+        case Asks(_, answers): return areSomething(answers)
+        case Tells(_, rest): return isSomething(rest)
+
+fn areSomething(answers: Answers) -> bool:
+    decreases size(answers)
+    match answers:
+        case Always(answer): return isSomething(answer)
+        case Once(answer, rest): return isSomething(answer) and areSomething(rest)
+
+lemma outcomeIsSomething(found: Result[value.Value, value.Value]):
+    ensure isSomething(outcome(found))
+    pass
 
 lemma eachGives(from: Outcome, step: fn(value.Value) -> Outcome):
     require isSomething(from)
-    require all(isSomething(step(given)) for given in from.values)
+    require all(isSomething(step(given)) for given in valuesIn(from))
     ensure isSomething(each(from, step))
-    if len(from.values) > 0:
-        eachFirstGives(from.values, len(from.values), step)
+    decreases size(from)
+    match from:
+        case Gives(given, rest):
+            assert valuesIn(from) == [given] + valuesIn(rest)
+            followedIsSomething(step(given), each(rest, step))
+        case Tells(_, rest): eachGives(rest, step)
+        case Asks(_, answers): eachAnswerGives(answers, step)
+        case _: pass
 
-lemma eachFirstGives(values: List[value.Value], n: int, step: fn(value.Value) -> Outcome):
-    require 0 < n <= len(values)
-    require all(isSomething(step(given)) for given in values)
-    ensure isSomething(eachFirst(values, n, step))
-    decreases n
-    pass
+lemma followedIsSomething(first: Outcome, second: Outcome):
+    require isSomething(first)
+    ensure isSomething(followed(first, second))
+    decreases size(first)
+    match first:
+        case Tells(_, rest): followedIsSomething(rest, second)
+        case Asks(_, answers): followedAreSomething(answers, second)
+        case _: pass
+
+lemma followedAreSomething(answers: Answers, second: Outcome):
+    require areSomething(answers)
+    ensure areSomething(eachFollowed(answers, second))
+    decreases size(answers)
+    match answers:
+        case Always(answer): followedIsSomething(answer, second)
+        case Once(answer, rest):
+            followedIsSomething(answer, second)
+            followedAreSomething(rest, second)
+
+lemma eachAnswerGives(answers: Answers, step: fn(value.Value) -> Outcome):
+    require areSomething(answers)
+    require all(isSomething(step(given)) for given in valuesInAnswers(answers))
+    ensure areSomething(eachAnswer(answers, step))
+    decreases size(answers)
+    match answers:
+        case Always(answer): eachGives(answer, step)
+        case Once(answer, rest):
+            assert valuesInAnswers(answers) == valuesIn(answer) + valuesInAnswers(rest)
+            eachGives(answer, step)
+            eachAnswerGives(rest, step)
 
 lemma pairsGive(function: filter.Binary, lefts: Outcome, rights: Outcome):
     require isSomething(lefts) and isSomething(rights)
     ensure isSomething(pairs(function, lefts, rights))
     assert all(
         isSomething(each(lefts, fn(a) = outcome(functions.binary(function, a, b))))
-        for b in rights.values
+        for b in valuesIn(rights)
     ):
+        assert all(isSomething(outcome(functions.binary(function, a, b))) for a in valuesIn(lefts)):
+            outcomeIsSomething(functions.binary(function, a, b))
         eachGives(lefts, fn(a) = outcome(functions.binary(function, a, b)))
     eachGives(rights, fn(b) = each(lefts, fn(a) = outcome(functions.binary(function, a, b))))
 
 lemma truthsAreMany(found: Outcome):
-    ensure isSomething(truths(found)) == isSomething(found)
-    pass
+    require isSomething(found)
+    ensure isSomething(truths(found))
+    eachGives(found, fn(v) = one(value.Bool(functions.isTrue(v))))
+
+lemma preferringGives(found: Outcome, right: Outcome, ofPlaces: bool, hasFound: bool):
+    require isSomething(right) and not hasFound
+    ensure isSomething(preferring(found, right, ofPlaces, hasFound))
+    decreases size(found)
+    match found:
+        case Gives(_, rest) | Tells(_, rest): preferringGives(rest, right, ofPlaces, hasFound)
+        case Asks(_, answers): eachPreferringGives(answers, right, ofPlaces, hasFound)
+        case _: pass
+
+lemma eachPreferringGives(answers: Answers, right: Outcome, ofPlaces: bool, hasFound: bool):
+    require isSomething(right) and not hasFound
+    ensure areSomething(eachPreferring(answers, right, ofPlaces, hasFound))
+    decreases size(answers)
+    match answers:
+        case Always(answer): preferringGives(answer, right, ofPlaces, hasFound)
+        case Once(answer, rest):
+            preferringGives(answer, right, ofPlaces, hasFound)
+            eachPreferringGives(rest, right, ofPlaces, hasFound)
+
+lemma collectedGives(found: Outcome, before: List[value.Value]):
+    ensure isSomething(collected(found, before))
+    decreases size(found)
+    match found:
+        case Gives(given, rest): collectedGives(rest, before + [given])
+        case Tells(_, rest): collectedGives(rest, before)
+        case Asks(_, answers): eachCollectedGives(answers, before)
+        case _: pass
+
+lemma eachCollectedGives(answers: Answers, before: List[value.Value]):
+    ensure areSomething(eachCollected(answers, before))
+    decreases size(answers)
+    match answers:
+        case Always(answer): collectedGives(answer, before)
+        case Once(answer, rest):
+            collectedGives(answer, before)
+            eachCollectedGives(rest, before)
 
 lemma triplesGive(function: filter.Ternary, froms: Outcome, firsts: Outcome, seconds: Outcome):
     require isSomething(froms) and isSomething(firsts) and isSomething(seconds)
@@ -2044,12 +2445,16 @@ lemma triplesGive(function: filter.Ternary, froms: Outcome, firsts: Outcome, sec
                 seconds, fn(b) = each(froms, fn(v) = outcome(functions.ternary(function, v, a, b)))
             )
         )
-        for a in firsts.values
+        for a in valuesIn(firsts)
     ):
         assert all(
             isSomething(each(froms, fn(v) = outcome(functions.ternary(function, v, a, b))))
-            for b in seconds.values
+            for b in valuesIn(seconds)
         ):
+            assert all(
+                isSomething(outcome(functions.ternary(function, v, a, b))) for v in valuesIn(froms)
+            ):
+                outcomeIsSomething(functions.ternary(function, v, a, b))
             eachGives(froms, fn(v) = outcome(functions.ternary(function, v, a, b)))
         eachGives(
             seconds, fn(b) = each(froms, fn(v) = outcome(functions.ternary(function, v, a, b)))
@@ -2062,31 +2467,93 @@ lemma triplesGive(function: filter.Ternary, froms: Outcome, firsts: Outcome, sec
     )
 
 lemma foldedGivesOne(
+    supply: machine.Supply,
     program: filter.Filter,
-    items: List[value.Value],
-    failure: Option[value.Value],
+    source: Outcome,
     state: value.Value,
     scope: Scope
 ):
     require program is filter.Reduce
-    ensure isSomething(folded(program, items, failure, state, scope))
-    decreases len(items)
-    if len(items) > 0:
-        found = run(updateOf(program), state, withItem(program, items[0], scope))
-        foldedGivesOne(program, items[1:], failure, lastOf(found.values), scope)
+    ensure isSomething(folded(supply, program, source, state, scope))
+    decreases size(source), 0, 0
+    match source:
+        case Gives(item, rest):
+            found = run(supply, updateOf(program), state, withItem(program, item, scope))
+            updatedGivesOne(supply, program, found, value.Null, item, rest, scope)
+        case Tells(_, rest): foldedGivesOne(supply, program, rest, state, scope)
+        case Asks(_, answers): eachFoldedGivesOne(supply, program, answers, state, scope)
+        case _: pass
 
-lemma builtGives(members: List[filter.Pair], n: int, input: value.Value, scope: Scope):
+lemma updatedGivesOne(
+    supply: machine.Supply,
+    program: filter.Filter,
+    states: Outcome,
+    last: value.Value,
+    item: value.Value,
+    source: Outcome,
+    scope: Scope
+):
+    require program is filter.Reduce
+    ensure isSomething(updated(supply, program, states, last, item, source, scope))
+    decreases size(source), 1, size(states)
+    match states:
+        case Done: foldedGivesOne(supply, program, source, last, scope)
+        case Gives(state, rest):
+            updatedGivesOne(supply, program, rest, state, item, source, scope)
+            assert shownOnce(supply, program, state, withItem(program, item, scope)) == Done
+        case Tells(_, rest): updatedGivesOne(supply, program, rest, last, item, source, scope)
+        case Asks(_, answers):
+            eachUpdatedGivesOne(supply, program, answers, last, item, source, scope)
+        case _: pass
+
+lemma eachUpdatedGivesOne(
+    supply: machine.Supply,
+    program: filter.Filter,
+    answers: Answers,
+    last: value.Value,
+    item: value.Value,
+    source: Outcome,
+    scope: Scope
+):
+    require program is filter.Reduce
+    ensure areSomething(eachUpdated(supply, program, answers, last, item, source, scope))
+    decreases size(source), 1, size(answers)
+    match answers:
+        case Always(answer): updatedGivesOne(supply, program, answer, last, item, source, scope)
+        case Once(answer, rest):
+            updatedGivesOne(supply, program, answer, last, item, source, scope)
+            eachUpdatedGivesOne(supply, program, rest, last, item, source, scope)
+
+lemma eachFoldedGivesOne(
+    supply: machine.Supply,
+    program: filter.Filter,
+    answers: Answers,
+    state: value.Value,
+    scope: Scope
+):
+    require program is filter.Reduce
+    ensure areSomething(eachFolded(supply, program, answers, state, scope))
+    decreases size(answers), 0, 0
+    match answers:
+        case Always(answer): foldedGivesOne(supply, program, answer, state, scope)
+        case Once(answer, rest):
+            foldedGivesOne(supply, program, answer, state, scope)
+            eachFoldedGivesOne(supply, program, rest, state, scope)
+
+lemma builtGives(
+    supply: machine.Supply, members: List[filter.Pair], n: int, input: value.Value, scope: Scope
+):
     require 0 <= n <= len(members) and not scope.ofPlaces
     require all(givesOne(m.key) and givesOne(m.value) for m in members)
-    ensure isSomething(built(members, n, input, scope))
+    ensure isSomething(built(supply, members, n, input, scope))
     decreases size(members), n
     if n > 0:
-        objects = built(members, n - 1, input, scope)
-        keys = run(members[n - 1].key, input, scope)
-        parts = run(members[n - 1].value, input, scope)
-        builtGives(members, n - 1, input, scope)
-        givesSomething(members[n - 1].key, input, scope)
-        givesSomething(members[n - 1].value, input, scope)
+        objects = built(supply, members, n - 1, input, scope)
+        keys = run(supply, members[n - 1].key, input, scope)
+        parts = run(supply, members[n - 1].value, input, scope)
+        builtGives(supply, members, n - 1, input, scope)
+        givesSomething(supply, members[n - 1].key, input, scope)
+        givesSomething(supply, members[n - 1].value, input, scope)
         extendedGives(objects, keys, parts)
 
 lemma extendedGives(objects: Outcome, keys: Outcome, parts: Outcome):
@@ -2096,12 +2563,16 @@ lemma extendedGives(objects: Outcome, keys: Outcome, parts: Outcome):
         isSomething(
             each(keys, fn(k) = each(parts, fn(given) = outcome(functions.withMember(o, k, given))))
         )
-        for o in objects.values
+        for o in valuesIn(objects)
     ):
         assert all(
             isSomething(each(parts, fn(given) = outcome(functions.withMember(o, k, given))))
-            for k in keys.values
+            for k in valuesIn(keys)
         ):
+            assert all(
+                isSomething(outcome(functions.withMember(o, k, given))) for given in valuesIn(parts)
+            ):
+                outcomeIsSomething(functions.withMember(o, k, given))
             eachGives(parts, fn(given) = outcome(functions.withMember(o, k, given)))
         eachGives(keys, fn(k) = each(parts, fn(given) = outcome(functions.withMember(o, k, given))))
     eachGives(
@@ -2112,60 +2583,161 @@ lemma extendedGives(objects: Outcome, keys: Outcome, parts: Outcome):
     )
 
 lemma changedGivesOne(
+    supply: machine.Supply,
     change: filter.Filter,
-    paths: List[value.Value],
-    failure: Option[value.Value],
+    paths: Outcome,
     whole: value.Value,
     dropped: List[value.Value],
     scope: Scope
 ):
-    ensure isSomething(changed(change, paths, failure, whole, dropped, scope))
-    decreases len(paths)
-    if len(paths) > 0:
-        part = functions.getPath(whole, paths[0])
-        if part is Ok:
-            new = run(change, part.value, scope)
-            if len(new.values) == 0:
-                more = dropped + [paths[0]]
-                changedGivesOne(change, paths[1:], failure, whole, more, scope)
-            else:
-                made = functions.setPath(whole, paths[0], new.values[0])
-                if made is Ok:
-                    changedGivesOne(change, paths[1:], failure, made.value, dropped, scope)
+    ensure isSomething(changed(supply, change, paths, whole, dropped, scope))
+    decreases size(paths), 0, 0
+    match paths:
+        case Gives(path, rest):
+            part = functions.getPath(whole, path)
+            if part is Ok:
+                news = run(supply, change, part.value, scope)
+                replacedGivesOne(supply, change, news, path, rest, whole, dropped, scope)
+        case Tells(_, rest): changedGivesOne(supply, change, rest, whole, dropped, scope)
+        case Asks(_, answers): eachChangedGivesOne(supply, change, answers, whole, dropped, scope)
+        case _: pass
+
+lemma replacedGivesOne(
+    supply: machine.Supply,
+    change: filter.Filter,
+    news: Outcome,
+    path: value.Value,
+    paths: Outcome,
+    whole: value.Value,
+    dropped: List[value.Value],
+    scope: Scope
+):
+    ensure isSomething(replaced(supply, change, news, path, paths, whole, dropped, scope))
+    decreases size(paths), 1, size(news)
+    match news:
+        case Done: changedGivesOne(supply, change, paths, whole, dropped + [path], scope)
+        case Gives(new, _):
+            made = functions.setPath(whole, path, new)
+            if made is Ok:
+                changedGivesOne(supply, change, paths, made.value, dropped, scope)
+        case Tells(_, rest):
+            replacedGivesOne(supply, change, rest, path, paths, whole, dropped, scope)
+        case Asks(_, answers):
+            eachReplacedGivesOne(supply, change, answers, path, paths, whole, dropped, scope)
+        case _: pass
+
+lemma eachReplacedGivesOne(
+    supply: machine.Supply,
+    change: filter.Filter,
+    answers: Answers,
+    path: value.Value,
+    paths: Outcome,
+    whole: value.Value,
+    dropped: List[value.Value],
+    scope: Scope
+):
+    ensure areSomething(eachReplaced(supply, change, answers, path, paths, whole, dropped, scope))
+    decreases size(paths), 1, size(answers)
+    match answers:
+        case Always(answer):
+            replacedGivesOne(supply, change, answer, path, paths, whole, dropped, scope)
+        case Once(answer, rest):
+            replacedGivesOne(supply, change, answer, path, paths, whole, dropped, scope)
+            eachReplacedGivesOne(supply, change, rest, path, paths, whole, dropped, scope)
+
+lemma eachChangedGivesOne(
+    supply: machine.Supply,
+    change: filter.Filter,
+    answers: Answers,
+    whole: value.Value,
+    dropped: List[value.Value],
+    scope: Scope
+):
+    ensure areSomething(eachChanged(supply, change, answers, whole, dropped, scope))
+    decreases size(answers), 0, 0
+    match answers:
+        case Always(answer): changedGivesOne(supply, change, answer, whole, dropped, scope)
+        case Once(answer, rest):
+            changedGivesOne(supply, change, answer, whole, dropped, scope)
+            eachChangedGivesOne(supply, change, rest, whole, dropped, scope)
 
 lemma replacingGives(
-    by: machine.Changer,
+    supply: machine.Supply,
+    change: filter.Filter,
     whole: value.Value,
     dropped: List[value.Value],
     path: value.Value,
     source: machine.Trace,
-    trace: machine.Trace
+    trace: machine.Trace,
+    scope: Scope
 ):
-    new = outcomeOf(trace)
-    result = outcomeOf(machine.replacing(by, whole, dropped, path, source, trace))
-    ensure len(new.values) == 0 and new.failure is Some implies result == new
-    ensure len(new.values) == 0 and new.failure is None and not by.change.givesOne
-        implies result == outcomeOf(machine.changing(by, whole, dropped + [path], source))
-    ensure len(new.values) > 0
-        implies result
-            == (
-                outcomeOf(
-                    machine.changing(
-                        by, functions.setPath(whole, path, new.values[0]).value, dropped, source
-                    )
-                )
-                    if functions.setPath(whole, path, new.values[0]) is Ok
-                    else outcome(functions.setPath(whole, path, new.values[0]))
-            )
-    decreases size(trace)
+    require not scope.ofPlaces
+    require givesOne(change) implies isSomething(outcomeOf(trace))
+    by = changerOf(change, scope)
+    ensure outcomeOf(machine.replacing(supply, by, whole, dropped, path, source, trace))
+        == replaced(
+            supply, change, outcomeOf(trace), path, outcomeOf(source), whole, dropped, scope
+        )
+    decreases scope.calls, size(change), 7, size(source), 1, size(trace)
     match trace:
-        case machine.Step(rest): replacingGives(by, whole, dropped, path, source, rest)
-        case machine.Made(given, rest):
-            assert new.values == [given] + outcomeOf(rest).values
-            assert new.values[0] == given
+        case machine.Ended:
+            changingGives(supply, change, whole, dropped + [path], source, scope)
+        case machine.Step(rest) | machine.Told(_, rest):
+            replacingGives(supply, change, whole, dropped, path, source, rest, scope)
+        case machine.Made(new, _):
+            made = functions.setPath(whole, path, new)
+            if made is Ok:
+                changingGives(supply, change, made.value, dropped, source, scope)
+        case machine.Asked(_, answers):
+            replacingAnswers(supply, change, whole, dropped, path, source, answers, scope)
         case _: pass
 
+lemma replacingAnswers(
+    supply: machine.Supply,
+    change: filter.Filter,
+    whole: value.Value,
+    dropped: List[value.Value],
+    path: value.Value,
+    source: machine.Trace,
+    answers: machine.Answers,
+    scope: Scope
+):
+    require not scope.ofPlaces
+    require givesOne(change) implies areSomething(outcomesOf(answers))
+    by = changerOf(change, scope)
+    ensure outcomesOf(machine.allReplacing(supply, by, whole, dropped, path, source, answers))
+        == eachReplaced(
+            supply, change, outcomesOf(answers), path, outcomeOf(source), whole, dropped, scope
+        )
+    decreases scope.calls, size(change), 7, size(source), 1, size(answers)
+    match answers:
+        case machine.Always(answer):
+            replacingGives(supply, change, whole, dropped, path, source, answer, scope)
+        case machine.Once(answer, rest):
+            replacingGives(supply, change, whole, dropped, path, source, answer, scope)
+            replacingAnswers(supply, change, whole, dropped, path, source, rest, scope)
+
+lemma changingAnswers(
+    supply: machine.Supply,
+    change: filter.Filter,
+    whole: value.Value,
+    dropped: List[value.Value],
+    answers: machine.Answers,
+    scope: Scope
+):
+    require not scope.ofPlaces
+    by = changerOf(change, scope)
+    ensure outcomesOf(machine.allChanging(supply, by, whole, dropped, answers))
+        == eachChanged(supply, change, outcomesOf(answers), whole, dropped, scope)
+    decreases scope.calls, size(change), 7, size(answers), 0, 0
+    match answers:
+        case machine.Always(answer): changingGives(supply, change, whole, dropped, answer, scope)
+        case machine.Once(answer, rest):
+            changingGives(supply, change, whole, dropped, answer, scope)
+            changingAnswers(supply, change, whole, dropped, rest, scope)
+
 lemma defineGoesOn(
+    supply: machine.Supply,
     name: string,
     parameters: List[string],
     body: filter.Filter,
@@ -2175,8 +2747,8 @@ lemma defineGoesOn(
 ):
     program = filter.Define(name, parameters, body, rest)
     within = withFunction(scope, name, parameters, body)
-    ensure outcomeOf(machine.traced(codeIn(program, scope), input, hereOf(scope)))
-        == outcomeOf(machine.traced(codeIn(rest, within), input, hereOf(within)))
+    ensure outcomeOf(machine.traced(supply, codeIn(program, scope), input, hereOf(scope)))
+        == outcomeOf(machine.traced(supply, codeIn(rest, within), input, hereOf(within)))
     names = namesOf(scope.entries.value)
     known = knownOf(scope.entries.value)
     both = Shared.new(bodyFor(body, names + [OfFunction(name)] + functionsNamed(parameters), known))
@@ -2187,8 +2759,8 @@ lemma defineGoesOn(
     assert envOf(within.entries.value) == machine.Function(both, n, here.env)
     inner = machine.Here(Shared.new(machine.Function(both, n, here.env)), here.calls)
     assert hereOf(within) == inner
-    assert machine.traced(machine.Define(both, n, after), input, here)
-        == machine.Step(machine.traced(after.value, input, inner))
+    assert machine.traced(supply, machine.Define(both, n, after), input, here)
+        == machine.Step(machine.traced(supply, after.value, input, inner))
 
 lemma defineIsCoded(
     name: string, parameters: List[string], body: filter.Filter, rest: filter.Filter, scope: Scope
@@ -2209,18 +2781,24 @@ lemma defineIsCoded(
     assert givesPlaces(program)
     assert codeIn(program, scope) == codeOf(program, names, known, scope.waits, scope.ofPlaces)
 
-lemma callGives(name: string, arguments: List[filter.Part], input: value.Value, scope: Scope):
+lemma callGives(
+    supply: machine.Supply,
+    name: string,
+    arguments: List[filter.Part],
+    input: value.Value,
+    scope: Scope
+):
     program = filter.Call(name, arguments)
-    ensure outcomeOf(machine.traced(codeIn(program, scope), input, hereOf(scope)))
-        == run(program, input, scope)
-    decreases scope.calls, size(program), 4, 0
+    ensure outcomeOf(machine.traced(supply, codeIn(program, scope), input, hereOf(scope)))
+        == run(supply, program, input, scope)
+    decreases scope.calls, size(program), 4, 0, 0, 0
     found = functionNamed(scope.entries, name)
     functionIsFound(scope.entries, name)
     if found.value is Top or scope.calls < costOf(scope.waits):
-        invokeFails(name, arguments, input, scope)
+        invokeFails(supply, name, arguments, input, scope)
     else:
-        gives(bodyOf(found.value), input, called(found, arguments, scope))
-        invokeCalls(name, arguments, input, scope)
+        gives(supply, bodyOf(found.value), input, called(found, arguments, scope))
+        invokeCalls(supply, name, arguments, input, scope)
 
 lemma functionIsFound(entries: Shared[Entries], name: string):
     found = functionNamed(entries, name)
@@ -2242,12 +2820,18 @@ lemma functionIsFound(entries: Shared[Entries], name: string):
             functionIsFound(rest, name)
             assert (names + [OfFunction(other)])[:len(names)] == names
 
-lemma invokeFails(name: string, arguments: List[filter.Part], input: value.Value, scope: Scope):
+lemma invokeFails(
+    supply: machine.Supply,
+    name: string,
+    arguments: List[filter.Part],
+    input: value.Value,
+    scope: Scope
+):
     program = filter.Call(name, arguments)
     found = functionNamed(scope.entries, name)
     require found.value is Top or scope.calls < costOf(scope.waits)
-    ensure outcomeOf(machine.traced(codeIn(program, scope), input, hereOf(scope)))
-        == run(program, input, scope)
+    ensure outcomeOf(machine.traced(supply, codeIn(program, scope), input, hereOf(scope)))
+        == run(supply, program, input, scope)
     functionIsFound(scope.entries, name)
     failed = machine.tooDeep()
     entries = scope.entries.value
@@ -2259,20 +2843,28 @@ lemma invokeFails(name: string, arguments: List[filter.Part], input: value.Value
     if scope.calls >= cost:
         assert envOf(found.value) == machine.Bottom
         assert machine.entryAt(hereOf(scope).env, place) == Shared.new(machine.Bottom)
-    assert machine.traced(code, input, hereOf(scope)) == machine.Step(machine.told(failed))
+    assert machine.traced(supply, code, input, hereOf(scope)) == machine.Step(machine.told(failed))
     toldGives(failed)
 
 fn bodiesIn(arguments: List[filter.Part], home: Entries) -> List[Shared[machine.Body]]:
     names = namesOf(home)
     return [Shared.new(bodyFor(argument, names, knownOf(home))) for argument in arguments]
 
-lemma invokeCalls(name: string, arguments: List[filter.Part], input: value.Value, scope: Scope):
+lemma invokeCalls(
+    supply: machine.Supply,
+    name: string,
+    arguments: List[filter.Part],
+    input: value.Value,
+    scope: Scope
+):
     program = filter.Call(name, arguments)
     found = functionNamed(scope.entries, name)
     require found.value is not Top and scope.calls >= costOf(scope.waits)
     within = called(found, arguments, scope)
-    ensure machine.traced(codeIn(program, scope), input, hereOf(scope))
-        == machine.Step(machine.traced(codeIn(bodyOf(found.value), within), input, hereOf(within)))
+    ensure machine.traced(supply, codeIn(program, scope), input, hereOf(scope))
+        == machine.Step(
+            machine.traced(supply, codeIn(bodyOf(found.value), within), input, hereOf(within))
+        )
     home = scope.entries
     functionIsFound(home, name)
     place = functionIn(name, namesOf(home.value))
