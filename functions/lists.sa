@@ -23,9 +23,6 @@ impl keys(given: value.Value, areSorted: bool) -> Result[value.Value, value.Valu
             for i, name, _ in found:
                 invariant out == [value.String(found[j].key) for j in range(i)]
                 out.push(value.String(name.clone()))
-            proof:
-                names = [m.key for m in found]
-                assert out == [value.String(name) for name in names]
             return Ok(value.Array(value.Items.of(out)))
         case _: return failure(described(given) + " has no keys")
 
@@ -99,10 +96,17 @@ impl minus(a: value.Value, b: value.Value) -> Result[value.Value, value.Value]:
                 case _: return calculated(a, b, "subtracted", fn(x, y) = x - y)
         case _: return calculated(a, b, "subtracted", fn(x, y) = x - y)
 
-impl valuesOf(given: value.Value) -> Result[List[value.Value], value.Value]:
+impl valuesOf(given: value.Value) -> Result[List[view value.Value], value.Value]:
     match given:
-        case value.Array(items): return Ok(items.list().clone())
-        case value.Object(members): return Ok(members.map().values())
+        case value.Array(items): return Ok(items.list().views())
+        case value.Object(members):
+            entries: view List[Map.Entry[string, value.Value]] = members.map().entries()
+            mut found: List[view value.Value] = []
+            found.reserve(len(entries))
+            for i, member in entries:
+                invariant found == [m.value for m in entries[:i]]
+                found.push(member.value)
+            return Ok(found)
         case _: return Err(value.String("Cannot iterate over " + described(given)))
 
 impl search(given: value.Value, sought: value.Value) -> Result[value.Value, value.Value]:
@@ -186,7 +190,7 @@ impl isIn(b: value.Value, a: value.Value) -> bool:
                 case _: return value.order(a, b) is value.Same
         case _: return value.order(a, b) is value.Same
 
-impl flat(items: List[value.Value], n: int, depth: int) -> List[value.Value]:
+impl flat(items: List[view value.Value], n: int, depth: int) -> List[value.Value]:
     if n <= 0 or n > len(items):
         return []
     mut out: List[value.Value] = []
@@ -199,12 +203,11 @@ impl flat(items: List[value.Value], n: int, depth: int) -> List[value.Value]:
 lemma flatStep(items: List[value.Value], n: int, depth: int):
     require 0 <= n and n < len(items)
     ensure flat(items, n + 1, depth) == flat(items, n, depth) + flat([items[n]], 1, depth)
-    assert flat([items[n]], 0, depth) == []
+    pass
 
 fn flattenInto(mut out: List[value.Value], item: value.Value, depth: int):
     decreases depth
     ensure out == old(out) + flat([item], 1, depth)
-    assert flat([item], 0, depth) == []
     match item:
         case value.Array(inner):
             if depth > 0:
