@@ -5,10 +5,10 @@ runs:
   steps:
     - shell: bash
       env:
-        VERSION: 0.8.0
-        LINUX_X64: e6325531cdf08592018d3b6cd6ebc27bfb2bdc1385e8c0f95f19befbb42b4430
-        LINUX_ARM64: b9097f9b8b26e03d99b4c0a17799c76a56f2c1cf2cf00e73bbac8299b8bb108d
-        MACOS_ARM64: bf7d647b2a24170481ae3b684168520eef6ebe3ee47af5c0b5f9076ecc819cf1
+        VERSION: 0.8.1
+        LINUX_X64: 7f7babf754301eb3cd474c06758c3c21be98a0732368dca7da8362ca9d4d5184
+        LINUX_ARM64: ec41b0535fa27f9881cecac8a1b332c9c6039903649b855910d9536d9b085370
+        MACOS_ARM64: 8b30b6cae6aa3997b9fee0769d9db6b4923f82e82d79e6398bc13ceb6ff5134f
       run: |
         case "$RUNNER_OS-$RUNNER_ARCH" in
           Linux-X64) system=linux-x86-64 sum=$LINUX_X64 ;;
@@ -24,7 +24,7 @@ runs:
     - uses: actions/cache/restore@v6
       with:
         path: ~/.cache/saru
-        key: saru-0.8.0-${{ runner.os }}-${{ hashFiles('**/*.sa') }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: saru-0.8.1-${{ runner.os }}-${{ hashFiles('**/*.sa') }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
-          saru-0.8.0-${{ runner.os }}-${{ hashFiles('**/*.sa') }}-
-          saru-0.8.0-${{ runner.os }}-
+          saru-0.8.1-${{ runner.os }}-${{ hashFiles('**/*.sa') }}-
+          saru-0.8.1-${{ runner.os }}-
