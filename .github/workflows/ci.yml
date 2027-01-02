@@ -22,7 +22,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ~/.cache/saru
-          key: saru-0.8.6-${{ runner.os }}-${{ hashFiles('**/*.sa') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: saru-0.8.7-${{ runner.os }}-${{ hashFiles('**/*.sa') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   compare:
     needs: check
